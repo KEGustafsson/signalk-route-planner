@@ -251,6 +251,9 @@ function client(port) {
   };
 }
 
+/** A failure `until` does not wait out: the thing waited for will not come. */
+class Terminal extends Error {}
+
 async function until(what, timeoutMs, probe) {
   const end = Date.now() + timeoutMs;
   let last;
@@ -261,6 +264,9 @@ async function until(what, timeoutMs, probe) {
         return last.value;
       }
     } catch (err) {
+      if (err instanceof Terminal) {
+        throw err;
+      }
       last = { why: err.message };
     }
     if (Date.now() > end) {
@@ -304,7 +310,7 @@ async function openDataChart(http) {
   return until("the Open Data Charts set's build", 30 * MINUTES, async () => {
     const s = (await http("GET", `${CP}/open-data/sets/${set.id}`)).body;
     if (s.progress?.error) {
-      throw new Error(`the set's build failed: ${s.progress.error}`);
+      throw new Terminal(`the set's build failed: ${s.progress.error}`);
     }
     const done = !s.busy && s.chartExists && s.built?.[UNIT] !== undefined;
     return { done, value: s, why: JSON.stringify(s.progress ?? {}) };
@@ -387,8 +393,8 @@ function checks(reply, box) {
   const route = b.check.legs.filter((l) => l.part === "route");
   check(route.length > 0, `the route has legs (${route.length})`);
   check(
-    route.every((l) => (l.flags ?? []).includes("NOT_FOR_NAVIGATION")),
-    "every route leg is flagged NOT_FOR_NAVIGATION"
+    b.check.legs.every((l) => (l.flags ?? []).includes("NOT_FOR_NAVIGATION")),
+    `every leg is flagged NOT_FOR_NAVIGATION (${b.check.legs.length})`
   );
   check(
     b.check.legs.every((l) => l.status !== "ok"),
@@ -439,6 +445,12 @@ async function main() {
       failed += c.ok ? 0 : 1;
       process.stdout.write(`${c.ok ? "PASS" : "FAIL"} ${c.what}\n`);
     }
+  } catch (err) {
+    if (process.env.ODC_E2E_KEEP !== "1") {
+      throw err;
+    }
+    failed += 1;
+    process.stderr.write(`odc-e2e: ${err.stack ?? err}\n`);
   } finally {
     if (process.env.ODC_E2E_KEEP === "1") {
       log(`ODC_E2E_KEEP: the server stays up on port ${port}; stop it with Ctrl-C`);

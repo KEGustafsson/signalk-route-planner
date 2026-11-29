@@ -240,7 +240,7 @@ signalk-underkeel's status to `underkeel-status.json`. It checks the following:
 - the route's end lies past that box;
 - the plan answers 200 with a route of 7.5–10 nm;
 - the route check read `OD1ODC01` alone;
-- every route leg is flagged `NOT_FOR_NAVIGATION`, and no leg is `ok`;
+- every leg is flagged `NOT_FOR_NAVIGATION`, and no leg is `ok`;
 - Traficom is credited. The Finnish units are built from Traficom's depths, with OpenStreetMap
   and Copernicus for the land.
 
