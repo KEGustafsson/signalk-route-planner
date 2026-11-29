@@ -311,4 +311,4 @@ if (require.main === module) {
 }
 
 // The panel trial (panel-trial.js) plans on the same charts and planning API.
-module.exports = { apiFor, indexFor };
+module.exports = { apiFor, indexFor, geojson, summarise };

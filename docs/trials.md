@@ -1,7 +1,8 @@
 # Field trials
 
 `npm test` runs the search on a synthetic chart. The field trials run it on real chart data, in
-two areas with different data and different harbours. They show what a change does on water that
+two areas with different data and different harbours, and the Open Data Charts trial below runs
+it through a Signal K server with the plugins it works with. They show what a change does on water that
 exists.
 
 ```sh
@@ -206,6 +207,56 @@ reported. The script's header says what it keeps between runs.
 - The search in a corridor is not steered: the corridor is its coarse path already. The plan's
   work is the same with steering on or off (2026-11-21).
 - The download is most of the time: the WFS answers a box with whole areas, about 1 MB/s.
+
+## Open Data Charts end to end: down the Airisto strait (Finland)
+
+`npm run trial:odc` (`scripts/trials/odc-e2e.js`) plans on [Open Data Charts](https://github.com/dirkwa/open-data-charts)
+through all three plugins, with nothing stubbed. It starts a Signal K server with
+signalk-charts-provider-simple, signalk-underkeel, this planner and a small plugin that gives the
+vessel's position and design. Through Charts Provider's Open Data Charts API, it downloads unit
+`z9-287-147` (Turku, Ruissalo and Airisto, 80 MB). signalk-underkeel reads that unit's tiles
+through Charts Provider's `chartTiles`, with no ENC and the Traficom WFS off. The planner then
+plans 15 km down the Airisto strait, from off Ruissalo to its south end. That reaches past the
+10 km box around the vessel, so the plan needs a planning box.
+
+```sh
+npm run build                            # here, in signalk-underkeel and in Charts Provider
+npm run trial:odc
+```
+
+It needs Node 24, which Charts Provider needs for `node:sqlite`, and network access. It needs
+built checkouts of signalk-underkeel and signalk-charts-provider-simple next to this one, or at
+`UNDERKEEL_DIR` and `CHARTS_PROVIDER_DIR`. On its first run it installs signalk-server 2.37.0
+under `data/trials/odc-e2e/`, unless `SIGNALK_SERVER_DIR` points at one. The unit and Charts
+Provider's data are kept there between runs; signalk-underkeel and the planner start empty each
+time. The planner's work budget is set to 30 M units in its settings, as a user would set it for
+a trip this long. `ODC_E2E_KEEP=1` leaves the server running after the checks. The vessel can
+then be moved by editing `data/trials/odc-e2e/odc-e2e-vessel/position.json`.
+
+The run writes the reply to `data/trials/odc-e2e/plan.json`, the legs to `plan.geojson` and
+signalk-underkeel's status to `underkeel-status.json`. It checks the following:
+
+- the box around the vessel holds the Open Data Charts cell `OD1ODC01` and no other;
+- the route's end lies past that box;
+- the plan answers 200 with a route of 7.5–10 nm;
+- the route check read `OD1ODC01` alone;
+- every leg is flagged `NOT_FOR_NAVIGATION`, and no leg is `ok`;
+- Traficom is credited. The Finnish units are built from Traficom's depths, with OpenStreetMap
+  and Copernicus for the land.
+
+| Run (2026-11-29)                                               | Result                                                                                 |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| signalk-underkeel with planning boxes reading Open Data Charts | 8.35 nm, 10 legs (route, narrows, route, narrows, route), all `unverified`, 0.8 M work |
+| signalk-underkeel 3e4f3b6, before that change                  | 422: no water the route check passes within 500 m of the start (`NO_COVERAGE`)         |
+
+- Charts Provider 2.27.1 and signalk-server 2.37.0. The box around the vessel read 1,156 Open
+  Data Charts tiles.
+- signalk-underkeel builds its first box before Charts Provider has loaded its charts. That box
+  holds no Open Data Charts. The next one, a minute later once the minimum interval between
+  rebuilds has passed, holds them, so the trial waits for it before planning.
+- These charts hold the Aura river at Turku as land, so a plan from the Turku guest harbour
+  finds no way out. The route starts in Airisto instead.
+- A route from Airisto to Parainen guest harbour reached the 30 M work limit.
 
 ## The panel in a chart host (R5)
 
