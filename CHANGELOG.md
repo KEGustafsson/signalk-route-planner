@@ -2,6 +2,19 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- Open Data Charts trial, `npm run trial:odc` (`scripts/trials/odc-e2e.js`): a Signal K server
+  with signalk-charts-provider-simple, signalk-underkeel and the planner, nothing stubbed. Charts
+  Provider downloads the Turku archipelago unit `z9-287-147`, signalk-underkeel reads it with no
+  ENC and the Traficom WFS off, and the planner plans 15 km down the Airisto strait, past the box
+  around the vessel, in a planning box. It checks that the route is 7.5–10 nm, that the route
+  check read the Open Data Charts cell `OD1ODC01` alone, that every leg is flagged
+  `NOT_FOR_NAVIGATION` and none is `ok`, and that Traficom is credited. A failed chart build
+  fails the run at once. It is not part of `npm test`; `docs/trials.md` gives what it needs.
+
 ## [0.1.0] - 2026-11-25
 
 ### Added

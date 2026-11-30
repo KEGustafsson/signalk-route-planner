@@ -926,6 +926,11 @@ index read back, 29 s while the server was still starting.
   Miami from sea on NOAA ENC cells, and checks each against its recorded expectation. They need
   network and a built signalk-underkeel, so they are not part of `npm test`; run them for every
   search or plan change.
+- **Open Data Charts trial** (`npm run trial:odc`, `docs/trials.md`): a Signal K server with
+  signalk-charts-provider-simple, signalk-underkeel and the planner plans down the Airisto strait
+  on an Open Data Charts unit, past the box around the vessel, and checks that every leg is
+  flagged `NOT_FOR_NAVIGATION` and none is `ok`. It needs network, Node 24 and built checkouts of
+  both plugins, so it is not part of `npm test`.
 - **Test runtime.** `npm test` stays hermetic and under 120 s, as in underkeel: tests run in
   `__tests__/helpers/node-realm-environment.js`, a test makes at most 5 000 `expect()` calls
   (`__tests__/helpers/assertion-budget.ts`), and CI fails the run past 120 s

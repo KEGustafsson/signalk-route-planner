@@ -200,7 +200,7 @@ that bought no less risk for its length is marked `dominatedBy`.
 | --------------------------- | ------------------------------------------------- |
 | `docs/DEVELOPMENT-PLAN.md`  | design, safety invariants, algorithms, milestones |
 | `docs/release-checklist.md` | the checks to run before a release                |
-| `docs/trials.md`            | field trials on Turku and Miami chart data        |
+| `docs/trials.md`            | field trials on Turku, Miami and Open Data Charts |
 | `AGENTS.md`                 | how to work in this repository                    |
 
 ## Licence
