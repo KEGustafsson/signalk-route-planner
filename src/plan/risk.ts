@@ -104,15 +104,20 @@ export function listing(
  * the fallback may not cross (land, no chart, a hard rule). A berth leg touches its quay
  * by design, so its `LAND` is not counted, but a berth leg a hard rule or no chart closes is.
  */
+/**
+ * Whether a leg of a strict part fails: not passed by `rule`, except a `marginal` leg the
+ * fallback may cross, which the strict search prices as passing (`strictMode`).
+ */
+export const strictFails = (l: CheckedLeg, rule: PassRule): boolean =>
+  !(l.status === "marginal" && crossable(l)) && !passes(l, rule);
+
 export function refusal(proof: Proof, parts: readonly Part[], rule: PassRule): string | undefined {
   let strict = 0;
   let closed = proof.legs.filter((l) => l.berth && !berthable(l)).length;
   proof.parts.forEach((span, k) => {
     const own = proof.legs.slice(span.legs[0], span.legs[1] + 1).filter((l) => !l.berth);
     if (parts[k]?.fallback === undefined) {
-      strict += own.filter(
-        (l) => !(l.status === "marginal" && crossable(l)) && !passes(l, rule)
-      ).length;
+      strict += own.filter((l) => strictFails(l, rule)).length;
     } else {
       closed += own.filter((l) => !crossable(l)).length;
     }

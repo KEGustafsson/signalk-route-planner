@@ -268,7 +268,8 @@ async function planSelected(fallback = false) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
       if (body.shorter) {
-        offeredShorter = { routeId, shorter: body.shorter, attributions: body.attributions };
+        // The points as the plan wrote them: a route edited since is not overwritten by it.
+        offeredShorter = { routeId, shorter: body.shorter, points: written.points };
         shorterButton.textContent = P.shorterOffer(body.shorter);
         shorterButton.hidden = false;
       }
@@ -300,9 +301,11 @@ async function replanDrag(routeId) {
   }
   const op = ++latestOp;
   const pts = now.points;
-  // What was shown was for the route before the drag.
+  // What was shown was for the route before the drag, and so was the shorter route offered.
   table.hidden = true;
   lowest.hidden = true;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
   // Each leg is checked at the time the boat sails it, without waiting for the tide: a drag
   // that would need a wait is refused, never written with the wait left unsaid. The leg after
   // the waypoint is checked from when the boat reaches it.
@@ -490,11 +493,19 @@ async function useShorter() {
   const op = ++latestOp;
   shorterButton.hidden = true;
   offeredShorter = undefined;
-  const route = await client.call("route.get", { routeId: offer.routeId });
-  if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
-    showLegs(offer.shorter.check.legs);
-    showCredits(P.credits(offer.attributions));
-    show("fail", P.shorterWritten(offer.shorter));
+  try {
+    // Checked against the points the plan wrote: an edit since then is not overwritten.
+    const route = { points: offer.points };
+    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
+      showLegs(offer.shorter.check.legs);
+      showCredits(P.credits(offer.shorter.attributions));
+      show("fail", P.shorterWritten(offer.shorter));
+    }
+  } catch (err) {
+    if (op === latestOp) {
+      show("unverified", "Not written: the chart host did not answer. Plan the route again.");
+    }
+    console.warn("route planner", err);
   }
 }
 $("paramsToggle").addEventListener("click", () => {

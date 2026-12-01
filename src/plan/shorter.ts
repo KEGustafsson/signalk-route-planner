@@ -3,14 +3,15 @@ import type { PlanningApiV1, Reply, Session, SessionParams } from "../oracle/con
 import { pull } from "../search/pull";
 import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
-import { passes } from "../search/passes";
 import type { MarkedWay } from "./marked-lines";
 import { markedFairway } from "./marked-lines";
 import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
 import { joined, prove } from "./proof";
-import { routeRisk } from "./risk";
+import { credited } from "./attribution";
+import type { Attribution } from "./attribution";
+import { overBudget, routeRisk, strictFails } from "./risk";
 import type { Part } from "./stages";
 
 /**
@@ -43,6 +44,8 @@ export interface Shorter {
   risk: number;
   status: "fail" | "unverified" | "marginal" | "ok";
   check: { legs: unknown[]; parts: unknown[] };
+  /** The data the shorter route leans on (`attribution.ts`): its own, not the passing route's. */
+  attributions: Attribution[];
 }
 
 /**
@@ -91,6 +94,7 @@ export async function shorterRoute(
     proof: ProofInput;
     rule: PassRule;
     opts: PlanOptions;
+    riskBudget?: number;
   },
   signal: AbortSignal
 ): Promise<Shorter | undefined> {
@@ -121,22 +125,32 @@ export async function shorterRoute(
   }
   const legs = proof.legs;
   const length = legs.reduce((s, l) => s + l.length, 0);
-  const failing = legs.filter((l) => !passes(l, rule)).reduce((s, l) => s + l.length, 0);
+  // Failing as the strict search and the plan's refusal count it (`strictFails`).
+  const failing = legs.filter((l) => strictFails(l, rule)).reduce((s, l) => s + l.length, 0);
   const saves = c.length - length;
   const enough = saves >= Math.max(SHORTER_GAIN, SHORTER_GAIN_SHARE * c.length);
   if (!enough || failing === 0 || failing > SHORTER_MAX_FAIL || !legs.every(crossable)) {
     return undefined;
   }
+  // Over the request's risk budget it is refused as any route is (`overBudget`).
+  if (overBudget(legs, c.riskBudget) !== undefined) {
+    return undefined;
+  }
   const order = ["ok", "marginal", "unverified", "fail"] as const;
   const status = order[Math.max(...legs.map((l) => order.indexOf(l.status)))] ?? "fail";
+  const route = { type: "LineString" as const, coordinates: joined(parts) };
+  // It runs along the charted lines, so the lines it keeps to are credited as such.
+  const lined = { ...opts, preferLines: true, preferWeight: Math.max(opts.preferWeight, 1) };
+  const { attributions } = await credited(api, c.proof, signal, { route, check: { legs } }, lined);
   return {
-    route: { type: "LineString", coordinates: joined(parts) },
+    route,
     length,
     saves,
     failing,
     risk: routeRisk(legs),
     status,
-    check: { legs, parts: proof.parts }
+    check: { legs, parts: proof.parts },
+    attributions
   };
 }
 
@@ -146,7 +160,7 @@ export async function shorterRoute(
  */
 export async function withShorter(
   api: PlanningApiV1,
-  input: { from: LonLat; to: LonLat } & ProofInput,
+  input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
   signal: AbortSignal,
   first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams }
 ): Promise<Reply> {
@@ -164,7 +178,8 @@ export async function withShorter(
       params: first.params,
       proof: input,
       rule: first.rule,
-      opts: first.opts
+      opts: first.opts,
+      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget })
     },
     signal
   );

@@ -52,13 +52,23 @@ interface Body {
     failing: number;
     status: string;
     check: { legs: Leg[] };
+    risk: number;
+    attributions: unknown[];
   };
 }
 
-async function planned(c: Chart, shorter = true) {
+async function planned(c: Chart, shorter = true, riskBudget?: number) {
   const r = await plan(
     syntheticApi(c),
-    { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30, shorter },
+    {
+      from: at(0, 0),
+      to: at(6000, 0),
+      departure: NOW,
+      speed: 3,
+      xteLimit: 30,
+      shorter,
+      ...(riskBudget !== undefined && { riskBudget })
+    },
     NEVER,
     NOW,
     { ...DEFAULT_PLAN, maxWork: 5_000_000 }
@@ -128,6 +138,17 @@ describe("the shorter route", () => {
     expect(s).toBeDefined();
     expect(s?.status).toBe("fail");
     expect(s?.failing).toBeLessThanOrEqual(SHORTER_MAX_FAIL);
+  });
+
+  test("carries its own credits and is refused over the request's risk budget", async () => {
+    const offered = (await planned(chart({ shallow: 40 }))).body.shorter;
+    expect(Array.isArray(offered?.attributions)).toBe(true);
+    const risk = offered?.risk ?? 0;
+    expect(risk).toBeGreaterThan(0);
+    // A budget below its risk: the plan's own route, which passes, stands alone.
+    const tight = await planned(chart({ shallow: 40 }), true, risk / 2);
+    expect(tight.status).toBe(200);
+    expect(tight.body.shorter).toBeUndefined();
   });
 
   test("is not offered where the way along the lines passes", async () => {

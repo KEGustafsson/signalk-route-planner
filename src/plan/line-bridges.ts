@@ -38,19 +38,34 @@ export function nearest(
 /** How much farther along the lines than straight a bridged point must be: a shortcut, no detour. */
 const BRIDGE_DETOUR = 2;
 
+type Adjacent = Map<string, [string, number][]>;
+
+/** Each endpoint's neighbours along the legs, with the leg's length, by endpoint key. */
+function adjacency(legs: [LonLat, LonLat][], key: (p: LonLat) => string): Adjacent {
+  const next: Adjacent = new Map();
+  const add = (p: string, q: string, d: number): void => {
+    const list = next.get(p);
+    if (list) {
+      list.push([q, d]);
+    } else {
+      next.set(p, [[q, d]]);
+    }
+  };
+  for (const [a, b] of legs) {
+    const d = haversine(a, b);
+    add(key(a), key(b), d);
+    add(key(b), key(a), d);
+  }
+  return next;
+}
+
 /** Distance along the legs from `from` to every endpoint within `limit` metres, by endpoint key. */
 function alongLegs(
-  legs: [LonLat, LonLat][],
+  next: Adjacent,
   key: (p: LonLat) => string,
   from: LonLat,
   limit: number
 ): Map<string, number> {
-  const next = new Map<string, [string, number][]>();
-  for (const [a, b] of legs) {
-    const d = haversine(a, b);
-    next.set(key(a), [...(next.get(key(a)) ?? []), [key(b), d]]);
-    next.set(key(b), [...(next.get(key(b)) ?? []), [key(a), d]]);
-  }
   const dist = new Map<string, number>([[key(from), 0]]);
   const open = new Heap<string>();
   open.push(key(from), 0);
@@ -83,8 +98,28 @@ export function bridges(
     seen.set(key(p), (seen.get(key(p)) ?? 0) + 1);
   }
   const dead = legs.flat().filter((p) => seen.get(key(p)) === 1);
+  const next = adjacency(legs, key);
+  // A leg whose bounds lie farther than `bridge` from a dead end is not looked at: degrees of
+  // latitude are at least 110 km, so the margin is never short.
+  const dLat = bridge / 110_000;
+  const bounds = legs.map(([a, b]) => [
+    Math.min(a[0], b[0]),
+    Math.min(a[1], b[1]),
+    Math.max(a[0], b[0]),
+    Math.max(a[1], b[1])
+  ]);
   return dead.map((e) => {
-    const round = alongLegs(legs, key, e, 2 * BRIDGE_DETOUR * bridge);
+    const dLon = dLat / Math.max(Math.cos((Math.abs(e[1]) + dLat) * (Math.PI / 180)), 1e-6);
+    const within = (i: number): boolean => {
+      const [x0, y0, x1, y1] = bounds[i] as number[];
+      return (
+        e[0] >= (x0 as number) - dLon &&
+        e[0] <= (x1 as number) + dLon &&
+        e[1] >= (y0 as number) - dLat &&
+        e[1] <= (y1 as number) + dLat
+      );
+    };
+    const round = alongLegs(next, key, e, 2 * BRIDGE_DETOUR * bridge);
     const viaLines = (i: number, at: LonLat): number => {
       const [a, b] = legs[i] as [LonLat, LonLat];
       return Math.min(
@@ -93,7 +128,7 @@ export function bridges(
       );
     };
     const near = legs
-      .map(([a, b], i) => ({ i, at: nearestOn(e, a, b) }))
+      .flatMap(([a, b], i) => (within(i) ? [{ i, at: nearestOn(e, a, b) }] : []))
       .map((j) => ({ ...j, d: haversine(e, j.at) }))
       .filter((j) => j.d > 0 && j.d <= bridge && viaLines(j.i, j.at) > BRIDGE_DETOUR * j.d)
       .sort((x, y) => x.d - y.d)
