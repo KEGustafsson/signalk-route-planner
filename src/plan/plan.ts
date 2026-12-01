@@ -1,6 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
-import type { PlanningApiV1, Reply, Status, Verdict } from "../oracle/contract";
+import type { PlanningApiV1, Reply, SessionParams, Status, Verdict } from "../oracle/contract";
 import { berthable, crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
@@ -13,9 +13,10 @@ import type { Staged } from "./stages";
 import { nowStages, retimed } from "./now";
 import { timeDeparture } from "./gate";
 import { scheduleWithWaits } from "./waits";
-import { listing, overBudget, reasonOf, routeRisk, withWork } from "./risk";
+import { listing, overBudget, reasonOf, refusal, routeRisk, withWork } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited } from "./attribution";
+import { withShorter } from "./shorter";
 
 /**
  * One plan (plan §4.1): the search in planning sessions (`stages.ts`), then the proof:
@@ -65,6 +66,8 @@ export interface PlanInput {
   riskBudget?: number;
   /** Plan the shortest, balanced and safest routes, and offer the first within the budget. */
   alternatives?: boolean;
+  /** Beside a passing route, a much shorter one over a short failing stretch (`shorter.ts`). */
+  shorter?: boolean;
 }
 
 const RANK: Record<Status, number> = { ok: 0, marginal: 1, unverified: 2, fail: 3 };
@@ -76,36 +79,6 @@ export function worstStatus(legs: readonly { status: Status }[]): Status {
 
 function directOf(v: Verdict): { status: Status; risk: number; flags: string[]; worst?: LonLat } {
   return { status: v.status, risk: v.risk, flags: v.flags, ...(v.worst && { worst: v.worst }) };
-}
-
-/**
- * Why the proved legs are not offered, if they are not. The search's legs passed over the
- * trip window; the proof checks each at its own arrival. A part searched without
- * `fallback` is offered only when every leg still passes (or is marginal); a fallback
- * part is offered with its risky legs marked, as the request asked, but never over water
- * the fallback may not cross (land, no chart, a hard rule). A berth leg touches its quay
- * by design, so its `LAND` is not counted, but a berth leg a hard rule or no chart closes is.
- */
-function refusal(proof: Proof, parts: readonly Part[], rule: PassRule): string | undefined {
-  let strict = 0;
-  let closed = proof.legs.filter((l) => l.berth && !berthable(l)).length;
-  proof.parts.forEach((span, k) => {
-    const own = proof.legs.slice(span.legs[0], span.legs[1] + 1).filter((l) => !l.berth);
-    if (parts[k]?.fallback === undefined) {
-      strict += own.filter(
-        (l) => !(l.status === "marginal" && crossable(l)) && !passes(l, rule)
-      ).length;
-    } else {
-      closed += own.filter((l) => !crossable(l)).length;
-    }
-  });
-  const n = proof.legs.length;
-  if (strict > 0) {
-    return `the route check does not pass ${strict} of the ${n} planned legs at the departure`;
-  }
-  return closed > 0
-    ? `${closed} of the ${n} planned legs cross water no route may cross at the departure`
-    : undefined;
 }
 
 /** The 200 reply: the route, its legs as the route check gave them, and how it was found. */
@@ -143,6 +116,7 @@ interface Planned {
   work: number;
   /** The options the search ran with: the request's own weights and lines on the plan's. */
   opts: PlanOptions;
+  params?: SessionParams;
 }
 
 async function planAt(
@@ -202,7 +176,7 @@ async function planAt(
     return { reply: { status: 422, body }, base, rule, work: found.work, opts: own };
   }
   const reply = await proved(api, input, signal, { base, rule, found, opts: own });
-  return { reply, base, rule, found, work: found.work, opts: own };
+  return { reply, base, rule, found, work: found.work, opts: own, params };
 }
 
 /** The route check of `found` at `input.departure`, and the reply it makes. */
@@ -430,7 +404,7 @@ export async function plan(
   const first = await planAt(api, input, signal, now, opts);
   const latest = input.latestDeparture;
   if (latest === undefined || latest <= input.departure || passesAsPlanned(first.reply)) {
-    return first.reply;
+    return input.shorter === true ? withShorter(api, input, signal, first) : first.reply;
   }
   return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first);
 }

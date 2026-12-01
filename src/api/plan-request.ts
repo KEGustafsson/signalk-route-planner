@@ -34,6 +34,8 @@ export interface PlanRequest {
   preferLines?: boolean;
   /** Plan passages narrower than the corridor at the harbour corridor (`plan/narrows.ts`). */
   narrows?: boolean;
+  /** Beside a route that passes, a much shorter one over a short failing stretch (`plan/shorter.ts`). */
+  shorter?: boolean;
 }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -209,6 +211,15 @@ function riskOptions(
   return { riskWeight, riskBudget };
 }
 
+/** Field `name` of `b`, true or false; absent, undefined; anything else an error. */
+function flag(b: Record<string, unknown>, name: string, errors: string[]): boolean | undefined {
+  const v = b[name];
+  if (v !== undefined && typeof v !== "boolean") {
+    errors.push(`${name} must be true or false`);
+  }
+  return typeof v === "boolean" ? v : undefined;
+}
+
 export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, errors: ["give from and to as [lon, lat]"] };
@@ -226,14 +237,9 @@ export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest
   const { accept, fallback, waitEnRoute } = searchOptions(b, errors);
   const { riskWeight, riskBudget, alternatives } = riskOptions(b, errors);
   const waitPoints = waitPointsOf(b, errors);
-  const preferLines = typeof b.preferLines === "boolean" ? b.preferLines : undefined;
-  if (b.preferLines !== undefined && preferLines === undefined) {
-    errors.push("preferLines must be true or false");
-  }
-  const narrows = typeof b.narrows === "boolean" ? b.narrows : undefined;
-  if (b.narrows !== undefined && narrows === undefined) {
-    errors.push("narrows must be true or false");
-  }
+  const preferLines = flag(b, "preferLines", errors);
+  const narrows = flag(b, "narrows", errors);
+  const shorter = flag(b, "shorter", errors);
   if (errors.length > 0 || !from || !to) {
     return { ok: false, errors };
   }
@@ -257,7 +263,8 @@ export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest
         riskBudget,
         alternatives,
         preferLines,
-        narrows
+        narrows,
+        shorter
       }).filter(([, v]) => v !== undefined)
     )
   );

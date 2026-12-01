@@ -595,6 +595,23 @@ or a wait the request asks for.
   in a narrow channel near the threshold are coarser than a leg's corridor; a larger weight can
   then find no safer route, and the listing says so rather than calling it safer. Alternatives
   are planned at one departure: not with `latestDeparture`.
+- **Shorter route** (decision, 2026-12-01): with `shorter: true` (the panel asks for it), beside a
+  route that passes as planned, the cheapest way along the charted lines at the harbour corridor
+  (`plan/shorter.ts`, `plan/marked-lines.ts`) where a leg the check fails, but whose flags the
+  fallback may cross (`crossable`: never land, water with no chart or a hard rule), costs 21 times
+  its length instead of closing the way. A line's dead end is joined to the nearest points within
+  300 m that the lines reach only more than twice as far round (`plan/line-bridges.ts`): lines
+  drawn from fairway areas stop where the areas leave a gap. Each failing leg is cut by bisection
+  to its failing middle, to 2 m, and the stretches between pulled straight as the fairway stage
+  pulls its way. The way is proved as one `narrows` part and listed as `shorter` (route, length,
+  `saves`, `failing` metres, risk, status, legs) only when it saves at least 1000 m and 10 % of
+  the passing route, fails over 300 m at most, and every leg is crossable. It is never the plan's
+  route and never ranked `ok`: its failing legs are the route check's `fail`, marked, and the
+  skipper chooses (invariants 1, 2, 4 hold; the decision is to show such a route at all, which
+  before only the fallback did when nothing passed). The case, on Open Data Charts with the
+  derived fairway lines: Parainen–Nauvo passes round the south, 18.22 nm; the shorter route
+  past Sattmark is 13.6 nm, 29 legs, one of them 98 m across Parainen harbour, charted only as a
+  0–3 m depth area between two swept parts of the Haverö–Högen fairway.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height
   setting or `design.airHeight`): blocked under a bridge or an overhead cable or pipe whose
   clearance minus the water level rise above its datum is below air height plus 0.5 m.

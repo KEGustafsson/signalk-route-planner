@@ -414,3 +414,19 @@ describe("panel model", () => {
     expect(P.offersFallback(503, {})).toBe(false);
   });
 });
+
+describe("the shorter route's texts", () => {
+  const s = { length: 24_076, saves: 9_002, failing: 101.6 };
+
+  test("the offer says how much shorter it is and how much of it fails the check", () => {
+    expect(P.shorterOffer(s)).toBe(
+      "Show a route 4.9 nm shorter (13.0 nm): 102 m of it fails the route check"
+    );
+  });
+
+  test("once written, it says the failing legs are marked and to check them", () => {
+    const text = P.shorterWritten(s);
+    expect(text).toContain("13.0 nm, 4.9 nm shorter");
+    expect(text).toContain("102 m of it fails the route check (see the legs below)");
+  });
+});

@@ -16,6 +16,9 @@ const result = $("result");
 const table = $("legs");
 const creditsLine = $("credits");
 const lowest = $("lowest");
+const shorterButton = $("shorter");
+/** The shorter route the last plan offered beside its own (`plan/shorter.ts`), to write on request. */
+let offeredShorter;
 const has = (c) => client.hasCapability(c);
 
 /** The boat's last position from Signal K, when the host streams it. */
@@ -114,7 +117,7 @@ function latest(hours, enRoute) {
 function requestFor(ends, params, fallback = false) {
   return {
     ...ends,
-    ...(fallback && { fallback: true }),
+    ...(fallback ? { fallback: true } : { shorter: true }),
     ...($("lines").checked && { preferLines: true }),
     ...params.fields,
     ...latest(Number($("wait").value), true)
@@ -230,6 +233,8 @@ async function planSelected(fallback = false) {
   const op = ++latestOp;
   button.disabled = true;
   lowest.hidden = true;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
   table.hidden = true;
   // The credits stay with the route on the chart until a plan replaces it.
   show("muted", "Planning…");
@@ -262,6 +267,11 @@ async function planSelected(fallback = false) {
     if (status === 200 && (await write(routeId, route, body.route.coordinates, op))) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
+      if (body.shorter) {
+        offeredShorter = { routeId, shorter: body.shorter, attributions: body.attributions };
+        shorterButton.textContent = P.shorterOffer(body.shorter);
+        shorterButton.hidden = false;
+      }
     }
   } catch (err) {
     if (op === latestOp) {
@@ -469,6 +479,24 @@ for (const picked of [select, $("boat"), $("first")]) {
   picked.addEventListener("change", prepareAhead);
 }
 lowest.addEventListener("click", () => void planSelected(true));
+shorterButton.addEventListener("click", () => void useShorter());
+
+/** Writes the shorter route the last plan offered, its failing legs marked (`plan/shorter.ts`). */
+async function useShorter() {
+  const offer = offeredShorter;
+  if (!offer) {
+    return;
+  }
+  const op = ++latestOp;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
+  const route = await client.call("route.get", { routeId: offer.routeId });
+  if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
+    showLegs(offer.shorter.check.legs);
+    showCredits(P.credits(offer.attributions));
+    show("fail", P.shorterWritten(offer.shorter));
+  }
+}
 $("paramsToggle").addEventListener("click", () => {
   const open = $("paramsBody").hidden;
   $("paramsBody").hidden = !open;

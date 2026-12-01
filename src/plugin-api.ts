@@ -273,7 +273,8 @@ function inputOf(
     riskBudget: req.riskBudget,
     alternatives: req.alternatives,
     preferLines: req.preferLines,
-    narrows: req.narrows
+    narrows: req.narrows,
+    shorter: req.shorter
   };
 }
 

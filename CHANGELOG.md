@@ -2,6 +2,17 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- The shorter route: a plan asked with `shorter: true` (the panel does) lists, beside a route that
+  passes, a much shorter way along the charted lines over a short stretch the route check fails,
+  its failing legs marked `fail` by the check: at least 1 km and 10 % shorter, failing over at most
+  300 m, never over land, uncharted water or a hard rule. The panel shows a button for it and
+  writes it only when picked. Parainen–Nauvo passes round the south, 17.86 nm; past Sattmark it is
+  13.6 nm with 98 m of Parainen harbour charted only as 0–3 m.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
