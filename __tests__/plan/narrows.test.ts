@@ -150,6 +150,16 @@ describe("narrows", () => {
     expect(api.sessions.map((s) => s.xteLimit)).toEqual([0, 30]);
   });
 
+  test("the shortest route takes a sound that saves more than entering it costs", async () => {
+    // Two islands 1500 m round with a 60 m sound between them: the way round is over 1 km longer.
+    const chart = sound(1500);
+    const shortest = await planned(chart);
+    expect(shortest.r.status).toBe(200);
+    expect(throughSound(shortest.body.route.coordinates)).toBe(true);
+    expect(shortest.body.check.parts.some((p) => p.part === "narrows")).toBe(true);
+    expect(eachAtItsCorridor(chart, shortest.body)).toBe(true);
+  });
+
   test("round an island every leg keeps the request's corridor, pulled straight at it", async () => {
     const chart = { obstacles: [{ x: 3000, y: 0, r: 400 }] };
     const { r, body, api } = await planned(chart);

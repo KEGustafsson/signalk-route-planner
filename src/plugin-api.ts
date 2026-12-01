@@ -120,7 +120,8 @@ export function beatable(
   req: PlanRequest,
   coverage: Bbox | undefined,
   byLength = true,
-  narrowWeight = 0
+  narrowWeight = 0,
+  narrowEntry = 0
 ): boolean {
   const judged = judgedIn(coverage);
   if (judged === undefined || within(judged, searchRegion(req.from, req.to))) {
@@ -145,7 +146,9 @@ export function beatable(
     return true;
   }
   return (
-    body.length + narrowWeight * narrowsLength(body.length, body.check) >=
+    body.length +
+      narrowWeight * narrowsLength(body.length, body.check) +
+      narrowEntry * narrowsParts(body.check) >=
     leavingAtLeast(req.from, req.to, judged)
   );
 }
@@ -181,9 +184,24 @@ export function narrowsWeight(opts: PlanOptions, req: PlanRequest): number {
   return own.narrows ? Math.max(own.narrowWeight, 0) : 0;
 }
 
+/** What entering a narrow passage adds to the price of a plan of `req`, metres. */
+export function narrowsEntry(opts: PlanOptions, req: PlanRequest): number {
+  const own = requestOptions(opts, req);
+  return own.narrows ? Math.max(own.narrowEntry, 0) : 0;
+}
+
+/** How many narrows parts, passages entered, the route's check lists. */
+function narrowsParts(check: unknown): number {
+  const parts = (check as { parts?: unknown } | undefined)?.parts;
+  return Array.isArray(parts)
+    ? parts.filter((p) => (p as { part?: unknown }).part === "narrows").length
+    : 0;
+}
+
 const pricing = (opts: PlanOptions, req: PlanRequest) => ({
   byLength: pricedByLength(opts, req),
-  narrowWeight: narrowsWeight(opts, req)
+  narrowWeight: narrowsWeight(opts, req),
+  narrowEntry: narrowsEntry(opts, req)
 });
 
 /** The band inside a prepared index's box where it reads no coverage, metres, at most. */
@@ -222,13 +240,22 @@ async function widened(
   req: PlanRequest,
   planOn: (on: PlanningApiV1) => Promise<Reply>,
   wider: (reach: Reach) => Promise<PlanningApiV1 | Reply>,
-  pricing: { byLength: boolean; narrowWeight: number },
+  pricing: { byLength: boolean; narrowWeight: number; narrowEntry: number },
   note: (message: string) => void = () => undefined
 ): Promise<Reply> {
   let on = api;
   let reply = await planOn(on);
   for (const reach of ["snug", "whole"] as const) {
-    if (!beatable(reply, req, on.coverage(), pricing.byLength, pricing.narrowWeight)) {
+    if (
+      !beatable(
+        reply,
+        req,
+        on.coverage(),
+        pricing.byLength,
+        pricing.narrowWeight,
+        pricing.narrowEntry
+      )
+    ) {
       break;
     }
     note(

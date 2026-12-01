@@ -185,9 +185,11 @@ export function costShortcut(
   path: readonly LonLat[],
   weight: (n: QuadNode) => number,
   priced: (v: Verdict, a: LonLat, b: LonLat) => number,
-  cost?: RiskCost
+  cost?: RiskCost,
+  step?: (from: QuadNode, to: QuadNode) => number
 ): Priced {
   const sums = [0];
+  let before: QuadNode | undefined;
   path.slice(1).forEach((b, k) => {
     const a = path[k] as LonLat;
     const [ax, ay] = tree.units(a);
@@ -195,7 +197,11 @@ export function costShortcut(
     const leaf = tree.leafAt((ax + bx) / 2, (ay + by) / 2);
     const w = leaf ? weight(leaf) : Infinity;
     const per = Number.isFinite(w) ? w : 1 + (leaf ? riskCost(leaf, cost) : 0);
-    sums.push((sums[k] as number) + haversine(a, b) * per);
+    // A step into another square as the search priced it (narrow water's entry), metres: a
+    // shortcut that leaves the narrow water saves what the path paid to enter it.
+    const into = step && leaf && before && leaf !== before ? step(before, leaf) : 0;
+    before = leaf ?? before;
+    sums.push((sums[k] as number) + haversine(a, b) * per + into);
   });
   const total = sums[sums.length - 1] as number;
   // Pulling asks `accept` and then `score` of the same shortcut: priced once.

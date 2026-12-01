@@ -20,6 +20,13 @@ import { MAX_BOX_KM2 } from "./quadtree";
 export interface Narrow {
   /** Per-metre cost added in water only the narrow corridor passes. */
   weight: number;
+  /**
+   * Cost of entering narrow water from wide, metres, and in the tree's units: once per passage,
+   * so a narrow passage is taken where it saves more than that, and a shore is not hugged for a
+   * few metres (decision, 2026-12-02).
+   */
+  entry: number;
+  entryUnits: number;
   /** The request's corridor less the session's, metres. */
   margin: number;
   /** Whether the request's corridor passes every point of square `n`. */
@@ -33,14 +40,17 @@ export function narrowIn(
   tree: QuadTree,
   session: Session,
   rule: PassRule,
-  c: { margin: number; weight: number; fairway?: (n: QuadNode) => boolean }
+  c: { margin: number; weight: number; entry?: number; fairway?: (n: QuadNode) => boolean }
 ): Narrow {
   const seen = new IdMap<boolean>();
   const onLine = new IdMap<boolean>();
   const { fairway } = c;
   const field = fieldOf(session, rule);
+  const entry = Math.max(0, c.entry ?? 0);
   return {
     weight: c.weight,
+    entry,
+    entryUnits: entry / tree.shape.unit,
     margin: c.margin,
     // A square's place against the lines does not change: told once.
     fairway: fairway
@@ -150,16 +160,56 @@ export function narrowShare(
   b: LonLat,
   stop: () => boolean = () => false
 ): number {
+  return narrowRuns(nar, tree, a, b, stop).share;
+}
+
+/**
+ * Leg a–b's narrow water: its share, as `narrowShare`, and how many stretches of it the leg
+ * enters from wide water, each a passage `Narrow.entry` prices once. A stretch the leg starts in
+ * was entered before it.
+ */
+export function narrowRuns(
+  nar: Narrow,
+  tree: QuadTree,
+  a: LonLat,
+  b: LonLat,
+  stop: () => boolean = () => false
+): { share: number; entries: number } {
   const ua = tree.units(a);
   const ub = tree.units(b);
   const len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]);
   if (len === 0) {
-    return 0;
+    return { share: 0, entries: 0 };
   }
   const spans = tree
     .leaves((q) => inside(q, ua, ub) > 0, true, stop)
     .filter((n) => !stop() && narrowCost(nar, n) > 0)
     .map((n) => span(n, ua, ub))
     .filter((s) => s !== undefined);
-  return Math.min(1, covered(spans));
+  // Stretches meeting end to end are one passage.
+  let entries = 0;
+  let reached = -1;
+  for (const [t0, t1] of [...spans].sort((p, q) => p[0] - q[0])) {
+    if (t0 > reached + 1e-9 && t0 > 1e-9) {
+      entries++;
+    }
+    reached = Math.max(reached, t1);
+  }
+  return { share: Math.min(1, covered(spans)), entries };
+}
+
+/**
+ * The cost per metre narrow water adds to leg a–b, `length` metres long: its share at
+ * `weight`, and each passage it enters at `entry` spread over the leg.
+ */
+export function narrowPerMetre(
+  nar: Narrow,
+  tree: QuadTree,
+  a: LonLat,
+  b: LonLat,
+  length: number,
+  stop: () => boolean = () => false
+): number {
+  const { share, entries } = narrowRuns(nar, tree, a, b, stop);
+  return nar.weight * share + (length > 0 ? (nar.entry * entries) / length : 0);
 }

@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
 import type { Narrow } from "../../src/search/narrow";
-import { inside, narrowShare } from "../../src/search/narrow";
+import { inside, narrowRuns, narrowShare } from "../../src/search/narrow";
 import type { QuadNode, QuadTree } from "../../src/search/quadtree";
 
 /** The length of a leg inside a square (`search/narrow.ts`), by which a shortcut is priced. */
@@ -49,10 +49,23 @@ describe("a leg's share in narrow water", () => {
     units: (p: LonLat): [number, number] => [p[0], p[1]],
     leaves: (touches: (n: QuadNode) => boolean) => leaves.filter(touches)
   } as unknown as QuadTree;
-  const nar: Narrow = { weight: 1, margin: 20, wide: (n) => n.x >= 10, fairway: () => false };
+  const nar: Narrow = {
+    weight: 1,
+    entry: 300,
+    entryUnits: 300,
+    margin: 20,
+    wide: (n) => n.x >= 10,
+    fairway: () => false
+  };
 
   test("a leg along the edge two narrow squares share counts that stretch once", () => {
     expect(narrowShare(nar, tree, [0, 10], [20, 10])).toBeCloseTo(0.5);
+  });
+
+  test("a leg enters a narrow stretch once, and not one it starts in", () => {
+    // Wide x 10..20, narrow x 0..10: from the wide side in, one passage entered.
+    expect(narrowRuns(nar, tree, [20, 10], [0, 10]).entries).toBe(1);
+    expect(narrowRuns(nar, tree, [0, 10], [20, 10]).entries).toBe(0);
   });
 
   test("no square is priced once the work is spent", () => {

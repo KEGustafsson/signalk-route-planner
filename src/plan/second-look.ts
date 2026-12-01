@@ -23,10 +23,16 @@ export const DETOUR = 1.25;
 const lengthOf = (c: readonly LonLat[]): number =>
   c.slice(1).reduce((s, b, i) => s + haversine(c[i] as LonLat, b), 0);
 
-/** A stretch's price as the search prices it: its length, and narrow water at `narrow` more. */
-export function priceOf(parts: readonly Part[], narrow: number): number {
+/**
+ * A stretch's price as the search prices it: its length, narrow water at `narrow` more per
+ * metre, and `entry` metres for each narrows part, a passage entered.
+ */
+export function priceOf(parts: readonly Part[], narrow: number, entry = 0): number {
   return parts.reduce(
-    (s, p) => s + lengthOf(p.coordinates) * (p.kind === "narrows" ? 1 + narrow : 1),
+    (s, p) =>
+      s +
+      lengthOf(p.coordinates) * (p.kind === "narrows" ? 1 + narrow : 1) +
+      (p.kind === "narrows" ? entry : 0),
     0
   );
 }
@@ -62,14 +68,15 @@ function spliced(
   again: readonly Part[],
   at: LonLat,
   end: "start" | "end",
-  narrow: number
+  narrow: number,
+  entry = 0
 ): Part[] {
   const [head, tail] = cutAt(found, at);
   const old = end === "end" ? tail : head;
   if (fallen(again) && !fallen(old)) {
     return [...found];
   }
-  if (priceOf(again, narrow) >= priceOf(old, narrow) - 1) {
+  if (priceOf(again, narrow, entry) >= priceOf(old, narrow, entry) - 1) {
     return [...found];
   }
   return end === "end" ? [...head, ...again] : [...again, ...tail];
@@ -100,7 +107,7 @@ export function lookFrom(path: readonly LonLat[], end: "start" | "end"): LonLat 
 export async function secondLook(
   found: Staged,
   plan: (a: LonLat, b: LonLat, maxWork: number) => Promise<Staged>,
-  c: { maxWork: number; narrow: number }
+  c: { maxWork: number; narrow: number; entry?: number }
 ): Promise<Staged> {
   if (!found.ok) {
     return found;
@@ -130,7 +137,7 @@ export async function secondLook(
       return { ok: false, refusal: { ...refusal, unverified, work }, direct: found.direct, work };
     }
     if (again.ok) {
-      parts = spliced(parts, again.parts, at, end, c.narrow);
+      parts = spliced(parts, again.parts, at, end, c.narrow, c.entry);
     }
   }
   return { ...found, parts, work, squares };

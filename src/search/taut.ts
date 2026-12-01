@@ -6,7 +6,7 @@ import { verdictWeight } from "./fallback";
 import type { PassRule } from "./passes";
 import { passes } from "./passes";
 import type { Narrow } from "./narrow";
-import { narrowShare } from "./narrow";
+import { narrowPerMetre } from "./narrow";
 import type { Preferred } from "./prefer";
 import { offShare } from "./prefer";
 import type { PullLimits } from "./pull";
@@ -465,7 +465,7 @@ export function tautRule(
     cost: (v, a, b) =>
       verdictWeight(v, rule, { fallback: how.fallback, ...(how.cost && { cost: how.cost }) }) +
       (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
-      (narrow ? narrow.weight * narrowShare(narrow, tree, a, b) : 0),
+      (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b)) : 0),
     rank: (v) => (passes(v, rule) ? 0 : (STATUS_RANK[v.status] ?? 3)),
     // A strict route without a risk cost prices every passing leg alike, as A* did.
     passing: !how.fallback && how.cost === undefined

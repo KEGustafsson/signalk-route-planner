@@ -4,6 +4,15 @@ All notable changes to signalk-route-planner are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The shortest route prices narrow water (narrower than the request's corridor) by a cost of
+  entering it, 300 m once per passage, and 5 % per metre, where each metre cost double before. A
+  narrow passage that saves real distance is taken: into Stenskär the route went 858 m round
+  the swept fairway, longer than the fairway route. A shore is still not hugged for a few metres.
+  The fairway route keeps its pricing. Routes now plan alike on the Traficom WFS with the FTIA's
+  lines and on Open Data Charts alone.
+
 ### Added
 
 - The shorter route: a plan asked with `shorter: true` (the panel does) lists, beside a route that
