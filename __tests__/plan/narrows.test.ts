@@ -90,8 +90,9 @@ describe("narrows", () => {
     expect(parts.every(([p, x]) => (p === "narrows" ? x === 0 : x === 30))).toBe(true);
     expect(eachAtItsCorridor(chart, body)).toBe(true);
     expect(body.check.legs.every((l) => l.status === "ok")).toBe(true);
-    // The search at the harbour corridor, then its legs checked at the request's corridor.
-    expect(api.sessions.map((s) => s.xteLimit)).toEqual([0, 30]);
+    // The search at the harbour corridor, its legs checked at the request's corridor, then the
+    // way round the sound looked for there, which is not within the sound's entry.
+    expect(api.sessions.map((s) => s.xteLimit)).toEqual([0, 30, 30]);
     // The request's corridor does not pass the sound.
     expect(legStatus(chart, at(2900, 0), at(3100, 0), 40)).toBe("fail");
   });

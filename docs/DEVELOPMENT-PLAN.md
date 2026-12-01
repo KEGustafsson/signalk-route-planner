@@ -272,6 +272,17 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
       squares' price of the way round an island exceeds its true length by over 200 m. The
       Freeboard routes then plan alike on the Traficom WFS with the FTIA's lines and on Open
       Data Charts alone: shortest and fairway within 0.03 nm, medians 0–31 m apart.
+    - Decided (2026-12-02): `narrowEntry` is a rule about the route, not only a price on the
+      search's squares, and the rule is applied again on the route drawn tight
+      (`plan/narrow-gain.ts`): each `narrows` part stays only when the way round it between its
+      own ends, searched at the request's corridor and drawn tight the same way, is at least
+      `narrowEntry` longer; else the way round replaces it and the route parts it joins are
+      drawn tight again. The search for the way round is bounded by the passage's length plus
+      `narrowEntry`; one not found within that or the work left leaves the passage, which is
+      proved at the harbour corridor in either case (invariants 1, 2). A square's length is not
+      the route's, so the search alone could keep a passage the drawn route does not earn, or
+      drop one it does by the squares' surplus round an island. Parainen–GK Port's shortest
+      route on Open Data Charts then came 73 m at most from the WFS route's, from 161 m.
     - Decided: on by default. A corridor of the request's xte is a choice of comfort the
       archipelago's fairways do not leave room for; the legs it does not hold to are named, and
       the route check still decides each leg at the corridor it is planned at.

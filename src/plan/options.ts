@@ -86,7 +86,9 @@ export interface PlanOptions {
    * The shortest route's narrow water (decision, 2026-12-02): a small cost per metre and a cost
    * of entering a passage, metres, so one that saves distance is taken (into Stenskär the way
    * round was 858 m longer at 1 per metre) while a shore is not hugged for the few metres it
-   * saves. A route kept to lines (`preferLines`) takes `narrowWeightLines` and no entry cost.
+   * saves. The entry is a rule about the drawn route too (`narrow-gain.ts`): a passage stays
+   * only when the way round it at the request's corridor, drawn tight, is `narrowEntry` longer.
+   * A route kept to lines (`preferLines`) takes `narrowWeightLines` and no entry cost.
    */
   narrowWeight: number;
   narrowEntry: number;
