@@ -155,6 +155,7 @@ export function treeFor(
     held.narrow = narrowIn(tree, session, rule, {
       margin: opts.wideMargin,
       weight: opts.narrowWeight,
+      entry: opts.narrowEntry,
       ...(lines && { fairway: (n: QuadNode) => offLine(lines, n) === 0 })
     });
   }

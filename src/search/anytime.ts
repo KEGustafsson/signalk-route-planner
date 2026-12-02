@@ -14,10 +14,12 @@ const MIN_GAIN = 1e-3;
 export function pathCost(
   tree: QuadTree,
   points: readonly XY[],
-  weight?: (n: QuadNode) => number
+  weight?: (n: QuadNode) => number,
+  step?: (from: QuadNode, to: QuadNode) => number
 ): { cost: number; risky: number } {
   let cost = 0;
   let risky = 0;
+  let before: QuadNode | undefined;
   for (let k = 1; k < points.length; k++) {
     const a = points[k - 1] as XY;
     const b = points[k] as XY;
@@ -25,6 +27,11 @@ export function pathCost(
     const w = leaf && weight ? weight(leaf) : 1;
     const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
     cost += d * (Number.isFinite(w) ? w : 1);
+    // The cost of stepping into a square, as A* priced it, once per square entered.
+    if (step && leaf && before && leaf !== before) {
+      cost += step(before, leaf);
+    }
+    before = leaf ?? before;
     risky += leaf && leaf.state !== "free" ? d : 0;
   }
   return { cost, risky };
@@ -41,7 +48,8 @@ export async function cheapest(
   tree: QuadTree,
   search: (greed: number) => Promise<SearchResult>,
   greed: { first: number; fine: number },
-  weight?: (n: QuadNode) => number
+  weight?: (n: QuadNode) => number,
+  step?: (from: QuadNode, to: QuadNode) => number
 ): Promise<SearchResult> {
   const found = await search(greed.first);
   if (!found.found || greed.first <= greed.fine) {
@@ -51,7 +59,7 @@ export async function cheapest(
   if (!fine.found) {
     return found;
   }
-  const a = pathCost(tree, found.points, weight);
-  const b = pathCost(tree, fine.points, weight);
+  const a = pathCost(tree, found.points, weight, step);
+  const b = pathCost(tree, fine.points, weight, step);
   return b.cost <= a.cost * (1 - MIN_GAIN) && b.risky <= a.risky + 1e-9 ? fine : found;
 }

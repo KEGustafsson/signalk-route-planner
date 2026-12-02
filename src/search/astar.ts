@@ -26,6 +26,11 @@ export interface SearchLimits {
    * leaves cost 1 and no other leaf is entered.
    */
   weight?(n: QuadNode): number;
+  /**
+   * A cost, units, of a step from leaf `from` into leaf `to` on top of their lengths: narrow
+   * water's cost of entering it (`search/narrow.ts`). Absent, none.
+   */
+  step?(from: QuadNode, to: QuadNode): number;
   /** True once the search has used its work; it then stops. */
   exhausted(): boolean;
   /** Called every `every` expansions, so other work can run. */
@@ -62,6 +67,7 @@ interface State {
   tree: QuadTree;
   pos: (n: QuadNode) => XY;
   weight: (n: QuadNode) => number;
+  step: (from: QuadNode, to: QuadNode) => number;
   enter: (n: QuadNode) => boolean;
   goal: XY;
   greed: number;
@@ -104,7 +110,10 @@ function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
   const gn = st.g.get(n.id) as number;
   const ln = st.len.get(n.id) ?? 0;
   const gm =
-    gn + dist(st.pos(n), portal) * weightOf(st, n) + dist(portal, st.pos(m)) * weightOf(st, m);
+    gn +
+    dist(st.pos(n), portal) * weightOf(st, n) +
+    dist(portal, st.pos(m)) * weightOf(st, m) +
+    (m.state === "unknown" ? 0 : st.step(n, m));
   const lm = ln + dist(st.pos(n), portal) + dist(portal, st.pos(m));
   const better = gm < (st.g.get(m.id) ?? Infinity);
   if (better) {
@@ -155,8 +164,9 @@ function classify(st: State, n: QuadNode): boolean {
     return false;
   }
   const b = st.back.get(n.id);
-  if (b && (st.weight(n) !== 1 || n.size > 1)) {
-    // Queued at weight 1, or at a lower bound: queue it again at its own cost, from
+  if (b && (st.weight(n) !== 1 || n.size > 1 || st.step(b.prev, n) > 0)) {
+    // Queued at weight 1, at a lower bound, or without the step into it (`relax` leaves a
+    // square's step out until it is known): queue it again at its own cost, from
     // whichever expanded square beside it is the cheapest way in (the portal sets the
     // length inside it).
     st.g.delete(n.id);
@@ -184,12 +194,13 @@ export async function aStar(
   goal: XY,
   limits: SearchLimits
 ): Promise<SearchResult> {
-  const { weight, enter } = weighing(limits);
+  const { weight, enter, step } = weighing(limits);
   const { h, hSquare } = estimates(limits, goal);
   const st: State = {
     tree,
     pos: (n) => (n === from ? start : n === to ? goal : centre(n)),
     weight,
+    step,
     enter,
     goal,
     greed: Math.max(1, limits.greed ?? 1),
@@ -265,10 +276,11 @@ function estimates(
   return { h, hSquare };
 }
 
-/** The per-metre weight of a leaf and whether it may be entered at all. */
+/** The per-metre weight of a leaf, whether it may be entered at all, and a step's own cost. */
 function weighing(limits: SearchLimits): {
   weight: (n: QuadNode) => number;
   enter: (n: QuadNode) => boolean;
+  step: (from: QuadNode, to: QuadNode) => number;
 } {
   const of = limits.weight ?? ((n: QuadNode) => (n.state === "free" ? 1 : Infinity));
   // A classified leaf's weight does not change: told once, as each relaxation asks it again.
@@ -284,7 +296,7 @@ function weighing(limits: SearchLimits): {
     }
     return w;
   };
-  return { weight, enter: (n) => Number.isFinite(weight(n)) };
+  return { weight, enter: (n) => Number.isFinite(weight(n)), step: limits.step ?? (() => 0) };
 }
 
 function walkBack(

@@ -260,6 +260,40 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     the harbour corridor passes too. Narrows are off with a risk cost (`riskWeight` > 0: the
     balanced and safest alternatives ask for room), when the request's corridor is no wider than
     the harbour's, and with `narrows: false`.
+    - Decided (2026-12-02): narrow water is priced by a cost of entering it, `narrowEntry`
+      300 m, once per passage (`SearchLimits.step` in A\*, the path's price in string pulling,
+      `narrowRuns` along a leg), and 0.05 more per metre (`narrowWeight`), for the shortest
+      route; a route kept to lines takes 1 per metre and no entry cost
+      (`narrowWeightLines`). At 1 per metre alone, GK Port–Stenskär's shortest went 858 m
+      round the narrow swept fairway into Stenskär, longer than the fairway route, and on Open
+      Data Charts 970 m round from another handover: the two sources' routes parted by 0.5 nm.
+      A per-metre cost small enough to take the fairway hugged an island's shore for 11 m
+      instead of keeping the corridor; an entry cost of 300 m does neither, since the A\*
+      squares' price of the way round an island exceeds its true length by over 200 m. The
+      Freeboard routes then plan alike on the Traficom WFS with the FTIA's lines and on Open
+      Data Charts alone: shortest and fairway within 0.03 nm, medians 0–31 m apart.
+    - Decided (2026-12-02): `narrowEntry` is a rule about the route, not only a price on the
+      search's squares, and the rule is applied again on the route drawn tight
+      (`plan/narrow-gain.ts`): each `narrows` part stays only when the way round it between its
+      own ends, searched at the request's corridor and drawn tight the same way, is at least
+      `narrowEntry` longer; else the way round replaces it and the route parts it joins are
+      drawn tight again. The search for the way round is bounded by the passage's length plus
+      `narrowEntry`; one not found within that or the work left leaves the passage, which is
+      proved at the harbour corridor in either case (invariants 1, 2). A square's length is not
+      the route's, so the search alone could keep a passage the drawn route does not earn, or
+      drop one it does by the squares' surplus round an island. Parainen–GK Port's shortest
+      route on Open Data Charts then came 73 m at most from the WFS route's, from 161 m.
+    - Decided (2026-12-02): a passage is entered where the route crosses from wide water into
+      narrow water, once, whatever a metre of it costs (`isNarrow`, apart from `narrowCost`).
+      Inside a leg, `narrowRuns` counts each narrow stretch that starts past the leg's start;
+      at a waypoint, the join of its two legs decides (`entersAt`: the square just after it
+      along the next leg narrow, the one just before it along the last leg not), as no leg
+      alone can tell where the route came from. A stretch starting within `JOIN_STEP` of a
+      leg's end is the join's, so a waypoint that rounding puts just inside narrow water is
+      entered once. Pulling (`costShortcut`) prices the path and each shortcut by the same
+      joins, a shortcut's start from the route's last kept waypoint (`Priced`'s `from`), and
+      tightening (`TautRule.joins`) adds the joins a change makes or removes; the second look
+      compares whole routes, two narrows parts meeting priced as one passage.
     - Decided: on by default. A corridor of the request's xte is a choice of comfort the
       archipelago's fairways do not leave room for; the legs it does not hold to are named, and
       the route check still decides each leg at the corridor it is planned at.

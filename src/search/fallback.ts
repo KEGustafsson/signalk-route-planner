@@ -178,15 +178,24 @@ export function verdictWeight(
  * cost with the path's on to its end is lowest: pulling straightens the route the search found
  * without undoing what it paid to keep from the margin. A piece whose
  * square the search's weight does not price, such as a checked leg joining an end, is priced
- * as free water at its square's risk.
+ * as free water at its square's risk. `joins` prices what the route pays where two legs meet
+ * (narrow water entered there, `search/narrow.ts` `entersAt`), on the path and the shortcut
+ * alike.
  */
 export function costShortcut(
   tree: QuadTree,
   path: readonly LonLat[],
   weight: (n: QuadNode) => number,
   priced: (v: Verdict, a: LonLat, b: LonLat) => number,
-  cost?: RiskCost
+  cost?: RiskCost,
+  joins?: (prev: LonLat, at: LonLat, next: LonLat) => number
 ): Priced {
+  const join = joins ?? (() => 0);
+  // What the path pays at its waypoint k, where its legs k-1 and k meet.
+  const at = (k: number): number =>
+    k >= 1 && k + 1 < path.length
+      ? join(path[k - 1] as LonLat, path[k] as LonLat, path[k + 1] as LonLat)
+      : 0;
   const sums = [0];
   path.slice(1).forEach((b, k) => {
     const a = path[k] as LonLat;
@@ -195,23 +204,42 @@ export function costShortcut(
     const leaf = tree.leafAt((ax + bx) / 2, (ay + by) / 2);
     const w = leaf ? weight(leaf) : Infinity;
     const per = Number.isFinite(w) ? w : 1 + (leaf ? riskCost(leaf, cost) : 0);
-    sums.push((sums[k] as number) + haversine(a, b) * per);
+    sums.push((sums[k] as number) + haversine(a, b) * per + at(k));
   });
   const total = sums[sums.length - 1] as number;
   // Pulling asks `accept` and then `score` of the same shortcut: priced once.
-  let last: { v: Verdict; i: number; j: number; price: number } | undefined;
-  const own = (v: Verdict, i: number, j: number): number => {
-    if (last?.v === v && last.i === i && last.j === j) {
+  let last: { v: Verdict; i: number; j: number; from?: LonLat; price: number } | undefined;
+  /**
+   * The shortcut path[i]–path[j] with its joins: at path[i], from `from`, the route's last kept
+   * waypoint before it (the path's own when pulling keeps it); at path[j], on along the path.
+   */
+  const own = (v: Verdict, i: number, j: number, from?: LonLat): number => {
+    if (last?.v === v && last.i === i && last.j === j && last.from === from) {
       return last.price;
     }
     const a = path[i] as LonLat;
     const b = path[j] as LonLat;
-    const price = haversine(a, b) * priced(v, a, b);
-    last = { v, i, j, price };
+    const after = path[j + 1];
+    const atJoins = (from ? join(from, a, b) : 0) + (after ? join(a, b, after) : 0);
+    const price = haversine(a, b) * priced(v, a, b) + atJoins;
+    last = { v, i, j, ...(from && { from }), price };
     return price;
   };
+  // The path between the same two points, joins at both included as the shortcut's are.
+  const between = (i: number, j: number, from?: LonLat): number =>
+    (sums[j] as number) -
+    (sums[i] as number) -
+    at(i) +
+    (from ? join(from, path[i] as LonLat, path[i + 1] as LonLat) : 0) +
+    at(j);
   return {
-    accept: (v, i, j) => own(v, i, j) <= (sums[j] as number) - (sums[i] as number) + 1e-6,
-    score: (v, i, j) => own(v, i, j) + total - (sums[j] as number)
+    accept: (v, i, j, from) => {
+      const before = from ?? path[i - 1];
+      return own(v, i, j, before) <= between(i, j, before) + 1e-6;
+    },
+    score: (v, i, j, from) => {
+      const before = from ?? path[i - 1];
+      return own(v, i, j, before) + total - (sums[j] as number) - at(j);
+    }
   };
 }

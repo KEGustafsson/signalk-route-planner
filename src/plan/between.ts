@@ -47,6 +47,7 @@ export async function between(
         pause: () => session.pause(),
         every: 64,
         weight: how.mode.weight,
+        ...(how.mode.step && { step: how.mode.step }),
         greed,
         ...(g && guided && { heuristic: (p: [number, number]) => g.to(p) }),
         // A route in hand the search's must be shorter than, metres, in the tree's units.
@@ -54,6 +55,7 @@ export async function between(
       });
     },
     { first, fine: FINE_GREED },
-    how.mode.weight
+    how.mode.weight,
+    how.mode.step
   );
 }

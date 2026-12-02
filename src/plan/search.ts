@@ -15,7 +15,7 @@ import {
   verdictWeight
 } from "../search/fallback";
 import type { Narrow } from "../search/narrow";
-import { narrowShare } from "../search/narrow";
+import { narrowJoins, narrowPerMetre } from "../search/narrow";
 import type { Preferred, PreferredLine } from "../search/prefer";
 import { offLine, offShare, preferredIn, splitsForLines } from "../search/prefer";
 import type { Priced, Shortcut } from "../search/pull";
@@ -357,10 +357,11 @@ async function searchTree(
         return (
           base +
           (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
-          (narrow ? narrow.weight * narrowShare(narrow, tree, a, b, stop) : 0)
+          (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b), stop) : 0)
         );
       },
-      cost
+      cost,
+      narrowJoins(narrow, tree)
     );
     return { priced };
   };

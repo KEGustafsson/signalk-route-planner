@@ -221,7 +221,11 @@ export async function stages(
   return secondLook(
     found,
     (a, b, maxWork) => stagesOnce({ ...st, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
-    { maxWork: st.opts.maxWork, narrow: st.opts.narrows ? Math.max(st.opts.narrowWeight, 0) : 0 }
+    {
+      maxWork: st.opts.maxWork,
+      narrow: st.opts.narrows ? Math.max(st.opts.narrowWeight, 0) : 0,
+      entry: st.opts.narrows ? Math.max(st.opts.narrowEntry, 0) : 0
+    }
   );
 }
 

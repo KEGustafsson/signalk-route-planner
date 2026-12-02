@@ -20,6 +20,13 @@ import { MAX_BOX_KM2 } from "./quadtree";
 export interface Narrow {
   /** Per-metre cost added in water only the narrow corridor passes. */
   weight: number;
+  /**
+   * Cost of entering narrow water from wide, metres, and in the tree's units: once per passage,
+   * so a narrow passage is taken where it saves more than that, and a shore is not hugged for a
+   * few metres (decision, 2026-12-02).
+   */
+  entry: number;
+  entryUnits: number;
   /** The request's corridor less the session's, metres. */
   margin: number;
   /** Whether the request's corridor passes every point of square `n`. */
@@ -33,14 +40,17 @@ export function narrowIn(
   tree: QuadTree,
   session: Session,
   rule: PassRule,
-  c: { margin: number; weight: number; fairway?: (n: QuadNode) => boolean }
+  c: { margin: number; weight: number; entry?: number; fairway?: (n: QuadNode) => boolean }
 ): Narrow {
   const seen = new IdMap<boolean>();
   const onLine = new IdMap<boolean>();
   const { fairway } = c;
   const field = fieldOf(session, rule);
+  const entry = Math.max(0, c.entry ?? 0);
   return {
     weight: c.weight,
+    entry,
+    entryUnits: entry / tree.shape.unit,
     margin: c.margin,
     // A square's place against the lines does not change: told once.
     fairway: fairway
@@ -79,8 +89,16 @@ export const splitsNarrow = (nar: Narrow, n: QuadNode, unit: number): boolean =>
   n.size * unit > nar.margin && !nar.wide(n);
 
 /** The cost added per metre in square `n` by narrow water: 0 where it is wide or on a line. */
-export const narrowCost = (nar: Narrow, n: QuadNode): number =>
-  n.state === "free" && (nar.fairway(n) || nar.wide(n)) ? 0 : nar.weight;
+/**
+ * Whether square `n` is narrow water: not free, or free but neither on a line nor wide enough
+ * for the request's corridor. Told apart from its price, so a passage is entered (`entry`)
+ * whatever each metre of it costs (`weight`), 0 included.
+ */
+export const isNarrow = (nar: Narrow, n: QuadNode): boolean =>
+  !(n.state === "free" && (nar.fairway(n) || nar.wide(n)));
+
+/** What a unit of square `n` costs more as narrow water: `weight`, or 0 where it is not. */
+export const narrowCost = (nar: Narrow, n: QuadNode): number => (isNarrow(nar, n) ? nar.weight : 0);
 
 type XY = [number, number];
 
@@ -150,16 +168,101 @@ export function narrowShare(
   b: LonLat,
   stop: () => boolean = () => false
 ): number {
+  return narrowRuns(nar, tree, a, b, stop).share;
+}
+
+/** How far along a leg, as a share of it, the route is looked at on either side of a join. */
+const JOIN_STEP = 1e-9;
+
+/**
+ * Leg a–b's narrow water: its share, as `narrowShare`, and how many stretches of it the leg
+ * enters from wide water past its start, each a passage `Narrow.entry` prices once. Whether
+ * the route enters narrow water at a's own point is the join's to tell, from the leg before
+ * (`entersAt`): a leg alone cannot know whether the route came to a from narrow water or wide,
+ * and a passage is so entered once wherever a waypoint falls on its boundary.
+ */
+export function narrowRuns(
+  nar: Narrow,
+  tree: QuadTree,
+  a: LonLat,
+  b: LonLat,
+  stop: () => boolean = () => false
+): { share: number; entries: number } {
   const ua = tree.units(a);
   const ub = tree.units(b);
   const len = Math.hypot(ub[0] - ua[0], ub[1] - ua[1]);
   if (len === 0) {
-    return 0;
+    return { share: 0, entries: 0 };
   }
   const spans = tree
     .leaves((q) => inside(q, ua, ub) > 0, true, stop)
-    .filter((n) => !stop() && narrowCost(nar, n) > 0)
+    .filter((n) => !stop() && isNarrow(nar, n))
     .map((n) => span(n, ua, ub))
     .filter((s) => s !== undefined);
-  return Math.min(1, covered(spans));
+  // Stretches meeting end to end are one passage.
+  let entries = 0;
+  let reached = -1;
+  for (const [t0, t1] of [...spans].sort((p, q) => p[0] - q[0])) {
+    // A stretch starting within JOIN_STEP of either end is the join's there (`entersAt`): a
+    // waypoint that rounding puts just inside narrow water is entered once, at the join.
+    if (t0 > reached + 1e-9 && t0 > JOIN_STEP && t0 < 1 - JOIN_STEP) {
+      entries++;
+    }
+    reached = Math.max(reached, t1);
+  }
+  return { share: Math.min(1, covered(spans)), entries };
+}
+
+/**
+ * Whether the route from `prev` through `at` on to `next` enters narrow water at `at`: the
+ * square just after `at` along at–next is narrow, and the one just before it along prev–at is
+ * not. With `narrowRuns`' entries past each leg's start, every passage the route enters counts
+ * once, wherever its waypoints lie.
+ */
+export function entersAt(
+  nar: Narrow,
+  tree: QuadTree,
+  prev: LonLat,
+  at: LonLat,
+  next: LonLat
+): boolean {
+  const [px, py] = tree.units(prev);
+  const [ax, ay] = tree.units(at);
+  const [nx, ny] = tree.units(next);
+  const after = tree.leafAt(ax + (nx - ax) * JOIN_STEP, ay + (ny - ay) * JOIN_STEP);
+  if (!after || !isNarrow(nar, after)) {
+    return false;
+  }
+  // Just before `at` along prev–at: the point a share JOIN_STEP of that leg back from it.
+  const before = tree.leafAt(ax + (px - ax) * JOIN_STEP, ay + (py - ay) * JOIN_STEP);
+  return !before || !isNarrow(nar, before);
+}
+
+/**
+ * What the route pays where two legs meet, metres: `entry` where it enters narrow water there
+ * (`entersAt`). None without narrow water or an entry price.
+ */
+export function narrowJoins(
+  nar: Narrow | undefined,
+  tree: QuadTree
+): ((prev: LonLat, at: LonLat, next: LonLat) => number) | undefined {
+  return nar && nar.entry > 0
+    ? (prev, at, next) => (entersAt(nar, tree, prev, at, next) ? nar.entry : 0)
+    : undefined;
+}
+
+/**
+ * The cost per metre narrow water adds to leg a–b, `length` metres long: its share at
+ * `weight`, and each passage it enters at `entry` spread over the leg.
+ */
+export function narrowPerMetre(
+  nar: Narrow,
+  tree: QuadTree,
+  a: LonLat,
+  b: LonLat,
+  length: number,
+  stop: () => boolean = () => false
+): number {
+  const { share, entries } = narrowRuns(nar, tree, a, b, stop);
+  return nar.weight * share + (length > 0 ? (nar.entry * entries) / length : 0);
 }

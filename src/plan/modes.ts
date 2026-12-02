@@ -5,7 +5,7 @@ import { crossable, fallbackWeight, strictWeight } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import type { Narrow } from "../search/narrow";
-import { narrowCost } from "../search/narrow";
+import { isNarrow, narrowCost } from "../search/narrow";
 import type { Preferred, PreferredLine } from "../search/prefer";
 import { offLine, preferredIn } from "../search/prefer";
 import { IdMap } from "../search/id-map";
@@ -24,6 +24,8 @@ export interface Mode {
   /** True when a checked leg may join the start or goal to a square. */
   joins(v: Verdict): boolean;
   weight?(n: QuadNode): number;
+  /** A cost, the tree's units, of a step from one leaf into the next (`SearchLimits.step`). */
+  step?(from: QuadNode, to: QuadNode): number;
   /**
    * True when the weight carries a preference smaller than weighted A*'s slack: a risk cost or
    * preference lines.
@@ -78,13 +80,21 @@ export function narrowing(mode: Mode, narrow: Narrow | undefined): Mode {
   }
   // The way through a sound and the way round it may differ by less than weighted A*'s slack:
   // a fine search, as for a risk cost or lines, so the cheaper is found.
+  const before = mode.step;
   return {
     ...mode,
     fine: true,
     weight: (n) => {
       const w = base(n);
       return Number.isFinite(w) ? w + narrowCost(narrow, n) : w;
-    }
+    },
+    // Entering narrow water from wide costs `narrow.entry` once: a passage taken only where it
+    // saves that much, a shore not hugged for the few metres it saves.
+    ...((narrow.entryUnits > 0 || before) && {
+      step: (n: QuadNode, m: QuadNode) =>
+        (before?.(n, m) ?? 0) +
+        (!isNarrow(narrow, n) && isNarrow(narrow, m) ? narrow.entryUnits : 0)
+    })
   };
 }
 

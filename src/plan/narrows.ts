@@ -13,6 +13,7 @@ import { bandAroundTurns, bandShortest } from "../search/band";
 import { settledCheck } from "../search/field";
 import { strictRule, tautWithin } from "../search/taut";
 import { fairwayRoute } from "./fairway";
+import { earnedNarrows } from "./narrow-gain";
 import { joined } from "./proof";
 import { checkLeg, searchRoute, tooLongForOneLeg, WORK_LIMIT } from "./search";
 import type { Part, Stage } from "./stages";
@@ -278,14 +279,23 @@ async function withParts(
   let final = parts;
   let work = n.work;
   // A fallback route keeps its own pulling, and a route kept to lines its price for them.
-  const bends = parts.some((p) => p.coordinates.length > 2);
-  if (n.fallback === undefined && !st.opts.preferLines && bends) {
+  const drawn = n.fallback === undefined && !st.opts.preferLines;
+  if (drawn && parts.some((p) => p.coordinates.length > 2)) {
     const straight = await straightened(st, parts, budget - work);
     if (!straight.ok) {
       return straight;
     }
     final = straight.value.parts;
     work += straight.value.work;
+  }
+  // Each passage then earns its place on the route drawn, or gives way to the way round it.
+  if (drawn && final.some((p) => p.kind === "narrows")) {
+    const earned = await earnedParts(st, final, xteLimit, budget - work);
+    if (!earned.ok) {
+      return earned;
+    }
+    final = earned.value.parts;
+    work += earned.value.work;
   }
   const value = { ...n, coordinates: joined(final), work };
   const one = final.length === 1 && final[0]?.kind === "route";
@@ -341,17 +351,54 @@ async function shortenParts(
       out.push(p);
       continue;
     }
-    const check = settled(s, rule);
-    let tight = p.coordinates;
-    if (kind === "route") {
-      const limits = { exhausted: () => s.work() >= c.budget, pause: () => s.pause() };
-      const pulled = await pull(p.coordinates, check, limits, rule);
-      tight =
-        pulled === "work"
-          ? p.coordinates
-          : await tautWithin(pulled, check, { session: s, maxWork: c.budget }, strictRule(rule));
-    }
-    out.push({ ...p, coordinates: await refined(s, tight, { rule, maxWork: c.budget }) });
+    const coordinates =
+      kind === "route"
+        ? await tightened(s, p.coordinates, { rule, budget: c.budget })
+        : await refined(s, p.coordinates, { rule, maxWork: c.budget });
+    out.push({ ...p, coordinates });
   }
   return out;
+}
+
+/**
+ * A way at the session's corridor drawn as tight as a route part: pulled straight, its corners
+ * cut (`search/taut.ts`), then refined in a band along it (`refined`).
+ */
+async function tightened(
+  s: Session,
+  route: LonLat[],
+  c: { rule: PassRule; budget: number }
+): Promise<LonLat[]> {
+  const { rule } = c;
+  const check = settled(s, rule);
+  const limits = { exhausted: () => s.work() >= c.budget, pause: () => s.pause() };
+  const pulled = await pull(route, check, limits, rule);
+  const tight =
+    pulled === "work"
+      ? route
+      : await tautWithin(pulled, check, { session: s, maxWork: c.budget }, strictRule(rule));
+  return refined(s, tight, { rule, maxWork: c.budget });
+}
+
+/**
+ * The drawn route's parts with each narrows passage that does not save `narrowEntry` over the
+ * way round it at the request's corridor replaced by that way (`narrow-gain.ts`), the route
+ * parts it joins drawn tight again.
+ */
+function earnedParts(
+  st: Stage,
+  parts: Part[],
+  xteLimit: number | undefined,
+  budget: number
+): Promise<SessionResult<{ parts: Part[]; work: number }>> {
+  return st.api.session(st.params, st.signal, async (s) => {
+    const rule = st.rule;
+    const tighten = (route: LonLat[]): Promise<LonLat[]> => tightened(s, route, { rule, budget });
+    const earned = await earnedNarrows(s, parts, { st, budget, xteLimit, tighten });
+    const out =
+      earned.replaced > 0
+        ? await shortenParts(s, earned.parts, "route", { st, budget })
+        : earned.parts;
+    return { parts: out, work: s.work() };
+  });
 }

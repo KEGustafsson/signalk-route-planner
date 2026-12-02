@@ -29,8 +29,9 @@ export type Shortcut = (v: Verdict, i: number, j: number) => boolean;
  * the one whose `score` (its cost and the path's on from j) is lowest, not the farthest.
  */
 export interface Priced {
-  accept: Shortcut;
-  score(v: Verdict, i: number, j: number): number;
+  /** `from`: the route's last kept waypoint before points[i], where pulling dropped the path's. */
+  accept(v: Verdict, i: number, j: number, from?: LonLat): boolean;
+  score(v: Verdict, i: number, j: number, from?: LonLat): number;
 }
 
 export async function pull(
@@ -57,7 +58,9 @@ export async function pull(
       const j = i + step;
       const v = segment(points[i] as LonLat, points[j] as LonLat);
       if (priced) {
-        const score = priced.accept(v, i, j) ? priced.score(v, i, j) : Infinity;
+        // The leg the kept route comes to points[i] along, not the path's it may have dropped.
+        const from = kept[kept.length - 2];
+        const score = priced.accept(v, i, j, from) ? priced.score(v, i, j, from) : Infinity;
         if (score < best) {
           best = score;
           next = j;

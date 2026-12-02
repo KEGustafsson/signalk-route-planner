@@ -68,6 +68,46 @@ describe("a second look at a route's ends", () => {
     expect(priceOf(out.parts, 1)).toBeLessThan(priceOf(detour, 1));
   });
 
+  test("compares the whole routes where the look starts inside a passage, its entry kept once", async () => {
+    // A passage from 8 km out, the look from 4 km inside it. The way round its last stretch,
+    // 7.45 km at no narrow price, is cheaper than that stretch with an entry (7.6 km), but the
+    // passage's first 4 km stay, and their entry with them: the whole route costs more.
+    const inPassage: Part[] = [
+      { kind: "route", xteLimit: 30, coordinates: [at(20_000, 0), at(8_000, 0)] },
+      {
+        kind: "narrows",
+        xteLimit: 0,
+        coordinates: [at(8_000, 0), at(4_000, 0), at(2_000, 2_000), at(-500, 1_500), at(0, 0)]
+      }
+    ];
+    const round: Part[] = [
+      { kind: "route", xteLimit: 30, coordinates: [at(4_000, 0), at(2_000, 3_143), at(0, 0)] }
+    ];
+    const out = await secondLook(found(inPassage), () => Promise.resolve(found(round, 10)), {
+      maxWork: 1_000_000,
+      narrow: 0.05,
+      entry: 300
+    });
+    if (!out.ok) {
+      throw new Error("refused");
+    }
+    expect(out.parts).toEqual(inPassage);
+  });
+
+  test("two narrows parts meeting are one passage, its entry priced once", () => {
+    const one: Part[] = [
+      { kind: "narrows", xteLimit: 0, coordinates: [at(0, 0), at(1_000, 0)] },
+      { kind: "narrows", xteLimit: 0, coordinates: [at(1_000, 0), at(2_000, 0)] }
+    ];
+    expect(priceOf(one, 0, 300)).toBeCloseTo(2_000 + 300, 0);
+    const two: Part[] = [
+      one[0] as Part,
+      { kind: "route", xteLimit: 30, coordinates: [at(1_000, 0), at(1_500, 0)] },
+      { kind: "narrows", xteLimit: 0, coordinates: [at(1_500, 0), at(2_000, 0)] }
+    ];
+    expect(priceOf(two, 0, 300)).toBeCloseTo(2_000 + 600, 0);
+  });
+
   test("keeps the route where the stretch planned alone costs more, narrow water priced in", async () => {
     // 4 km straight, all of it narrow: 8 km at weight 1, against the detour's 6.7 km.
     const narrow: Part[] = [

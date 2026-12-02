@@ -82,7 +82,17 @@ export interface PlanOptions {
    * corridor.
    */
   narrows: boolean;
+  /**
+   * The shortest route's narrow water (decision, 2026-12-02): a small cost per metre and a cost
+   * of entering a passage, metres, so one that saves distance is taken (into Stenskär the way
+   * round was 858 m longer at 1 per metre) while a shore is not hugged for the few metres it
+   * saves. The entry is a rule about the drawn route too (`narrow-gain.ts`): a passage stays
+   * only when the way round it at the request's corridor, drawn tight, is `narrowEntry` longer.
+   * A route kept to lines (`preferLines`) takes `narrowWeightLines` and no entry cost.
+   */
   narrowWeight: number;
+  narrowEntry: number;
+  narrowWeightLines: number;
   /**
    * Set by narrows for its search alone: the request's corridor less the session's, metres. A
    * square whose box grown by it does not pass is narrow water. 0: no narrow water.
@@ -165,7 +175,9 @@ export const DEFAULT_PLAN: PlanOptions = {
   timingSlack: 0.2,
   harbourXte: 0,
   narrows: true,
-  narrowWeight: 1,
+  narrowWeight: 0.05,
+  narrowEntry: 300,
+  narrowWeightLines: 1,
   wideMargin: 0,
   harbourMetres: 3000,
   harbourMargin: 300,
@@ -231,11 +243,13 @@ export function requestOptions(
   opts: PlanOptions,
   input: { riskWeight?: number; preferLines?: boolean; narrows?: boolean; draft?: number }
 ): PlanOptions {
+  const preferLines = input.preferLines ?? opts.preferLines;
   return {
     ...opts,
     riskWeight: input.riskWeight ?? opts.riskWeight,
-    preferLines: input.preferLines ?? opts.preferLines,
+    preferLines,
     narrows: input.narrows ?? opts.narrows,
+    ...(preferLines && { narrowWeight: opts.narrowWeightLines, narrowEntry: 0 }),
     ...(input.draft !== undefined && { preferDraft: input.draft })
   };
 }
