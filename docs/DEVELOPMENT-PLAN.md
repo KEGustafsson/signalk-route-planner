@@ -957,6 +957,41 @@ the legs instead of against every leg (1.4 s of the 13.9 s), and band refinement
 nodes instead of naming them. The rest is underkeel's (its changelog): a corridor walk leaves
 out a subtree that can add nothing to what it has found.
 
+**The planner's bookkeeping per query** (0.4.0). A CPU profile of GK Port to Stenskär (9.3 nm,
+planned in fallback: 72 940 box and 4 529 leg queries) put the time in what the planner does
+round each query: a text key per box and leg, a Proxy round the session, arrays per neighbour
+lookup, the pass rule applied to each raster cell at every scan. The memos are keyed by the
+numbers themselves (`foundation/tuple-map.ts`), a raster block's cells are classified once per
+pass rule (`search/field.ts`), a square's neighbours come from one walk, and a square has every
+field from its making, so one object shape (`search/quadtree.ts`). No query and no answer
+changed: the replies of the six plans below equal 0.3.0's but for their time stamps. Measured on
+a Jetson Orin in a process of its own, best of three, 0.3.0 with signalk-underkeel 0.10.0 against
+0.4.0 with 0.11.0:
+
+| Route                                     | Shortest, s                | Fairway, s                 |
+| ----------------------------------------- | -------------------------- | -------------------------- |
+| Parainen–Nauvo                            | 2.90 → 1.87                | 1.78 → 1.10                |
+| Parainen–GK Port                          | 4.20 → 2.59                | 3.27 → 1.91                |
+| GK Port–Stenskär (refused, then fallback) | 1.14 + 11.99 → 0.57 + 7.10 | 1.12 + 11.60 → 0.60 + 6.78 |
+
+In the running server GK Port–Stenskär's fallback plan takes 10.6–10.9 s where it took 17.3–18.2 s,
+and Parainen–GK Port 4.8–5.6 s where it took 7.5–8.2 s.
+
+Still open after 0.4.0:
+
+- The running server's time for one build differs from one server process to the next and holds
+  within a process: GK Port–Stenskär's fallback plan took 10.6–11.7 s in five processes and
+  14.4–17.1 s in five others. A CPU profile of a slow process shows underkeel's rectangle helpers
+  (`rectGap`, `expandRect`, `tileRectInto`, `shiftRect`) and its walk's `visit` as slow calls of
+  their own. The two kinds of process show the same deoptimisations over a plan, the same
+  compiler tier for those functions and the same heap spaces; the cause is not found.
+- The harbour stage runs once in every stage run, five times in the GK Port–Stenskär plan, and
+  the panel's fallback request repeats the searches of the strict request it follows. Sharing
+  either changes a plan's work, and so where its work limit falls.
+- The field trials `parainen-nauvo` and `miami-fisher-island-basin` are over their `workAtMost`
+  (1 786 188 over 950 000; 725 365 over 670 000 when run after `parainen-nauvo` alone), with the
+  same work in 0.3.0.
+
 A session's searches still run on the server's own thread, in turns, shared with every other
 plugin: in the running server the plan took 34.8 s where the separate process took 13.9 s, and
 with the field 3.4 to 3.8 s where the separate process takes 2.2 s. A search in a worker of its

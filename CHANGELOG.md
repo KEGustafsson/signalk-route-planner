@@ -2,7 +2,7 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-03
 
 ### Changed
 
@@ -10,7 +10,7 @@ All notable changes to signalk-route-planner are documented here.
   their numbers where it made a text key for each, classifies a raster block's cells once per
   pass rule, finds a square's neighbours in one walk and builds the fairway line graph with fewer
   text keys. A square of the search keeps one object shape from the start. With
-  signalk-underkeel's gains of the same day, the six plans of three routes in the Turku
+  signalk-underkeel 0.11.0, the six plans of three routes in the Turku
   archipelago (Parainen–Nauvo, Parainen–GK Port and GK Port–Stenskär, shortest and fairway)
   take 22.5 s on a Jetson Orin where they took 38.0 s, and every reply is the same but for its
   time stamp.

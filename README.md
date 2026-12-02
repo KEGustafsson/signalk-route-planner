@@ -33,6 +33,9 @@ country, and derives fairway centre lines from those areas, since the charts car
 earlier versions routes on Open Data Charts may find no way through narrow passages, or go round
 them.
 
+Plans are fastest with signalk-underkeel 0.11.0 or later, which answers a planning session's
+box and leg queries in about two thirds of the time of 0.10.0, with the same answers.
+
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
 for the trip's region, from the same charts, behind the chart box. The first plan of a new region
