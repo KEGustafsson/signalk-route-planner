@@ -148,6 +148,14 @@ line's guaranteed depth, flagged `FAIRWAY_GAP`; the panel names it "under a brid
 line". Underway, signalk-underkeel warns when the live fix is wider than the swept water left past
 the hull on the leg the boat is on.
 
+`shorter: true` asks, beside a route that passes, for a much shorter way along the charted lines
+over a short stretch the route check fails (a gap of up to 300 m between two lines' ends is
+crossed too), such as a harbour passage charted only as 0–3 m
+between two swept parts of a fairway: the reply lists it as `shorter` (its route, `length`,
+`saves`, `failing` metres and legs, the failing ones `fail`) when it saves at least 1 km and 10 %
+and fails over at most 300 m of water the fallback may cross. The panel offers it with a button
+and writes it only when you pick it. It is never the plan's route.
+
 `narrows: false` keeps every leg but a harbour stage's to the request's corridor; by default a
 passage narrower than it is planned at the harbour corridor (above), in parts the reply marks
 (`check.parts[].part: "narrows"`, `xteLimit: 0`).

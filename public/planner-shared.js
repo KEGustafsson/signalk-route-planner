@@ -465,8 +465,44 @@
     return status === 422 && !(request && request.fallback === true);
   }
 
+  /** Metres as text: whole metres. */
+  function metres(m) {
+    return Math.round(m) + " m";
+  }
+
+  /**
+   * The button offering the shorter route a passing plan found beside its own (`plan/shorter.ts`):
+   * how much shorter, and how much of it the route check does not pass.
+   */
+  function shorterOffer(s) {
+    return (
+      "Show a route " +
+      nm(s.saves) +
+      " shorter (" +
+      nm(s.length) +
+      "): " +
+      metres(s.failing) +
+      " of it fails the route check"
+    );
+  }
+
+  /** What the panel says once the shorter route is written into the route. */
+  function shorterWritten(s) {
+    return (
+      "Shorter route written: " +
+      nm(s.length) +
+      ", " +
+      nm(s.saves) +
+      " shorter. " +
+      metres(s.failing) +
+      " of it fails the route check (see the legs below): the chart cannot show the depth there is enough. Check those legs before you take it, or plan again for the route that passes."
+    );
+  }
+
   const api = {
     API: API,
+    shorterOffer: shorterOffer,
+    shorterWritten: shorterWritten,
     movedPoint: movedPoint,
     spliceLegs: spliceLegs,
     legNote: legNote,

@@ -16,6 +16,9 @@ const result = $("result");
 const table = $("legs");
 const creditsLine = $("credits");
 const lowest = $("lowest");
+const shorterButton = $("shorter");
+/** The shorter route the last plan offered beside its own (`plan/shorter.ts`), to write on request. */
+let offeredShorter;
 const has = (c) => client.hasCapability(c);
 
 /** The boat's last position from Signal K, when the host streams it. */
@@ -114,7 +117,7 @@ function latest(hours, enRoute) {
 function requestFor(ends, params, fallback = false) {
   return {
     ...ends,
-    ...(fallback && { fallback: true }),
+    ...(fallback ? { fallback: true } : { shorter: true }),
     ...($("lines").checked && { preferLines: true }),
     ...params.fields,
     ...latest(Number($("wait").value), true)
@@ -145,7 +148,7 @@ async function planRequest(request) {
 
 /**
  * Writes `coordinates` into the route, unless it changed since `route` was read or a later
- * planning (`op`) took over.
+ * planning (`op`) took over. The points it wrote when they stand on the chart, else false.
  */
 async function write(routeId, route, coordinates, op) {
   // Planning can wait minutes for the chart index: a route edited meanwhile is not overwritten.
@@ -164,7 +167,7 @@ async function write(routeId, route, coordinates, op) {
   await client.call("route.replace", { routeId, points });
   // Shown unless a later write completed meanwhile; a later write that fails, or a plan that
   // writes nothing, leaves this route, and what is shown for it, on the chart.
-  return routeWrites.done(ticket);
+  return routeWrites.done(ticket) ? points : false;
 }
 
 /** The ends a plan of `route` runs between: from the boat when that start is picked. */
@@ -230,6 +233,8 @@ async function planSelected(fallback = false) {
   const op = ++latestOp;
   button.disabled = true;
   lowest.hidden = true;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
   table.hidden = true;
   // The credits stay with the route on the chart until a plan replaces it.
   show("muted", "Planning…");
@@ -259,9 +264,17 @@ async function planSelected(fallback = false) {
     }
     const s = P.summary(status, body);
     show(s.kind, s.text);
-    if (status === 200 && (await write(routeId, route, body.route.coordinates, op))) {
+    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op));
+    if (wrote) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
+      // Not after a drag took over while it was written: the offer was for the route before it.
+      if (body.shorter && op === latestOp) {
+        // The points as the plan wrote them: a route edited since is not overwritten by it.
+        offeredShorter = { routeId, shorter: body.shorter, points: wrote };
+        shorterButton.textContent = P.shorterOffer(body.shorter);
+        shorterButton.hidden = false;
+      }
     }
   } catch (err) {
     if (op === latestOp) {
@@ -290,16 +303,20 @@ async function replanDrag(routeId) {
   }
   const op = ++latestOp;
   const pts = now.points;
-  // What was shown was for the route before the drag.
+  // What was shown was for the route before the drag, and so was the shorter route offered.
   table.hidden = true;
   lowest.hidden = true;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
   // Each leg is checked at the time the boat sails it, without waiting for the tide: a drag
   // that would need a wait is refused, never written with the wait left unsaid. The leg after
   // the waypoint is checked from when the boat reaches it.
   const leg = async (a, b, departure) => {
     const ends = { from: pts[a].position, to: pts[b].position };
+    // The legs either side of a drag: a shorter route is offered only for the whole route.
     const request = {
       ...requestFor(ends, params),
+      shorter: false,
       departure,
       latestDeparture: undefined,
       waitEnRoute: undefined
@@ -469,6 +486,32 @@ for (const picked of [select, $("boat"), $("first")]) {
   picked.addEventListener("change", prepareAhead);
 }
 lowest.addEventListener("click", () => void planSelected(true));
+shorterButton.addEventListener("click", () => void useShorter());
+
+/** Writes the shorter route the last plan offered, its failing legs marked (`plan/shorter.ts`). */
+async function useShorter() {
+  const offer = offeredShorter;
+  if (!offer) {
+    return;
+  }
+  const op = ++latestOp;
+  shorterButton.hidden = true;
+  offeredShorter = undefined;
+  try {
+    // Checked against the points the plan wrote: an edit since then is not overwritten.
+    const route = { points: offer.points };
+    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
+      showLegs(offer.shorter.check.legs);
+      showCredits(P.credits(offer.shorter.attributions));
+      show("fail", P.shorterWritten(offer.shorter));
+    }
+  } catch (err) {
+    if (op === latestOp) {
+      show("unverified", "Not written: the chart host did not answer. Plan the route again.");
+    }
+    console.warn("route planner", err);
+  }
+}
 $("paramsToggle").addEventListener("click", () => {
   const open = $("paramsBody").hidden;
   $("paramsBody").hidden = !open;

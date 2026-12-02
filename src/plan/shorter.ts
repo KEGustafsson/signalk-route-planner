@@ -1,0 +1,192 @@
+import type { LonLat } from "../foundation/geo";
+import type { PlanningApiV1, Reply, Session, SessionParams } from "../oracle/contract";
+import { pull } from "../search/pull";
+import { crossable } from "../search/fallback";
+import type { PassRule } from "../search/passes";
+import type { MarkedWay } from "./marked-lines";
+import { markedFairway } from "./marked-lines";
+import { settled } from "./narrows";
+import type { PlanOptions } from "./options";
+import type { ProofInput } from "./proof";
+import { joined, prove } from "./proof";
+import { credited } from "./attribution";
+import type { Attribution } from "./attribution";
+import { overBudget, routeRisk, strictFails } from "./risk";
+import type { Part } from "./stages";
+
+/**
+ * The shorter route (plan §4.4, decision 2026-12-01): beside a route that passes, the way along
+ * the charted lines that crosses a short stretch the check fails, when it is much shorter. A
+ * harbour passage charted only as a 0–3 m depth area, between two parts of a swept fairway,
+ * fails for any draft, and the route that passes goes round; the skipper sees both and decides.
+ * It is never the plan's route and never ranked `ok`: its legs are the route check's, and those
+ * that fail are marked `fail` with the check's flags (invariants 1, 2). It never crosses what
+ * the fallback may not: land, water with no chart or a hard rule (invariant 4).
+ */
+
+/** Each failing metre on the way costs this many more along the lines. */
+export const SHORTER_WEIGHT = 20;
+/** The most of the way, metres, that may fail. */
+export const SHORTER_MAX_FAIL = 300;
+/** The least it must save, metres, and as a share of the passing route's length. */
+export const SHORTER_GAIN = 1000;
+export const SHORTER_GAIN_SHARE = 0.1;
+/** How far from the lines an end may lie, metres, as the fairway stage joins them. */
+const LINE_REACH = 2000;
+
+export interface Shorter {
+  route: { type: "LineString"; coordinates: LonLat[] };
+  length: number;
+  /** How much shorter than the route that passes, metres. */
+  saves: number;
+  /** The length of its legs the check does not pass, metres. */
+  failing: number;
+  risk: number;
+  status: "fail" | "unverified" | "marginal" | "ok";
+  check: { legs: unknown[]; parts: unknown[] };
+  /** The data the shorter route leans on (`attribution.ts`): its own, not the passing route's. */
+  attributions: Attribution[];
+}
+
+/**
+ * The marked way with each stretch between its failing legs pulled straight as the fairway stage
+ * pulls its way (`search/pull.ts`, each new leg checked strictly): lines drawn from fairway areas
+ * run in points a few metres apart. The failing legs stay as found; a stretch the work does not
+ * let pull stays as it is.
+ */
+async function straightened(
+  s: Session,
+  m: MarkedWay,
+  rule: PassRule,
+  exhausted: () => boolean
+): Promise<LonLat[]> {
+  const check = settled(s, rule);
+  const cuts = [...m.fails.flatMap((i) => [i, i + 1]), m.way.length - 1];
+  const out: LonLat[] = [m.way[0] as LonLat];
+  let from = 0;
+  for (const to of cuts) {
+    if (to > from) {
+      const run = m.way.slice(from, to + 1);
+      const failingLeg = m.fails.includes(from) && to === from + 1;
+      const pulled =
+        failingLeg || exhausted()
+          ? run
+          : await pull(run, check, { exhausted, pause: () => s.pause() }, rule);
+      out.push(...(pulled === "work" ? run : pulled).slice(1));
+    }
+    from = to;
+  }
+  return out;
+}
+
+/**
+ * The shorter route between the request's ends beside a passing route `length` metres long, or
+ * none: no lines join them, the way along them is not short enough, fails over more than
+ * SHORTER_MAX_FAIL, or crosses water the fallback may not.
+ */
+export async function shorterRoute(
+  api: PlanningApiV1,
+  c: {
+    from: LonLat;
+    to: LonLat;
+    length: number;
+    params: SessionParams;
+    proof: ProofInput;
+    rule: PassRule;
+    opts: PlanOptions;
+    riskBudget?: number;
+  },
+  signal: AbortSignal
+): Promise<Shorter | undefined> {
+  const { opts, rule } = c;
+  const params = { ...c.params, xteLimit: opts.harbourXte };
+  const found = await api.session(params, signal, async (s) => {
+    const exhausted = (): boolean => s.work() >= opts.maxWork;
+    const m = markedFairway(s, [c.from, c.to], {
+      rule,
+      ...(opts.preferDraft !== undefined && { draft: opts.preferDraft }),
+      reach: Math.max(opts.accessMetres, LINE_REACH),
+      // A gap between two lines' ends is crossed only as far as the way may fail.
+      bridge: SHORTER_MAX_FAIL,
+      weight: SHORTER_WEIGHT,
+      exhausted
+    });
+    if (!m || exhausted()) {
+      return undefined;
+    }
+    const way = await straightened(s, m, rule, exhausted);
+    // A search cut short by the work limit offers nothing (invariant 5): the offer is optional.
+    return exhausted() ? undefined : { ...m, way };
+  });
+  if (!found.ok || !found.value || found.value.failing === 0) {
+    return undefined;
+  }
+  const parts: Part[] = [
+    { kind: "narrows", coordinates: found.value.way, xteLimit: opts.harbourXte }
+  ];
+  const proof = await prove(api, c.proof, parts, signal);
+  if (!("legs" in proof)) {
+    return undefined;
+  }
+  const legs = proof.legs;
+  const length = legs.reduce((s, l) => s + l.length, 0);
+  // Failing as the strict search and the plan's refusal count it (`strictFails`).
+  const failing = legs.filter((l) => strictFails(l, rule)).reduce((s, l) => s + l.length, 0);
+  const saves = c.length - length;
+  const enough = saves >= Math.max(SHORTER_GAIN, SHORTER_GAIN_SHARE * c.length);
+  if (!enough || failing === 0 || failing > SHORTER_MAX_FAIL || !legs.every(crossable)) {
+    return undefined;
+  }
+  // Over the request's risk budget it is refused as any route is (`overBudget`).
+  if (overBudget(legs, c.riskBudget) !== undefined) {
+    return undefined;
+  }
+  const order = ["ok", "marginal", "unverified", "fail"] as const;
+  const status = order[Math.max(...legs.map((l) => order.indexOf(l.status)))] ?? "fail";
+  const route = { type: "LineString" as const, coordinates: joined(parts) };
+  // It runs along the charted lines, so the lines it keeps to are credited as such.
+  const lined = { ...opts, preferLines: true, preferWeight: Math.max(opts.preferWeight, 1) };
+  const { attributions } = await credited(api, c.proof, signal, { route, check: { legs } }, lined);
+  return {
+    route,
+    length,
+    saves,
+    failing,
+    risk: routeRisk(legs),
+    status,
+    check: { legs, parts: proof.parts },
+    attributions
+  };
+}
+
+/**
+ * A passing plan's reply with the shorter route beside it, when there is one. `first` is the
+ * passing plan: its reply, pass rule, options and session parameters.
+ */
+export async function withShorter(
+  api: PlanningApiV1,
+  input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
+  signal: AbortSignal,
+  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams }
+): Promise<Reply> {
+  const body = first.reply.body as { length: number; fallback?: string };
+  // Only beside a route that passes as planned: a fallback's or a refusal has none.
+  if (first.reply.status !== 200 || body.fallback !== undefined || !first.params) {
+    return first.reply;
+  }
+  const shorter = await shorterRoute(
+    api,
+    {
+      from: input.from,
+      to: input.to,
+      length: body.length,
+      params: first.params,
+      proof: input,
+      rule: first.rule,
+      opts: first.opts,
+      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget })
+    },
+    signal
+  );
+  return shorter ? { ...first.reply, body: { ...body, shorter } } : first.reply;
+}

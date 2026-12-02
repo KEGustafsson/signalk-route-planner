@@ -1,6 +1,10 @@
 import type { LonLat } from "../foundation/geo";
 import type { Reply, Status } from "../oracle/contract";
-import type { CheckedLeg } from "./proof";
+import { berthable, crossable } from "../search/fallback";
+import type { PassRule } from "../search/passes";
+import { passes } from "../search/passes";
+import type { CheckedLeg, Proof } from "./proof";
+import type { Part } from "./stages";
 
 /** A route's risk (plan §4.4), its budget, and the alternatives as a reply lists them. */
 
@@ -90,4 +94,39 @@ export function listing(
     ...(same && { sameAs: same.name }),
     ...(over && { dominatedBy: over.name })
   };
+}
+
+/**
+ * Why the proved legs are not offered, if they are not. The search's legs passed over the
+ * trip window; the proof checks each at its own arrival. A part searched without
+ * `fallback` is offered only when every leg still passes (or is marginal); a fallback
+ * part is offered with its risky legs marked, as the request asked, but never over water
+ * the fallback may not cross (land, no chart, a hard rule). A berth leg touches its quay
+ * by design, so its `LAND` is not counted, but a berth leg a hard rule or no chart closes is.
+ */
+/**
+ * Whether a leg of a strict part fails: not passed by `rule`, except a `marginal` leg the
+ * fallback may cross, which the strict search prices as passing (`strictMode`).
+ */
+export const strictFails = (l: CheckedLeg, rule: PassRule): boolean =>
+  !(l.status === "marginal" && crossable(l)) && !passes(l, rule);
+
+export function refusal(proof: Proof, parts: readonly Part[], rule: PassRule): string | undefined {
+  let strict = 0;
+  let closed = proof.legs.filter((l) => l.berth && !berthable(l)).length;
+  proof.parts.forEach((span, k) => {
+    const own = proof.legs.slice(span.legs[0], span.legs[1] + 1).filter((l) => !l.berth);
+    if (parts[k]?.fallback === undefined) {
+      strict += own.filter((l) => strictFails(l, rule)).length;
+    } else {
+      closed += own.filter((l) => !crossable(l)).length;
+    }
+  });
+  const n = proof.legs.length;
+  if (strict > 0) {
+    return `the route check does not pass ${strict} of the ${n} planned legs at the departure`;
+  }
+  return closed > 0
+    ? `${closed} of the ${n} planned legs cross water no route may cross at the departure`
+    : undefined;
 }
