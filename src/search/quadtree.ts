@@ -96,7 +96,17 @@ export class QuadTree {
   }
 
   private node(x: number, y: number, size: number): QuadNode {
-    return { id: this.nextId++, x, y, size, state: "unknown" };
+    // Every field from the start: a square that is split or given a verdict later keeps the one
+    // object shape, which the searches read for every square they meet.
+    return {
+      id: this.nextId++,
+      x,
+      y,
+      size,
+      state: "unknown",
+      children: undefined,
+      verdict: undefined
+    };
   }
 
   /** The point at unit coordinates (ux, uy). */
