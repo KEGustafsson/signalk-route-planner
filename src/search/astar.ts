@@ -65,7 +65,10 @@ const dist = (a: XY, b: XY): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 interface State {
   tree: QuadTree;
-  pos: (n: QuadNode) => XY;
+  /** The start and goal leaves, whose positions are the start and goal points. */
+  from: QuadNode;
+  to: QuadNode;
+  start: XY;
   weight: (n: QuadNode) => number;
   step: (from: QuadNode, to: QuadNode) => number;
   enter: (n: QuadNode) => boolean;
@@ -76,11 +79,12 @@ interface State {
   /** Each square's length along its cheapest way in, units. */
   len: IdMap<number>;
   /** The estimate from a point, and a lower bound of it over a square not yet classified. */
-  h: (p: XY) => number;
+  h: (x: number, y: number) => number;
   hSquare: (n: QuadNode) => number;
   g: IdMap<number>;
   back: IdMap<{ prev: QuadNode; portal: XY }>;
   closed: IdMap<QuadNode>;
+  isClosed: (n: QuadNode) => boolean;
   open: Heap<QuadNode>;
   /** The priority each square was last queued at: an entry queued earlier is stale. */
   queued: IdMap<number>;
@@ -89,10 +93,16 @@ interface State {
 /** A leaf's weight, 1 while it is not classified: a lower bound, so the queue order holds. */
 const weightOf = (st: State, n: QuadNode): number => (n.state === "unknown" ? 1 : st.weight(n));
 
-/** Distance from point `p` to the square of `n`: 0 inside it. */
-function toSquare(n: QuadNode, p: XY): number {
-  const dx = Math.max(n.x - p[0], 0, p[0] - (n.x + n.size));
-  const dy = Math.max(n.y - p[1], 0, p[1] - (n.y + n.size));
+/** A leaf's position: its centre, or the start or goal point in their leaves. */
+const posX = (st: State, n: QuadNode): number =>
+  n === st.from ? st.start[0] : n === st.to ? st.goal[0] : n.x + n.size / 2;
+const posY = (st: State, n: QuadNode): number =>
+  n === st.from ? st.start[1] : n === st.to ? st.goal[1] : n.y + n.size / 2;
+
+/** Distance from point (px, py) to the square of `n`: 0 inside it. */
+function toSquare(n: QuadNode, px: number, py: number): number {
+  const dx = Math.max(n.x - px, 0, px - (n.x + n.size));
+  const dy = Math.max(n.y - py, 0, py - (n.y + n.size));
   return Math.hypot(dx, dy);
 }
 
@@ -109,12 +119,18 @@ function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
   }
   const gn = st.g.get(n.id) as number;
   const ln = st.len.get(n.id) ?? 0;
+  const nx = posX(st, n);
+  const ny = posY(st, n);
+  const mx = posX(st, m);
+  const my = posY(st, m);
+  const toPortal = Math.hypot(nx - portal[0], ny - portal[1]);
+  const onward = Math.hypot(portal[0] - mx, portal[1] - my);
   const gm =
     gn +
-    dist(st.pos(n), portal) * weightOf(st, n) +
-    dist(portal, st.pos(m)) * weightOf(st, m) +
+    toPortal * weightOf(st, n) +
+    onward * weightOf(st, m) +
     (m.state === "unknown" ? 0 : st.step(n, m));
-  const lm = ln + dist(st.pos(n), portal) + dist(portal, st.pos(m));
+  const lm = ln + toPortal + onward;
   const better = gm < (st.g.get(m.id) ?? Infinity);
   if (better) {
     st.g.set(m.id, gm);
@@ -122,20 +138,21 @@ function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
     st.back.set(m.id, { prev: n, portal });
   }
   if (m.state === "unknown" && m.size > 1) {
-    if (ln + toSquare(m, st.pos(n)) + toSquare(m, st.goal) >= st.bound) {
+    const near = toSquare(m, nx, ny);
+    if (ln + near + toSquare(m, st.goal[0], st.goal[1]) >= st.bound) {
       return;
     }
     // The centre's cost and the square's key are separate: the key is the lowest bound any
     // predecessor gives, so a later one with a cheaper centre but a higher bound keeps it.
-    const f = gn + toSquare(m, st.pos(n)) * weightOf(st, n) + st.greed * st.hSquare(m);
+    const f = gn + near * weightOf(st, n) + st.greed * st.hSquare(m);
     if (f < (st.queued.get(m.id) ?? Infinity)) {
       st.queued.set(m.id, f);
       st.open.push(m, f);
     }
     return;
   }
-  if (better && lm + dist(st.pos(m), st.goal) < st.bound) {
-    const f = gm + st.greed * st.h(st.pos(m));
+  if (better && lm + Math.hypot(mx - st.goal[0], my - st.goal[1]) < st.bound) {
+    const f = gm + st.greed * st.h(mx, my);
     st.queued.set(m.id, f);
     st.open.push(m, f);
   }
@@ -151,7 +168,7 @@ function classify(st: State, n: QuadNode): boolean {
   if (n.state === "split") {
     st.g.delete(n.id);
     for (const c of n.children as QuadNode[]) {
-      for (const { node: m, portal } of st.tree.neighbours(c, (q) => st.closed.has(q.id), false)) {
+      for (const { node: m, portal } of st.tree.neighbours(c, st.isClosed, false)) {
         if (st.closed.has(m.id)) {
           relax(st, m, c, portal);
         }
@@ -171,7 +188,7 @@ function classify(st: State, n: QuadNode): boolean {
     // length inside it).
     st.g.delete(n.id);
     relax(st, b.prev, n, b.portal);
-    for (const { node: m, portal } of st.tree.neighbours(n, (q) => st.closed.has(q.id), false)) {
+    for (const { node: m, portal } of st.tree.neighbours(n, st.isClosed, false)) {
       if (st.closed.has(m.id)) {
         relax(st, m, n, portal);
       }
@@ -196,9 +213,12 @@ export async function aStar(
 ): Promise<SearchResult> {
   const { weight, enter, step } = weighing(limits);
   const { h, hSquare } = estimates(limits, goal);
+  const closed = new IdMap<QuadNode>();
   const st: State = {
     tree,
-    pos: (n) => (n === from ? start : n === to ? goal : centre(n)),
+    from,
+    to,
+    start,
     weight,
     step,
     enter,
@@ -210,14 +230,15 @@ export async function aStar(
     hSquare,
     g: new IdMap([[from.id, 0]]),
     back: new IdMap(),
-    closed: new IdMap(),
+    closed,
+    isClosed: (q) => closed.has(q.id),
     open: new Heap<QuadNode>(),
-    queued: new IdMap([[from.id, h(start)]])
+    queued: new IdMap([[from.id, h(start[0], start[1])]])
   };
   if (dist(start, goal) >= st.bound) {
     return { found: false, reason: "unreachable", expanded: 0 };
   }
-  st.open.push(from, h(start));
+  st.open.push(from, h(start[0], start[1]));
   let expanded = 0;
   while (st.open.size > 0) {
     const key = st.open.peekKey();
@@ -233,7 +254,8 @@ export async function aStar(
       continue;
     }
     if (n === to) {
-      return { found: true, points: walkBack(n, from, st.back, st.pos), expanded };
+      const pos = (q: QuadNode): XY => (q === from ? start : q === to ? goal : centre(q));
+      return { found: true, points: walkBack(n, from, st.back, pos), expanded };
     }
     st.closed.set(n.id, n);
     expanded++;
@@ -258,17 +280,21 @@ export async function aStar(
 function estimates(
   limits: SearchLimits,
   goal: XY
-): { h: (p: XY) => number; hSquare: (n: QuadNode) => number } {
+): { h: (x: number, y: number) => number; hSquare: (n: QuadNode) => number } {
   const guide = limits.heuristic;
+  const [gx, gy] = goal;
   if (!guide) {
-    return { h: (p) => dist(p, goal), hSquare: (n) => toSquare(n, goal) };
+    return {
+      h: (x, y) => Math.hypot(x - gx, y - gy),
+      hSquare: (n) => toSquare(n, gx, gy)
+    };
   }
-  const h = (p: XY): number => Math.max(dist(p, goal), guide(p));
+  const h = (x: number, y: number): number => Math.max(Math.hypot(x - gx, y - gy), guide([x, y]));
   const seen = new IdMap<number>();
   const hSquare = (n: QuadNode): number => {
     let v = seen.get(n.id);
     if (v === undefined) {
-      v = Math.max(toSquare(n, goal), guide(centre(n)) - Math.SQRT2 * n.size);
+      v = Math.max(toSquare(n, gx, gy), guide(centre(n)) - Math.SQRT2 * n.size);
       seen.set(n.id, v);
     }
     return v;

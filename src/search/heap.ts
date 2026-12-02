@@ -1,54 +1,72 @@
-/** A binary min-heap of items by key, for the searches over the quadtree. */
+/**
+ * A binary min-heap of items by key, for the searches over the quadtree. Items and keys are
+ * held in two lists side by side, so a push makes no object.
+ */
 export class Heap<T> {
-  private readonly a: { v: T; k: number }[] = [];
+  private readonly items: T[] = [];
+  private readonly keys: number[] = [];
 
   get size(): number {
-    return this.a.length;
+    return this.items.length;
   }
 
   /** The smallest key, or Infinity when empty. */
   peekKey(): number {
-    return this.a[0]?.k ?? Infinity;
+    return this.keys.length > 0 ? (this.keys[0] as number) : Infinity;
   }
 
   push(v: T, k: number): void {
-    const a = this.a;
-    a.push({ v, k });
-    let i = a.length - 1;
+    const { items, keys } = this;
+    let i = items.length;
+    items.push(v);
+    keys.push(k);
+    // The new item rises past each parent with a larger key.
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if ((a[p] as { k: number }).k <= k) {
+      const pk = keys[p] as number;
+      if (pk <= k) {
         break;
       }
-      [a[i], a[p]] = [a[p] as { v: T; k: number }, a[i] as { v: T; k: number }];
+      items[i] = items[p] as T;
+      keys[i] = pk;
       i = p;
     }
+    items[i] = v;
+    keys[i] = k;
   }
 
   pop(): T {
-    const a = this.a;
-    const top = a[0] as { v: T; k: number };
-    const last = a.pop() as { v: T; k: number };
-    if (a.length > 0) {
-      a[0] = last;
+    const { items, keys } = this;
+    const top = items[0] as T;
+    const v = items.pop() as T;
+    const k = keys.pop() as number;
+    const n = items.length;
+    if (n > 0) {
+      // The last item sinks from the top below each smaller child, the left one on a tie.
       let i = 0;
       for (;;) {
         const l = 2 * i + 1;
         const r = l + 1;
         let m = i;
-        if (l < a.length && (a[l] as { k: number }).k < (a[m] as { k: number }).k) {
+        let mk = k;
+        if (l < n && (keys[l] as number) < mk) {
           m = l;
+          mk = keys[l] as number;
         }
-        if (r < a.length && (a[r] as { k: number }).k < (a[m] as { k: number }).k) {
+        if (r < n && (keys[r] as number) < mk) {
           m = r;
+          mk = keys[r] as number;
         }
         if (m === i) {
           break;
         }
-        [a[i], a[m]] = [a[m] as { v: T; k: number }, a[i] as { v: T; k: number }];
+        items[i] = items[m] as T;
+        keys[i] = mk;
         i = m;
       }
+      items[i] = v;
+      keys[i] = k;
     }
-    return top.v;
+    return top;
   }
 }
