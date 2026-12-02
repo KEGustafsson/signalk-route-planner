@@ -4,6 +4,7 @@ import { coveredShare, frameAt, grownBox } from "../../src/foundation/geo";
 import type { Session, Verdict } from "../../src/oracle/contract";
 import { aStar } from "../../src/search/astar";
 import { strictWeight } from "../../src/search/fallback";
+import type { QuadNode } from "../../src/search/quadtree";
 import { QuadTree } from "../../src/search/quadtree";
 
 /** The quadtree's adjacency, on a chart where only chosen unit squares are free. */
@@ -89,6 +90,121 @@ describe("quadtree adjacency", () => {
     });
     expect(r).toMatchObject({ found: false, reason: "work" });
     expect(queries.n).toBeLessThanOrEqual(cap);
+  });
+});
+
+/**
+ * The neighbours as they are defined: of the leaves touching `n`, in the order a walk from the
+ * root finds them, those sharing its east, west, north and south edge, then the first at each
+ * corner, north-east, north-west, south-east and south-west.
+ */
+function neighboursByDefinition(
+  tree: QuadTree,
+  n: QuadNode,
+  enter: (m: QuadNode) => boolean
+): { id: number; portal: [number, number] }[] {
+  const x1 = n.x + n.size;
+  const y1 = n.y + n.size;
+  const ring = tree
+    .leaves((m) => m.x <= x1 && n.x <= m.x + m.size && m.y <= y1 && n.y <= m.y + m.size, false)
+    .filter((m) => m !== n && (m.state === "unknown" || enter(m)));
+  const mid = (a0: number, a1: number, b0: number, b1: number): number =>
+    (Math.max(a0, b0) + Math.min(a1, b1)) / 2;
+  const overlap = (a0: number, a1: number, b0: number, b1: number): boolean =>
+    Math.max(a0, b0) < Math.min(a1, b1);
+  const sides: { id: number; portal: [number, number] }[][] = [[], [], [], []];
+  const corners: ({ id: number; portal: [number, number] } | undefined)[] = [];
+  for (const m of ring) {
+    const mx1 = m.x + m.size;
+    const my1 = m.y + m.size;
+    if (overlap(n.y, y1, m.y, my1)) {
+      if (m.x <= x1 && x1 < mx1) {
+        sides[0]?.push({ id: m.id, portal: [x1, mid(n.y, y1, m.y, my1)] });
+      }
+      if (m.x < n.x && n.x <= mx1) {
+        sides[1]?.push({ id: m.id, portal: [n.x, mid(n.y, y1, m.y, my1)] });
+      }
+    }
+    if (overlap(n.x, x1, m.x, mx1)) {
+      if (m.y <= y1 && y1 < my1) {
+        sides[2]?.push({ id: m.id, portal: [mid(n.x, x1, m.x, mx1), y1] });
+      }
+      if (m.y < n.y && n.y <= my1) {
+        sides[3]?.push({ id: m.id, portal: [mid(n.x, x1, m.x, mx1), n.y] });
+      }
+    }
+    const east = m.x === x1;
+    const north = m.y === y1;
+    if ((east || mx1 === n.x) && (north || my1 === n.y)) {
+      corners[(east ? 0 : 1) + (north ? 0 : 2)] ??= {
+        id: m.id,
+        portal: [east ? x1 : n.x, north ? y1 : n.y]
+      };
+    }
+  }
+  return [...sides.flat(), ...corners.filter((c) => c !== undefined)];
+}
+
+// A coordinate on a square's edge as often as inside one: the edge goes east or north.
+const onOrIn = fc.oneof(fc.nat(8), fc.double({ min: 0, max: 8, noNaN: true }));
+
+describe("the neighbour walk", () => {
+  test("property: gives the neighbours their definition gives, in its order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), { minLength: 64, maxLength: 64 }),
+        fc.array(fc.tuple(fc.nat(7), fc.nat(7)), { maxLength: 12 }),
+        fc.boolean(),
+        (cells, asked, classify) => {
+          const tree = treeWith((x, y) => cells[y * 8 + x] === true);
+          // Some squares are classified first, the rest stay as the walk finds them.
+          for (const [x, y] of asked) {
+            tree.leafAt(x + 0.5, y + 0.5);
+          }
+          const enter = (m: QuadNode): boolean => m.state === "free";
+          return tree
+            .leaves(() => true, false)
+            .every((n) => {
+              const got = tree
+                .neighbours(n, enter, classify)
+                .map((f) => ({ id: f.node.id, portal: f.portal }));
+              return JSON.stringify(got) === JSON.stringify(neighboursByDefinition(tree, n, enter));
+            });
+        }
+      )
+    );
+  });
+
+  test("property: the leaf at a point is the one the walk over the leaves holding it finds", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), { minLength: 64, maxLength: 64 }),
+        fc.array(fc.tuple(onOrIn, onOrIn), {
+          minLength: 1,
+          maxLength: 20
+        }),
+        (cells, points) => {
+          const free = (x: number, y: number): boolean => cells[y * 8 + x] === true;
+          const direct = treeWith(free);
+          const walked = treeWith(free);
+          return points.every(([ux, uy]) => {
+            const cx = Math.min(ux, 8 - 1e-9);
+            const cy = Math.min(uy, 8 - 1e-9);
+            const [byWalk] = walked.leaves(
+              (n) => cx >= n.x && cx < n.x + n.size && cy >= n.y && cy < n.y + n.size
+            );
+            const leaf = direct.leafAt(ux, uy);
+            return (
+              leaf !== undefined &&
+              byWalk !== undefined &&
+              [leaf.x, leaf.y, leaf.size, leaf.state].join() ===
+                [byWalk.x, byWalk.y, byWalk.size, byWalk.state].join() &&
+              direct.boxesAsked() === walked.boxesAsked()
+            );
+          });
+        }
+      )
+    );
   });
 });
 

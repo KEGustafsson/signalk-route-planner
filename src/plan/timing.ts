@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
+import { TupleMap } from "../foundation/tuple-map";
 import type { PlanningApiV1, Session, Verdict, Window } from "../oracle/contract";
 import { crossable } from "../search/fallback";
 import { rasterOf } from "../search/field";
@@ -83,18 +84,30 @@ export const waterBound = (v: Verdict): boolean =>
 
 /**
  * What timed sessions met: how many verdicts another time's water could change, and each
- * question's verdict by the question. A later, tighter search reuses the verdicts no water
- * changes: water that passed over a window passes over any part of it, and land stays land.
+ * question's verdict by the question (a box or a leg, the corridor's half-width and its two
+ * points). A later, tighter search reuses the verdicts no water changes: water that passed over
+ * a window passes over any part of it, and land stays land.
  */
 export interface Met {
   waterBound: number;
-  known: Map<string, Verdict>;
+  known: TupleMap<Verdict>;
 }
 
-export const newMet = (): Met => ({ waterBound: 0, known: new Map() });
+export const newMet = (): Met => ({ waterBound: 0, known: new TupleMap(6) });
 
-const keyOf = (kind: string, r: number, a: LonLat, b: LonLat): string =>
-  `${kind}|${String(r)}|${a.join(",")}|${b.join(",")}`;
+const BOX = 0;
+const LEG = 1;
+
+/** The question's key, set in `known`. */
+function ask(known: TupleMap<Verdict>, kind: number, r: number, a: LonLat, b: LonLat): void {
+  const key = known.key;
+  key[0] = kind;
+  key[1] = r;
+  key[2] = a[0];
+  key[3] = a[1];
+  key[4] = b[0];
+  key[5] = b[1];
+}
 
 /**
  * `s` asking each box and leg it is not given a window for at its arrival window under `t`,
@@ -102,31 +115,37 @@ const keyOf = (kind: string, r: number, a: LonLat, b: LonLat): string =>
  * a verdict for that no water changes.
  */
 export function timedSession(s: Session, t: Timing, met?: Met, reuse?: Met): Session {
-  const ask = (key: string, query: () => Verdict): Verdict => {
-    const held = reuse?.known.get(key);
-    if (held && !waterBound(held)) {
-      return held;
+  const r = s.halfWidth;
+  /** The verdict `reuse` holds for the question, when no water changes it. */
+  const held = (kind: number, a: LonLat, b: LonLat): Verdict | undefined => {
+    if (!reuse) {
+      return undefined;
     }
-    const v = query();
+    ask(reuse.known, kind, r, a, b);
+    const v = reuse.known.get();
+    return v && !waterBound(v) ? v : undefined;
+  };
+  const told = (kind: number, a: LonLat, b: LonLat, v: Verdict): Verdict => {
     if (met) {
-      met.known.set(key, v);
+      ask(met.known, kind, r, a, b);
+      met.known.set(v);
       if (waterBound(v)) {
         met.waterBound++;
       }
     }
     return v;
   };
-  const r = s.halfWidth;
   return {
     halfWidth: r,
     box: (sw, ne, window) =>
       window
         ? s.box(sw, ne, window)
-        : ask(keyOf("b", r, sw, ne), () => s.box(sw, ne, arrivalWindow(t, sw, ne, r))),
+        : (held(BOX, sw, ne) ?? told(BOX, sw, ne, s.box(sw, ne, arrivalWindow(t, sw, ne, r)))),
     segment: (a, b, window) =>
       window
         ? s.segment(a, b, window)
-        : ask(keyOf("s", r, a, b), () => s.segment(a, b, arrivalWindow(t, ...boundsOf(a, b), r))),
+        : (held(LEG, a, b) ??
+          told(LEG, a, b, s.segment(a, b, arrivalWindow(t, ...boundsOf(a, b), r)))),
     ...(s.objects && { objects: s.objects.bind(s) }),
     // The raster is the session's own, over its whole window: a cell that passes there passes
     // over any arrival window within it.

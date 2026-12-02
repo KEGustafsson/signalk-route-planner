@@ -1,4 +1,7 @@
-import type { Session, Verdict, Window } from "../oracle/contract";
+import type { LonLat } from "../foundation/geo";
+import { TupleMap } from "../foundation/tuple-map";
+import type { Session, Verdict } from "../oracle/contract";
+import { rasterOf } from "./field";
 
 /**
  * A guide for the search (plan §6, steering): a coarse path from start to goal, and from it a
@@ -76,23 +79,32 @@ export class Guide {
  * squares, each once. A verdict is a function of the box and the window alone.
  */
 export function memoBoxes(session: Session): Session {
-  const seen = new Map<string, Verdict>();
-  const box = (sw: [number, number], ne: [number, number], window?: Window): Verdict => {
-    const key = `${sw[0]},${sw[1]},${ne[0]},${ne[1]}|${window ? `${window.start},${window.end}` : ""}`;
-    let v = seen.get(key);
-    if (v === undefined) {
-      v = session.box(sw, ne, window);
-      seen.set(key, v);
-    }
-    return v;
-  };
-  return new Proxy(session, {
-    get(target, prop, receiver) {
-      if (prop === "box") {
-        return box;
+  // Keyed by the box's corners and its window, or none.
+  const seen = new TupleMap<Verdict>(7);
+  const key = seen.key;
+  const { objects } = session;
+  return {
+    halfWidth: session.halfWidth,
+    box: (sw, ne, window) => {
+      key[0] = sw[0];
+      key[1] = sw[1];
+      key[2] = ne[0];
+      key[3] = ne[1];
+      key[4] = window ? 1 : 0;
+      key[5] = window ? window.start : 0;
+      key[6] = window ? window.end : 0;
+      let v = seen.get();
+      if (v === undefined) {
+        v = session.box(sw, ne, window);
+        seen.set(v);
       }
-      const v: unknown = Reflect.get(target, prop, receiver);
-      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
-    }
-  });
+      return v;
+    },
+    segment: (a, b, window) => session.segment(a, b, window),
+    ...(objects && { objects: (sw: LonLat, ne: LonLat) => objects.call(session, sw, ne) }),
+    ...rasterOf(session),
+    work: () => session.work(),
+    pause: () => session.pause(),
+    ...(session.within && { within: session.within })
+  };
 }
