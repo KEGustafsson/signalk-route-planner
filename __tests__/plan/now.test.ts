@@ -11,10 +11,11 @@ import { nowStages } from "../../src/plan/now";
 
 jest.mock("../../src/plan/stages", () => ({ stages: jest.fn() }));
 // Some water the first search met could pass at another time.
-jest.mock("../../src/plan/timing", () => ({
-  ...jest.requireActual<typeof import("../../src/plan/timing")>("../../src/plan/timing"),
-  newMet: () => ({ waterBound: 1, known: new Map() })
-}));
+jest.mock("../../src/plan/timing", () => {
+  const actual =
+    jest.requireActual<typeof import("../../src/plan/timing")>("../../src/plan/timing");
+  return { ...actual, newMet: () => ({ ...actual.newMet(), waterBound: 1 }) };
+});
 
 const staged = stages as jest.MockedFunction<typeof stages>;
 const direct = { status: "fail", flags: [] } as unknown as Extract<Staged, { ok: true }>["direct"];
