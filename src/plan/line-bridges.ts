@@ -7,16 +7,27 @@ import { Heap } from "../search/heap";
 /** Points of the lines nearest a point it is joined to, at most this many. */
 const JOINS = 4;
 
-/** The point of segment a–b nearest p, in a local plane at p (short distances). */
+/** Longitude `x` shifted by whole turns to lie within half a turn of `x0`. */
+const unwrapped = (x: number, x0: number): number => x - 360 * Math.round((x - x0) / 360);
+
+/** Longitude `x` brought into -180–180. */
+const wrapped = (x: number): number => unwrapped(x, 0);
+
+/**
+ * The point of segment a–b nearest p, in a local plane at p (short distances). Longitudes are
+ * taken within half a turn of p's, so a segment across the antimeridian is measured as it lies.
+ */
 export function nearestOn(p: LonLat, a: LonLat, b: LonLat): LonLat {
   const k = Math.cos((p[1] * Math.PI) / 180);
-  const ax = (a[0] - p[0]) * k;
+  const a0 = unwrapped(a[0], p[0]);
+  const b0 = unwrapped(b[0], a0);
+  const ax = (a0 - p[0]) * k;
   const ay = a[1] - p[1];
-  const dx = (b[0] - a[0]) * k;
+  const dx = (b0 - a0) * k;
   const dy = b[1] - a[1];
   const l2 = dx * dx + dy * dy;
   const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2));
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  return [wrapped(a0 + (b0 - a0) * t), a[1] + (b[1] - a[1]) * t];
 }
 
 /** The nearest points of the legs `which` allows to `e`, within `reach`, JOINS at most. */
@@ -102,22 +113,20 @@ export function bridges(
   // A leg whose bounds lie farther than `bridge` from a dead end is not looked at: degrees of
   // latitude are at least 110 km, so the margin is never short.
   const dLat = bridge / 110_000;
-  const bounds = legs.map(([a, b]) => [
-    Math.min(a[0], b[0]),
-    Math.min(a[1], b[1]),
-    Math.max(a[0], b[0]),
-    Math.max(a[1], b[1])
-  ]);
+  // A leg's longitudes as it lies, b's within half a turn of a's: across the antimeridian its
+  // bounds run past 180.
+  const bounds = legs.map(([a, b]) => {
+    const b0 = unwrapped(b[0], a[0]);
+    return [Math.min(a[0], b0), Math.min(a[1], b[1]), Math.max(a[0], b0), Math.max(a[1], b[1])];
+  });
   return dead.map((e) => {
     const dLon = dLat / Math.max(Math.cos((Math.abs(e[1]) + dLat) * (Math.PI / 180)), 1e-6);
     const within = (i: number): boolean => {
-      const [x0, y0, x1, y1] = bounds[i] as number[];
-      return (
-        e[0] >= (x0 as number) - dLon &&
-        e[0] <= (x1 as number) + dLon &&
-        e[1] >= (y0 as number) - dLat &&
-        e[1] <= (y1 as number) + dLat
-      );
+      const [x0, y0, x1, y1] = bounds[i] as [number, number, number, number];
+      // The dead end's longitude taken nearest the leg's middle, so a leg across the
+      // antimeridian, or on its far side, is looked at as it lies.
+      const x = unwrapped(e[0], (x0 + x1) / 2);
+      return x >= x0 - dLon && x <= x1 + dLon && e[1] >= y0 - dLat && e[1] <= y1 + dLat;
     };
     const round = alongLegs(next, key, e, 2 * BRIDGE_DETOUR * bridge);
     const viaLines = (i: number, at: LonLat): number => {

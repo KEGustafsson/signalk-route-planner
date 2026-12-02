@@ -148,7 +148,7 @@ async function planRequest(request) {
 
 /**
  * Writes `coordinates` into the route, unless it changed since `route` was read or a later
- * planning (`op`) took over.
+ * planning (`op`) took over. The points it wrote when they stand on the chart, else false.
  */
 async function write(routeId, route, coordinates, op) {
   // Planning can wait minutes for the chart index: a route edited meanwhile is not overwritten.
@@ -167,7 +167,7 @@ async function write(routeId, route, coordinates, op) {
   await client.call("route.replace", { routeId, points });
   // Shown unless a later write completed meanwhile; a later write that fails, or a plan that
   // writes nothing, leaves this route, and what is shown for it, on the chart.
-  return routeWrites.done(ticket);
+  return routeWrites.done(ticket) ? points : false;
 }
 
 /** The ends a plan of `route` runs between: from the boat when that start is picked. */
@@ -264,12 +264,14 @@ async function planSelected(fallback = false) {
     }
     const s = P.summary(status, body);
     show(s.kind, s.text);
-    if (status === 200 && (await write(routeId, route, body.route.coordinates, op))) {
+    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op));
+    if (wrote) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
-      if (body.shorter) {
+      // Not after a drag took over while it was written: the offer was for the route before it.
+      if (body.shorter && op === latestOp) {
         // The points as the plan wrote them: a route edited since is not overwritten by it.
-        offeredShorter = { routeId, shorter: body.shorter, points: written.points };
+        offeredShorter = { routeId, shorter: body.shorter, points: wrote };
         shorterButton.textContent = P.shorterOffer(body.shorter);
         shorterButton.hidden = false;
       }
@@ -311,8 +313,10 @@ async function replanDrag(routeId) {
   // the waypoint is checked from when the boat reaches it.
   const leg = async (a, b, departure) => {
     const ends = { from: pts[a].position, to: pts[b].position };
+    // The legs either side of a drag: a shorter route is offered only for the whole route.
     const request = {
       ...requestFor(ends, params),
+      shorter: false,
       departure,
       latestDeparture: undefined,
       waitEnRoute: undefined

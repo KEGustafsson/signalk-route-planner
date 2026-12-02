@@ -1,7 +1,11 @@
 import type { LonLat } from "../../src/foundation/geo";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
-import { SHORTER_GAIN, SHORTER_MAX_FAIL } from "../../src/plan/shorter";
+import type { Session } from "../../src/oracle/contract";
+import * as marked from "../../src/plan/marked-lines";
+import { SHORTER_GAIN, SHORTER_MAX_FAIL, shorterRoute } from "../../src/plan/shorter";
+import { OK_ONLY } from "../../src/search/passes";
+import * as pulling from "../../src/search/pull";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -149,6 +153,61 @@ describe("the shorter route", () => {
     const tight = await planned(chart({ shallow: 40 }), true, risk / 2);
     expect(tight.status).toBe(200);
     expect(tight.body.shorter).toBeUndefined();
+  });
+
+  test("is never offered from a search the work limit cut short, finding or straightening it", async () => {
+    // The shorter route alone, beside a passing route 9 km long. The work its session reports
+    // is the chart's, plus `extra`: the synthetic chart counts none for straightening, so work
+    // spent there is added when the straightening first pulls.
+    const api = syntheticApi(chart({ shallow: 40 }));
+    const session = api.session.bind(api);
+    let extra = 0;
+    api.session = (params, signal, job) =>
+      session(params, signal, (s) =>
+        job(Object.assign(Object.create(s) as Session, { work: () => s.work() + extra }))
+      );
+    let found = 0;
+    const realMarked = marked.markedFairway;
+    const markedSpy = jest.spyOn(marked, "markedFairway").mockImplementation((s, ends, c) => {
+      const m = realMarked(s, ends, c);
+      found = s.work();
+      return m;
+    });
+    let pullWork = 0;
+    const realPull = pulling.pull;
+    const pullSpy = jest.spyOn(pulling, "pull").mockImplementation((...args) => {
+      extra = pullWork;
+      return realPull(...args);
+    });
+    const offer = (maxWork: number) =>
+      shorterRoute(
+        api,
+        {
+          from: at(0, 0),
+          to: at(6000, 0),
+          length: 9000,
+          params: { departure: NOW, until: NOW + 3_600_000, speed: 3, xteLimit: 30 },
+          proof: { departure: NOW, speed: 3 },
+          rule: OK_ONLY,
+          opts: { ...DEFAULT_PLAN, maxWork }
+        },
+        NEVER
+      );
+    const MAX = 5_000_000;
+    try {
+      expect(await offer(MAX)).toBeDefined();
+      expect(found).toBeGreaterThan(0);
+      // Cut short while it finds the way along the lines: no offer.
+      expect(await offer(Math.floor(found / 2))).toBeUndefined();
+      // The way found, then the work spent while it is straightened: no offer.
+      pullWork = MAX;
+      extra = 0;
+      expect(await offer(MAX)).toBeUndefined();
+      expect(pullSpy).toHaveBeenCalled();
+    } finally {
+      markedSpy.mockRestore();
+      pullSpy.mockRestore();
+    }
   });
 
   test("is not offered where the way along the lines passes", async () => {

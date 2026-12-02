@@ -111,7 +111,12 @@ export async function shorterRoute(
       weight: SHORTER_WEIGHT,
       exhausted
     });
-    return m && { ...m, way: await straightened(s, m, rule, exhausted) };
+    if (!m || exhausted()) {
+      return undefined;
+    }
+    const way = await straightened(s, m, rule, exhausted);
+    // A search cut short by the work limit offers nothing (invariant 5): the offer is optional.
+    return exhausted() ? undefined : { ...m, way };
   });
   if (!found.ok || !found.value || found.value.failing === 0) {
     return undefined;
