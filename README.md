@@ -27,6 +27,12 @@ commands.
 Without signalk-underkeel the plugin status reads "Waiting: signalk-underkeel 0.7.0 or later is
 not running" and `/plan` answers 503 with that reason.
 
+On Open Data Charts use signalk-underkeel 0.10.0 or later. It reads the seams between the
+charts' tiles as water, reads their dredged and swept areas with a stated depth as dredged in any
+country, and derives fairway centre lines from those areas, since the charts carry none. With
+earlier versions routes on Open Data Charts may find no way through narrow passages, or go round
+them.
+
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
 for the trip's region, from the same charts, behind the chart box. The first plan of a new region

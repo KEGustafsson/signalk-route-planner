@@ -2,7 +2,7 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-02
 
 ### Changed
 
@@ -10,8 +10,8 @@ All notable changes to signalk-route-planner are documented here.
   entering it, 300 m once per passage, and 5 % per metre, where each metre cost double before. A
   narrow passage that saves real distance is taken: into Stenskär the route went 858 m round
   the swept fairway, longer than the fairway route. A shore is still not hugged for a few metres.
-  The fairway route keeps its pricing. Routes now plan alike on the Traficom WFS with the FTIA's
-  lines and on Open Data Charts alone.
+  The fairway route keeps its pricing. With signalk-underkeel 0.10.0, routes now plan alike on the
+  Traficom WFS with the FTIA's lines and on Open Data Charts alone.
 - Each narrow passage of the shortest route is checked once the route is drawn. The way round
   it, keeping the request's corridor, is searched within the passage's length plus the entry
   cost (300 m). When a way round is found within that bound and the work left and it is less
