@@ -178,7 +178,8 @@ export function verdictWeight(
  * cost with the path's on to its end is lowest: pulling straightens the route the search found
  * without undoing what it paid to keep from the margin. A piece whose
  * square the search's weight does not price, such as a checked leg joining an end, is priced
- * as free water at its square's risk.
+ * as free water at its square's risk. `joins` prices what the route pays where two legs meet
+ * (narrow water entered there, `search/narrow.ts` `entersAt`), as `step` does for the path.
  */
 export function costShortcut(
   tree: QuadTree,
@@ -186,7 +187,8 @@ export function costShortcut(
   weight: (n: QuadNode) => number,
   priced: (v: Verdict, a: LonLat, b: LonLat) => number,
   cost?: RiskCost,
-  step?: (from: QuadNode, to: QuadNode) => number
+  step?: (from: QuadNode, to: QuadNode) => number,
+  joins?: (prev: LonLat, at: LonLat, next: LonLat) => number
 ): Priced {
   const sums = [0];
   let before: QuadNode | undefined;
@@ -212,7 +214,16 @@ export function costShortcut(
     }
     const a = path[i] as LonLat;
     const b = path[j] as LonLat;
-    const price = haversine(a, b) * priced(v, a, b);
+    // What the shortcut costs at its joins (`joins`, narrow water entered there): at a, from the
+    // leg before it; at b, the leg after it entered from the shortcut and no longer from the
+    // last leg it replaces.
+    const before = path[i - 1];
+    const after = path[j + 1];
+    const atJoins = joins
+      ? (before ? joins(before, a, b) : 0) +
+        (after ? joins(a, b, after) - joins(path[j - 1] as LonLat, b, after) : 0)
+      : 0;
+    const price = haversine(a, b) * priced(v, a, b) + atJoins;
     last = { v, i, j, price };
     return price;
   };

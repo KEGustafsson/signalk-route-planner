@@ -161,6 +161,37 @@ describe("narrows", () => {
     expect(eachAtItsCorridor(chart, shortest.body)).toBe(true);
   });
 
+  test("a passage taken on its length gives way to the way round when it does not save its entry", async () => {
+    // The sound between islands 300 m round, a line through it: the way along the line is the
+    // shortest and is taken as the search's route, but the way round keeping the request's
+    // corridor is longer by less than an entry of 2 km, so it replaces the passage.
+    const chart: Chart = {
+      ...sound(300),
+      lines: [
+        {
+          class: "NAVLINE",
+          points: [
+            [0, 0],
+            [6000, 0]
+          ]
+        }
+      ]
+    };
+    const dear = await planned(chart, {}, { ...DEFAULT_PLAN, narrowEntry: 2000 });
+    expect(dear.r.status).toBe(200);
+    const c = dear.body.route.coordinates;
+    expect(c[0]).toEqual(FROM);
+    expect(c[c.length - 1]).toEqual(TO);
+    expect(throughSound(c)).toBe(false);
+    expect(dear.body.check.parts.every((p) => p.part === "route" && p.xteLimit === 30)).toBe(true);
+    expect(eachAtItsCorridor(chart, dear.body)).toBe(true);
+    expect(dear.body.check.legs.every((l) => l.status === "ok")).toBe(true);
+    // With an entry the way round does not cost, the passage stays.
+    const cheap = await planned(chart, {}, { ...DEFAULT_PLAN, narrowEntry: 50 });
+    expect(throughSound(cheap.body.route.coordinates)).toBe(true);
+    expect(cheap.body.length).toBeLessThan(dear.body.length);
+  });
+
   test("round an island every leg keeps the request's corridor, pulled straight at it", async () => {
     const chart = { obstacles: [{ x: 3000, y: 0, r: 400 }] };
     const { r, body, api } = await planned(chart);

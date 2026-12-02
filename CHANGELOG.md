@@ -12,9 +12,13 @@ All notable changes to signalk-route-planner are documented here.
   the swept fairway, longer than the fairway route. A shore is still not hugged for a few metres.
   The fairway route keeps its pricing. Routes now plan alike on the Traficom WFS with the FTIA's
   lines and on Open Data Charts alone.
-- Each narrow passage of the shortest route is checked once the route is drawn: it stays only
-  when the way round it, keeping the request's corridor, is at least the entry cost (300 m)
-  longer. Otherwise the way round replaces it.
+- Each narrow passage of the shortest route is checked once the route is drawn. The way round
+  it, keeping the request's corridor, is searched within the passage's length plus the entry
+  cost (300 m). When a way round is found within that bound and the work left and it is less
+  than the entry cost longer, it replaces the passage. When none is found, the passage stays:
+  it is proved at the harbour corridor either way.
+- A passage's entry is counted once wherever the route's waypoints fall on its boundary, and
+  whatever each metre of narrow water costs, 0 included.
 
 ### Added
 

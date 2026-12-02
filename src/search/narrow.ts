@@ -89,8 +89,16 @@ export const splitsNarrow = (nar: Narrow, n: QuadNode, unit: number): boolean =>
   n.size * unit > nar.margin && !nar.wide(n);
 
 /** The cost added per metre in square `n` by narrow water: 0 where it is wide or on a line. */
-export const narrowCost = (nar: Narrow, n: QuadNode): number =>
-  n.state === "free" && (nar.fairway(n) || nar.wide(n)) ? 0 : nar.weight;
+/**
+ * Whether square `n` is narrow water: not free, or free but neither on a line nor wide enough
+ * for the request's corridor. Told apart from its price, so a passage is entered (`entry`)
+ * whatever each metre of it costs (`weight`), 0 included.
+ */
+export const isNarrow = (nar: Narrow, n: QuadNode): boolean =>
+  !(n.state === "free" && (nar.fairway(n) || nar.wide(n)));
+
+/** What a unit of square `n` costs more as narrow water: `weight`, or 0 where it is not. */
+export const narrowCost = (nar: Narrow, n: QuadNode): number => (isNarrow(nar, n) ? nar.weight : 0);
 
 type XY = [number, number];
 
@@ -165,8 +173,10 @@ export function narrowShare(
 
 /**
  * Leg a–b's narrow water: its share, as `narrowShare`, and how many stretches of it the leg
- * enters from wide water, each a passage `Narrow.entry` prices once. A stretch the leg starts in
- * was entered before it.
+ * enters from wide water past its start, each a passage `Narrow.entry` prices once. Whether
+ * the route enters narrow water at a's own point is the join's to tell, from the leg before
+ * (`entersAt`): a leg alone cannot know whether the route came to a from narrow water or wide,
+ * and a passage is so entered once wherever a waypoint falls on its boundary.
  */
 export function narrowRuns(
   nar: Narrow,
@@ -183,7 +193,7 @@ export function narrowRuns(
   }
   const spans = tree
     .leaves((q) => inside(q, ua, ub) > 0, true, stop)
-    .filter((n) => !stop() && narrowCost(nar, n) > 0)
+    .filter((n) => !stop() && isNarrow(nar, n))
     .map((n) => span(n, ua, ub))
     .filter((s) => s !== undefined);
   // Stretches meeting end to end are one passage.
@@ -196,6 +206,46 @@ export function narrowRuns(
     reached = Math.max(reached, t1);
   }
   return { share: Math.min(1, covered(spans)), entries };
+}
+
+/** How far along a leg, as a share of it, the route is looked at on either side of a join. */
+const JOIN_STEP = 1e-9;
+
+/**
+ * Whether the route from `prev` through `at` on to `next` enters narrow water at `at`: the
+ * square just after `at` along at–next is narrow, and the one just before it along prev–at is
+ * not. With `narrowRuns`' entries past each leg's start, every passage the route enters counts
+ * once, wherever its waypoints lie.
+ */
+export function entersAt(
+  nar: Narrow,
+  tree: QuadTree,
+  prev: LonLat,
+  at: LonLat,
+  next: LonLat
+): boolean {
+  const [px, py] = tree.units(prev);
+  const [ax, ay] = tree.units(at);
+  const [nx, ny] = tree.units(next);
+  const after = tree.leafAt(ax + (nx - ax) * JOIN_STEP, ay + (ny - ay) * JOIN_STEP);
+  if (!after || !isNarrow(nar, after)) {
+    return false;
+  }
+  const before = tree.leafAt(ax + (px - ax) * JOIN_STEP, ay + (py - ay) * JOIN_STEP);
+  return !before || !isNarrow(nar, before);
+}
+
+/**
+ * What the route pays where two legs meet, metres: `entry` where it enters narrow water there
+ * (`entersAt`). None without narrow water or an entry price.
+ */
+export function narrowJoins(
+  nar: Narrow | undefined,
+  tree: QuadTree
+): ((prev: LonLat, at: LonLat, next: LonLat) => number) | undefined {
+  return nar && nar.entry > 0
+    ? (prev, at, next) => (entersAt(nar, tree, prev, at, next) ? nar.entry : 0)
+    : undefined;
 }
 
 /**

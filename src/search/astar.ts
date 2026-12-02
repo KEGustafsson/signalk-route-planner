@@ -164,8 +164,9 @@ function classify(st: State, n: QuadNode): boolean {
     return false;
   }
   const b = st.back.get(n.id);
-  if (b && (st.weight(n) !== 1 || n.size > 1)) {
-    // Queued at weight 1, or at a lower bound: queue it again at its own cost, from
+  if (b && (st.weight(n) !== 1 || n.size > 1 || st.step(b.prev, n) > 0)) {
+    // Queued at weight 1, at a lower bound, or without the step into it (`relax` leaves a
+    // square's step out until it is known): queue it again at its own cost, from
     // whichever expanded square beside it is the cheapest way in (the portal sets the
     // length inside it).
     st.g.delete(n.id);

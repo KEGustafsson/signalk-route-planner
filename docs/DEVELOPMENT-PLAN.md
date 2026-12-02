@@ -283,6 +283,14 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
       the route's, so the search alone could keep a passage the drawn route does not earn, or
       drop one it does by the squares' surplus round an island. Parainen–GK Port's shortest
       route on Open Data Charts then came 73 m at most from the WFS route's, from 161 m.
+    - Decided (2026-12-02): a passage is entered where the route crosses from wide water into
+      narrow water, once, whatever a metre of it costs (`isNarrow`, apart from `narrowCost`).
+      Inside a leg, `narrowRuns` counts each narrow stretch that starts past the leg's start;
+      at a waypoint, the join of its two legs decides (`entersAt`: the square just after it
+      along the next leg narrow, the one just before it along the last leg not), as no leg
+      alone can tell where the route came from. Pulling (`costShortcut`) and tightening
+      (`TautRule.joins`) add the joins a change makes or removes; the second look compares
+      whole routes, two narrows parts meeting priced as one passage.
     - Decided: on by default. A corridor of the request's xte is a choice of comfort the
       archipelago's fairways do not leave room for; the legs it does not hold to are named, and
       the route check still decides each leg at the corridor it is planned at.

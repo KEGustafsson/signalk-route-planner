@@ -5,7 +5,7 @@ import { crossable, fallbackWeight, strictWeight } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import type { Narrow } from "../search/narrow";
-import { narrowCost } from "../search/narrow";
+import { isNarrow, narrowCost } from "../search/narrow";
 import type { Preferred, PreferredLine } from "../search/prefer";
 import { offLine, preferredIn } from "../search/prefer";
 import { IdMap } from "../search/id-map";
@@ -93,7 +93,7 @@ export function narrowing(mode: Mode, narrow: Narrow | undefined): Mode {
     ...((narrow.entryUnits > 0 || before) && {
       step: (n: QuadNode, m: QuadNode) =>
         (before?.(n, m) ?? 0) +
-        (narrowCost(narrow, n) === 0 && narrowCost(narrow, m) > 0 ? narrow.entryUnits : 0)
+        (!isNarrow(narrow, n) && isNarrow(narrow, m) ? narrow.entryUnits : 0)
     })
   };
 }

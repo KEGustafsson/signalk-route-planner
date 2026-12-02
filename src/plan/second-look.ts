@@ -24,15 +24,17 @@ const lengthOf = (c: readonly LonLat[]): number =>
   c.slice(1).reduce((s, b, i) => s + haversine(c[i] as LonLat, b), 0);
 
 /**
- * A stretch's price as the search prices it: its length, narrow water at `narrow` more per
- * metre, and `entry` metres for each narrows part, a passage entered.
+ * A route's price as the search prices it: its length, narrow water at `narrow` more per
+ * metre, and `entry` metres for each passage entered: a narrows part after a part that is not
+ * one. Two narrows parts meeting, as a route cut inside a passage and spliced leaves them, are
+ * one passage.
  */
 export function priceOf(parts: readonly Part[], narrow: number, entry = 0): number {
   return parts.reduce(
-    (s, p) =>
+    (s, p, k) =>
       s +
       lengthOf(p.coordinates) * (p.kind === "narrows" ? 1 + narrow : 1) +
-      (p.kind === "narrows" ? entry : 0),
+      (p.kind === "narrows" && parts[k - 1]?.kind !== "narrows" ? entry : 0),
     0
   );
 }
@@ -76,10 +78,12 @@ function spliced(
   if (fallen(again) && !fallen(old)) {
     return [...found];
   }
-  if (priceOf(again, narrow, entry) >= priceOf(old, narrow, entry) - 1) {
+  // The whole routes compared: a cut inside a passage leaves its entry with the part that stays.
+  const candidate = end === "end" ? [...head, ...again] : [...again, ...tail];
+  if (priceOf(candidate, narrow, entry) >= priceOf(found, narrow, entry) - 1) {
     return [...found];
   }
-  return end === "end" ? [...head, ...again] : [...again, ...tail];
+  return candidate;
 }
 
 /**

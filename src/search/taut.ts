@@ -6,7 +6,7 @@ import { verdictWeight } from "./fallback";
 import type { PassRule } from "./passes";
 import { passes } from "./passes";
 import type { Narrow } from "./narrow";
-import { narrowPerMetre } from "./narrow";
+import { narrowJoins, narrowPerMetre } from "./narrow";
 import type { Preferred } from "./prefer";
 import { offShare } from "./prefer";
 import type { PullLimits } from "./pull";
@@ -34,6 +34,11 @@ import type { QuadTree } from "./quadtree";
 export interface TautRule {
   /** Per-metre price of a leg with verdict `v` from a to b; Infinity where it may not go. */
   cost(v: Verdict, a: LonLat, b: LonLat): number;
+  /**
+   * What the route pays where leg prev–at meets leg at–next, metres: narrow water entered there
+   * (`search/narrow.ts` `entersAt`), which no leg alone can tell. None without it.
+   */
+  joins?(prev: LonLat, at: LonLat, next: LonLat): number;
   /** How bad a leg is: 0 where it passes, higher as it gets worse. */
   rank(v: Verdict): number;
   /**
@@ -69,6 +74,8 @@ const CUT_GAIN_M = 20;
 type Check = (a: LonLat, b: LonLat) => Verdict;
 
 interface Leg {
+  a: LonLat;
+  b: LonLat;
   v: Verdict;
   length: number;
   cost: number;
@@ -135,7 +142,7 @@ class Tightener {
       this.cache.set(key, v);
     }
     const length = haversine(a, b);
-    return { v, length, cost: length * this.rule.cost(v, a, b) };
+    return { a, b, v, length, cost: length * this.rule.cost(v, a, b) };
   }
 
   /** The current legs, checked; false when the work ran out first. */
@@ -159,8 +166,17 @@ class Tightener {
   better(fresh: readonly Leg[], i: number, j: number): boolean {
     const old = this.legs.slice(i, j);
     const risk = Math.max(...old.map((l) => l.v.risk));
-    const was = old.reduce((s, l) => s + l.cost, 0);
-    const now = fresh.reduce((s, l) => s + l.cost, 0);
+    // The joins inside each, and with the legs on either side, which stay.
+    const joined = (legs: readonly Leg[]): number => {
+      const joins = this.rule.joins?.bind(this.rule);
+      if (!joins) {
+        return 0;
+      }
+      const run = [this.legs[i - 1], ...legs, this.legs[j]].filter((l) => l !== undefined);
+      return run.slice(1).reduce((s, l, k) => s + joins((run[k] as Leg).a, l.a, l.b), 0);
+    };
+    const was = old.reduce((s, l) => s + l.cost, 0) + joined(old);
+    const now = fresh.reduce((s, l) => s + l.cost, 0) + joined(fresh);
     // Under `passing`, a leg the rule passes is as good as any other that does.
     const fine = (l: Leg): boolean =>
       l.v.risk <= risk || (this.rule.passing === true && this.rule.rank(l.v) === 0);
@@ -275,7 +291,10 @@ class Tightener {
     const b = this.pts[k + 1] as LonLat;
     const into = this.legs[k - 1] as Leg;
     const out = this.legs[k] as Leg;
-    const part = (l: Leg, length: number): Leg => ({
+    // A piece of leg l, `length` metres of it from `from` to `to`.
+    const part = (l: Leg, length: number, from: LonLat, to: LonLat): Leg => ({
+      a: from,
+      b: to,
       v: l.v,
       length,
       cost: l.cost * (length / l.length)
@@ -298,7 +317,7 @@ class Tightener {
       if (!chord) {
         return false;
       }
-      const legs = [part(into, into.length - dIn), chord, part(out, out.length - dOut)];
+      const legs = [part(into, into.length - dIn, a, x), chord, part(out, out.length - dOut, y, b)];
       if (this.better(legs, k - 1, k + 1)) {
         lo = t;
         kept = { x, y, legs, gain };
@@ -466,6 +485,7 @@ export function tautRule(
       verdictWeight(v, rule, { fallback: how.fallback, ...(how.cost && { cost: how.cost }) }) +
       (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
       (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b)) : 0),
+    ...(narrowJoins(narrow, tree) && { joins: narrowJoins(narrow, tree) }),
     rank: (v) => (passes(v, rule) ? 0 : (STATUS_RANK[v.status] ?? 3)),
     // A strict route without a risk cost prices every passing leg alike, as A* did.
     passing: !how.fallback && how.cost === undefined

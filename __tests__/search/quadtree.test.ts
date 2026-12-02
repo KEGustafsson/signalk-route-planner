@@ -92,6 +92,28 @@ describe("quadtree adjacency", () => {
   });
 });
 
+describe("a step cost into a square", () => {
+  test("is paid into a square of weight 1 classified only once it is reached", async () => {
+    // A wall down column 4 with gaps at rows 3 and 7. Stepping into the gap at row 3 costs 100
+    // units: the way through the gap at row 7, about 8 units longer, is the cheaper.
+    const tree = treeWith((x, y) => x !== 4 || y === 3 || y === 7);
+    const r = await aStar(
+      tree,
+      tree.leafAt(0.5, 3.5) as never,
+      [0.5, 3.5],
+      tree.leafAt(7.5, 3.5) as never,
+      [7.5, 3.5],
+      { ...limits, step: (_from, to) => (to.x === 4 && to.y === 3 ? 100 : 0) }
+    );
+    expect(r.found).toBe(true);
+    const points = r.found ? r.points : [];
+    // Across column 4 at row 7, never at row 3.
+    const across = points.filter(([x]) => x >= 4 && x <= 5);
+    expect(across.length).toBeGreaterThan(0);
+    expect(across.every(([, y]) => y >= 7)).toBe(true);
+  });
+});
+
 describe("a length bound", () => {
   // A U-shaped channel: down column 0, along row 0, up column 7. Its way from (0.5, 7.5) to
   // (7.5, 7.5) is about 21 units; the straight line is 7.
