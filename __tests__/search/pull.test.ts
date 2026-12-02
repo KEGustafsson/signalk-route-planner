@@ -63,3 +63,30 @@ describe("string pulling", () => {
     expect(r).toEqual(points);
   });
 });
+
+describe("string pulling by cost, shortcut after shortcut", () => {
+  test("prices each from the route's last kept waypoint, not the path's it dropped", async () => {
+    const five: LonLat[] = Array.from({ length: 5 }, (_, i) => [i / 1000, 0]);
+    const asked: { i: number; from: LonLat | undefined }[] = [];
+    // 0→2 and then 2→4 are the only shortcuts taken.
+    const takes = (i: number, j: number): boolean => (i === 0 && j === 2) || (i === 2 && j === 4);
+    const r = await pull(
+      five,
+      () => OK,
+      { exhausted: () => false, pause: () => Promise.resolve() },
+      undefined,
+      undefined,
+      {
+        accept: (_v, i, j, from) => {
+          asked.push({ i, from });
+          return takes(i, j);
+        },
+        score: () => 0
+      }
+    );
+    expect(r).toEqual([five[0], five[2], five[4]]);
+    // From point 2 the route comes from point 0, which it kept; point 1 it dropped.
+    expect(asked.filter((a) => a.i === 2).every((a) => a.from === five[0])).toBe(true);
+    expect(asked.filter((a) => a.i === 0).every((a) => a.from === undefined)).toBe(true);
+  });
+});

@@ -171,6 +171,9 @@ export function narrowShare(
   return narrowRuns(nar, tree, a, b, stop).share;
 }
 
+/** How far along a leg, as a share of it, the route is looked at on either side of a join. */
+const JOIN_STEP = 1e-9;
+
 /**
  * Leg a–b's narrow water: its share, as `narrowShare`, and how many stretches of it the leg
  * enters from wide water past its start, each a passage `Narrow.entry` prices once. Whether
@@ -200,16 +203,15 @@ export function narrowRuns(
   let entries = 0;
   let reached = -1;
   for (const [t0, t1] of [...spans].sort((p, q) => p[0] - q[0])) {
-    if (t0 > reached + 1e-9 && t0 > 1e-9) {
+    // A stretch starting within JOIN_STEP of either end is the join's there (`entersAt`): a
+    // waypoint that rounding puts just inside narrow water is entered once, at the join.
+    if (t0 > reached + 1e-9 && t0 > JOIN_STEP && t0 < 1 - JOIN_STEP) {
       entries++;
     }
     reached = Math.max(reached, t1);
   }
   return { share: Math.min(1, covered(spans)), entries };
 }
-
-/** How far along a leg, as a share of it, the route is looked at on either side of a join. */
-const JOIN_STEP = 1e-9;
 
 /**
  * Whether the route from `prev` through `at` on to `next` enters narrow water at `at`: the
@@ -231,6 +233,7 @@ export function entersAt(
   if (!after || !isNarrow(nar, after)) {
     return false;
   }
+  // Just before `at` along prev–at: the point a share JOIN_STEP of that leg back from it.
   const before = tree.leafAt(ax + (px - ax) * JOIN_STEP, ay + (py - ay) * JOIN_STEP);
   return !before || !isNarrow(nar, before);
 }

@@ -288,9 +288,12 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
       Inside a leg, `narrowRuns` counts each narrow stretch that starts past the leg's start;
       at a waypoint, the join of its two legs decides (`entersAt`: the square just after it
       along the next leg narrow, the one just before it along the last leg not), as no leg
-      alone can tell where the route came from. Pulling (`costShortcut`) and tightening
-      (`TautRule.joins`) add the joins a change makes or removes; the second look compares
-      whole routes, two narrows parts meeting priced as one passage.
+      alone can tell where the route came from. A stretch starting within `JOIN_STEP` of a
+      leg's end is the join's, so a waypoint that rounding puts just inside narrow water is
+      entered once. Pulling (`costShortcut`) prices the path and each shortcut by the same
+      joins, a shortcut's start from the route's last kept waypoint (`Priced`'s `from`), and
+      tightening (`TautRule.joins`) adds the joins a change makes or removes; the second look
+      compares whole routes, two narrows parts meeting priced as one passage.
     - Decided: on by default. A corridor of the request's xte is a choice of comfort the
       archipelago's fairways do not leave room for; the legs it does not hold to are named, and
       the route check still decides each leg at the corridor it is planned at.

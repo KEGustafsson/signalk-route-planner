@@ -361,7 +361,6 @@ async function searchTree(
         );
       },
       cost,
-      mode.step && ((n, m) => (mode.step?.(n, m) ?? 0) * tree.shape.unit),
       narrowJoins(narrow, tree)
     );
     return { priced };
