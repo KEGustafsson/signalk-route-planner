@@ -81,7 +81,9 @@ describe("Heap", () => {
         });
         let rest = true;
         while (was.size > 0) {
-          rest &&= now.pop() === was.pop();
+          // Both popped every time: a mismatch must not leave the loop without an end.
+          const equal = now.pop() === was.pop();
+          rest = rest && equal;
         }
         return same && rest && now.size === 0;
       })
