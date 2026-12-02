@@ -214,17 +214,19 @@ export class QuadTree {
     from: QuadNode = this.root
   ): QuadNode[] {
     const out: QuadNode[] = [];
+    const maxLeaf = this.shape.maxLeaf;
     const stack = [from];
     while (stack.length > 0 && !stop()) {
       const n = stack.pop() as QuadNode;
       if (!touches(n)) {
         continue;
       }
-      if (classify || n.size > this.shape.maxLeaf) {
+      if (n.state === "unknown" && (classify || n.size > maxLeaf)) {
         this.resolve(n);
       }
       if (n.state === "split") {
-        stack.push(...(n.children as QuadNode[]));
+        const c = n.children as QuadNode[];
+        stack.push(c[0] as QuadNode, c[1] as QuadNode, c[2] as QuadNode, c[3] as QuadNode);
       } else {
         out.push(n);
       }
@@ -286,7 +288,19 @@ export class QuadTree {
     }
     const cx = Math.min(ux, side - 1e-9);
     const cy = Math.min(uy, side - 1e-9);
-    return this.leaves((n) => cx >= n.x && cx < n.x + n.size && cy >= n.y && cy < n.y + n.size)[0];
+    // Straight down the tree: of a split square's four, the one holding the point.
+    let n = this.root;
+    for (;;) {
+      if (n.state === "unknown") {
+        this.resolve(n);
+      }
+      if (n.state !== "split") {
+        return n;
+      }
+      const h = n.size / 2;
+      const k = (cx >= n.x + h ? 1 : 0) + (cy >= n.y + h ? 2 : 0);
+      n = (n.children as QuadNode[])[k] as QuadNode;
+    }
   }
 
   /**
@@ -297,20 +311,54 @@ export class QuadTree {
    */
   private around(n: QuadNode): QuadNode {
     const side = this.shape.side;
-    const { x, y, size } = n;
-    const holds = (a: QuadNode): boolean =>
-      (a.x < x || x === 0) &&
-      (a.x + a.size > x + size || x + size === side) &&
-      (a.y < y || y === 0) &&
-      (a.y + a.size > y + size || y + size === side);
+    const x = n.x;
+    const y = n.y;
+    const x1 = x + n.size;
+    const y1 = y + n.size;
     let a = n;
     for (let p = this.parents[a.id]; p !== undefined; p = this.parents[a.id]) {
       a = p;
-      if (holds(a)) {
+      if (
+        (a.x < x || x === 0) &&
+        (a.x + a.size > x1 || x1 === side) &&
+        (a.y < y || y === 0) &&
+        (a.y + a.size > y1 || y1 === side)
+      ) {
         break;
       }
     }
     return a;
+  }
+
+  /** Lists a neighbour walk has done with, taken up by the next: a search makes one per square. */
+  private readonly spare: QuadNode[][] = [];
+
+  /**
+   * The leaves whose squares touch `n`'s, `n` among them, added to `ring`: the walk `leaves`
+   * makes from `around(n)`, without a test function and a list of its own per call.
+   */
+  private touching(n: QuadNode, classify: boolean, ring: QuadNode[]): void {
+    const x1 = n.x + n.size;
+    const y1 = n.y + n.size;
+    const maxLeaf = this.shape.maxLeaf;
+    const stack = this.spare.pop() ?? [];
+    stack.push(this.around(n));
+    while (stack.length > 0) {
+      const m = stack.pop() as QuadNode;
+      if (!(m.x <= x1 && n.x <= m.x + m.size && m.y <= y1 && n.y <= m.y + m.size)) {
+        continue;
+      }
+      if (m.state === "unknown" && (classify || m.size > maxLeaf)) {
+        this.resolve(m);
+      }
+      if (m.state === "split") {
+        const c = m.children as QuadNode[];
+        stack.push(c[0] as QuadNode, c[1] as QuadNode, c[2] as QuadNode, c[3] as QuadNode);
+      } else {
+        ring.push(m);
+      }
+    }
+    this.spare.push(stack);
   }
 
   /**
@@ -325,34 +373,39 @@ export class QuadTree {
     enter: (m: QuadNode) => boolean = isFree,
     classify = true
   ): { node: QuadNode; portal: [number, number] }[] {
-    const { x, y, size } = n;
-    const x1 = x + size;
-    const y1 = y + size;
-    const ring = this.leaves(
-      (m) => m.x <= x1 && x <= m.x + m.size && m.y <= y1 && y <= m.y + m.size,
-      classify,
-      undefined,
-      this.around(n)
-    );
-    // Unclassified: a candidate the caller classifies when it gets to it.
-    const may = (m: QuadNode): boolean =>
-      m !== n && ((!classify && m.state === "unknown") || enter(m));
-    // East, west, north, south, then the corners: each in the walk's order.
-    const sides: Found[][] = [[], [], [], []];
-    const corners: (Found | undefined)[] = [];
+    const ring = this.spare.pop() ?? [];
+    this.touching(n, classify, ring);
+    // Every side and corner from the start: one object shape through the pass below.
+    const round: Round = {
+      east: [],
+      west: undefined,
+      north: undefined,
+      south: undefined,
+      ne: undefined,
+      nw: undefined,
+      se: undefined,
+      sw: undefined
+    };
     for (const m of ring) {
-      if (may(m)) {
-        sideEntries(n, m, sides);
-        const c = cornerEntry(n, m);
-        if (c) {
-          corners[c.k] ??= c.found;
+      // Unclassified: a candidate the caller classifies when it gets to it.
+      if (m !== n && ((!classify && m.state === "unknown") || enter(m))) {
+        if (!beside(n, m, round) && !above(n, m, round)) {
+          atCorner(n, m, round);
         }
       }
     }
-    const out = sides.flat();
-    for (const c of corners) {
-      if (c) {
-        out.push(c);
+    ring.length = 0;
+    this.spare.push(ring);
+    // East, west, north, south, then the corners: each in the walk's order.
+    const out = round.east;
+    for (const side of [round.west, round.north, round.south]) {
+      if (side) {
+        out.push(...side);
+      }
+    }
+    for (const corner of [round.ne, round.nw, round.se, round.sw]) {
+      if (corner) {
+        out.push(corner);
       }
     }
     return out;
@@ -361,58 +414,79 @@ export class QuadTree {
 
 type Found = { node: QuadNode; portal: [number, number] };
 
-const across = (lo: number, hi: number, a: number, b: number): boolean =>
-  Math.max(lo, a) < Math.min(hi, b);
-
-/**
- * Leaf `m` added to each of `sides`, east, west, north and south of `n`, along which it shares
- * an edge of positive length with `n`, entered at the shared edge's midpoint.
- */
-function sideEntries(n: QuadNode, m: QuadNode, sides: Found[][]): void {
-  const { x, y } = n;
-  const x1 = x + n.size;
-  const y1 = y + n.size;
-  const mx1 = m.x + m.size;
-  const my1 = m.y + m.size;
-  if (across(y, y1, m.y, my1)) {
-    if (m.x <= x1 && x1 < mx1) {
-      sides[0]?.push({ node: m, portal: [x1, mid(y, y1, m.y, my1)] });
-    }
-    if (m.x < x && x <= mx1) {
-      sides[1]?.push({ node: m, portal: [x, mid(y, y1, m.y, my1)] });
-    }
-  }
-  if (across(x, x1, m.x, mx1)) {
-    if (m.y <= y1 && y1 < my1) {
-      sides[2]?.push({ node: m, portal: [mid(x, x1, m.x, mx1), y1] });
-    }
-    if (m.y < y && y <= my1) {
-      sides[3]?.push({ node: m, portal: [mid(x, x1, m.x, mx1), y] });
-    }
-  }
+/** The leaves round a square a search may enter, by the side or corner each lies at. */
+interface Round {
+  east: Found[];
+  west: Found[] | undefined;
+  north: Found[] | undefined;
+  south: Found[] | undefined;
+  ne: Found | undefined;
+  nw: Found | undefined;
+  se: Found | undefined;
+  sw: Found | undefined;
 }
 
 /**
- * Leaf `m` when it meets `n` at a corner alone, its own, entered through it: `k` 0 to 3 for the
- * corners north-east, north-west, south-east and south-west. A diagonal channel one square wide
- * is a chain of such squares; a path through the corner lies in the two squares, so every point
- * within the corridor half-width of it lies in one of the two footprints their box verdicts cover.
+ * Leaf `m` added east or west of `n` when it shares part of that edge, entered at the middle of
+ * the shared part; false when it lies wholly above or below `n`.
  */
-function cornerEntry(n: QuadNode, m: QuadNode): { k: number; found: Found } | undefined {
+function beside(n: QuadNode, m: QuadNode, round: Round): boolean {
+  const lo = Math.max(n.y, m.y);
+  const hi = Math.min(n.y + n.size, m.y + m.size);
+  if (!(lo < hi)) {
+    return false;
+  }
+  const x1 = n.x + n.size;
+  if (m.x <= x1 && x1 < m.x + m.size) {
+    round.east.push({ node: m, portal: [x1, (lo + hi) / 2] });
+  }
+  if (m.x < n.x && n.x <= m.x + m.size) {
+    (round.west ??= []).push({ node: m, portal: [n.x, (lo + hi) / 2] });
+  }
+  return true;
+}
+
+/** As `beside`, north or south of `n`; false when `m` lies wholly east or west of it. */
+function above(n: QuadNode, m: QuadNode, round: Round): boolean {
+  const lo = Math.max(n.x, m.x);
+  const hi = Math.min(n.x + n.size, m.x + m.size);
+  if (!(lo < hi)) {
+    return false;
+  }
+  const y1 = n.y + n.size;
+  if (m.y <= y1 && y1 < m.y + m.size) {
+    (round.north ??= []).push({ node: m, portal: [(lo + hi) / 2, y1] });
+  }
+  if (m.y < n.y && n.y <= m.y + m.size) {
+    (round.south ??= []).push({ node: m, portal: [(lo + hi) / 2, n.y] });
+  }
+  return true;
+}
+
+/**
+ * Leaf `m` kept at the corner of `n` it meets alone, its own, and is entered through, when it is
+ * the first found there. A diagonal channel one square wide is a chain of such squares; a path
+ * through the corner lies in the two squares, so every point within the corridor half-width of
+ * it lies in one of the two footprints their box verdicts cover.
+ */
+function atCorner(n: QuadNode, m: QuadNode, round: Round): void {
   const x1 = n.x + n.size;
   const y1 = n.y + n.size;
   const east = m.x === x1;
   const north = m.y === y1;
   if (!(east || m.x + m.size === n.x) || !(north || m.y + m.size === n.y)) {
-    return undefined;
+    return;
   }
-  const portal: [number, number] = [east ? x1 : n.x, north ? y1 : n.y];
-  return { k: (east ? 0 : 1) + (north ? 0 : 2), found: { node: m, portal } };
-}
-
-/** Midpoint of the overlap of [a0, a1] and [b0, b1]. */
-function mid(a0: number, a1: number, b0: number, b1: number): number {
-  return (Math.max(a0, b0) + Math.min(a1, b1)) / 2;
+  const found: Found = { node: m, portal: [east ? x1 : n.x, north ? y1 : n.y] };
+  if (north && east) {
+    round.ne ??= found;
+  } else if (north) {
+    round.nw ??= found;
+  } else if (east) {
+    round.se ??= found;
+  } else {
+    round.sw ??= found;
+  }
 }
 
 export const isFree = (n: QuadNode): boolean => n.state === "free";

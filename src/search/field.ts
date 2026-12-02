@@ -65,15 +65,60 @@ export function rasterOf(s: Session): Pick<Session, "rasterZoom" | "raster"> {
     : {};
 }
 
+/** Columns of a block's `before`, a row: one more than its cells. */
+const ACROSS = BLOCK + 1;
+
+/** A block of the raster classed under a rule. */
+interface Classed {
+  /** Each cell's class, FREE, BAD or MAYBE, row by row. */
+  cells: Uint8Array;
+  /**
+   * For each row and column, how many cells of the row west of that column are not free: a
+   * stretch of a row with none is passed without reading its cells.
+   */
+  before: Uint16Array;
+}
+
+function classed(cells: Uint8Array): Classed {
+  const before = new Uint16Array(BLOCK * ACROSS);
+  for (let j = 0; j < BLOCK; j++) {
+    let n = 0;
+    const row = j * BLOCK;
+    const at = j * ACROSS;
+    for (let i = 0; i < BLOCK; i++) {
+      if (cells[row + i] !== FREE) {
+        n++;
+      }
+      before[at + i + 1] = n;
+    }
+  }
+  return { cells, before };
+}
+
+/** A block nothing is known of: every cell MAYBE. */
+const UNKNOWN_BLOCK = classed(new Uint8Array(BLOCK * BLOCK).fill(MAYBE));
+
+/**
+ * The blocks classed so far, by the raster's own cells and the rule: signalk-underkeel serves
+ * the raster it painted for one session to the next of a plan, so a block is classed once for
+ * them all. A session still asks for its raster, and is charged for it.
+ */
+const classedBy = new WeakMap<Uint8Array, Map<string, Classed>>();
+
+const ruleKey = (rule: PassRule): string => `${String(rule.probability)}|${rule.accept.join(",")}`;
+
 export class Field {
   readonly stats: FieldStats = { passed: 0, failed: 0, asked: 0, blocks: 0 };
   /** The grid: its cells across the world, and a cell's side on the chart, Mercator metres. */
   private readonly grid: { n: number; cell: number };
-  private readonly blocks = new Map<number, Uint8Array>();
+  private readonly blocks = new Map<number, Classed>();
   private lastKey = -1;
-  private last: Uint8Array | undefined;
+  private last: Classed | undefined;
   /** The widest chart reach of the blocks read so far, ground metres. */
   private reach = 0;
+  private readonly ruleKey: string;
+  /** The class of the cell `nextNotFree` last stopped at. */
+  private hit = FREE;
 
   /**
    * `rule` must hold a verdict to the probability the session scores with, as a plan's does:
@@ -84,10 +129,11 @@ export class Field {
     private readonly rule: PassRule
   ) {
     this.grid = { n: 2 ** session.rasterZoom, cell: cellSide(session.rasterZoom) };
+    this.ruleKey = ruleKey(rule);
   }
 
-  /** The classes of the block holding cell (x, y): FREE, BAD or MAYBE each. */
-  private block(x: number, y: number): Uint8Array {
+  /** The block holding cell (x, y), classed. */
+  private block(x: number, y: number): Classed {
     const bx = Math.floor(x / BLOCK);
     const by = Math.floor(y / BLOCK);
     const key = by * 16_777_216 + bx;
@@ -105,24 +151,39 @@ export class Field {
   }
 
   /** The block whose north-west cell is (x0, y0), classed; all MAYBE where there is no raster. */
-  private fetch(x0: number, y0: number): Uint8Array {
-    const out = new Uint8Array(BLOCK * BLOCK).fill(MAYBE);
+  private fetch(x0: number, y0: number): Classed {
     const cols = Math.min(BLOCK, this.grid.n - x0);
     const rows = Math.min(BLOCK, this.grid.n - y0);
     if (x0 < 0 || y0 < 0 || cols < 1 || rows < 1) {
-      return out;
+      return UNKNOWN_BLOCK;
     }
     let r: Raster;
     try {
       r = this.session.raster(x0, y0, cols, rows);
     } catch (err) {
       if (err instanceof RangeError) {
-        return out;
+        return UNKNOWN_BLOCK;
       }
       throw err;
     }
     this.stats.blocks++;
     this.reach = Math.max(this.reach, r.reach);
+    let byRule = classedBy.get(r.cells);
+    if (!byRule) {
+      byRule = new Map();
+      classedBy.set(r.cells, byRule);
+    }
+    let b = byRule.get(this.ruleKey);
+    if (!b) {
+      b = this.classes(r);
+      byRule.set(this.ruleKey, b);
+    }
+    return b;
+  }
+
+  /** The raster `r` classed under the rule; MAYBE past its cells. */
+  private classes(r: Raster): Classed {
+    const out = new Uint8Array(BLOCK * BLOCK).fill(MAYBE);
     // What the rule makes of each flag set: of an `ok` verdict with it, and of an `unverified`
     // one at a risk under the probability.
     const sets = r.flagSets.map((flags) => {
@@ -132,23 +193,25 @@ export class Field {
     });
     // Each cell's class by its byte and flag set, told once: -1 while not yet told.
     const classes = new Int16Array(256 * Math.max(1, sets.length)).fill(-1);
+    const { cells, flags } = r;
     for (let j = 0; j < r.rows; j++) {
+      const from = j * r.cols;
+      const to = j * BLOCK;
       for (let i = 0; i < r.cols; i++) {
-        const k = j * r.cols + i;
-        const byte = r.cells[k] as number;
-        const set = r.flags[k] as number;
+        const byte = cells[from + i] as number;
+        const set = flags[from + i] as number;
         const at = set * 256 + byte;
-        let c = classes[at] ?? -1;
+        let c = at < classes.length ? (classes[at] as number) : -1;
         if (c < 0) {
           c = classOf(byte, sets[set]);
           if (at < classes.length) {
             classes[at] = c;
           }
         }
-        out[j * BLOCK + i] = c;
+        out[to + i] = c;
       }
     }
-    return out;
+    return classed(out);
   }
 
   private counted(known: boolean | undefined): boolean | undefined {
@@ -247,28 +310,32 @@ export class Field {
   }
 
   /**
-   * Calls `each` with every cell of row `y` from column `xs` to `xe` that is not free, with its
-   * class, until it returns false; false when it was stopped. The row must lie on the grid.
+   * The first column from `x` to `xe` of row `y` whose cell is not free, its class left in
+   * `hit`; past `xe` when there is none. The row must lie on the grid. Blocks are read as the
+   * columns reach them, west to east.
    */
-  private notFree(
-    y: number,
-    xs: number,
-    xe: number,
-    each: (x: number, c: number) => boolean
-  ): boolean {
-    const at = (y % BLOCK) * BLOCK;
-    let x = xs;
+  private nextNotFree(y: number, from: number, xe: number): number {
+    const row = y % BLOCK;
+    let x = from;
     while (x <= xe) {
-      const block = this.block(x, y);
-      const end = Math.min(xe, x + BLOCK - 1 - (x % BLOCK));
-      for (; x <= end; x++) {
-        const c = block[at + (x % BLOCK)] as number;
-        if (c !== FREE && !each(x, c)) {
-          return false;
-        }
+      const b = this.block(x, y);
+      const col = x % BLOCK;
+      const end = Math.min(xe, x + BLOCK - 1 - col);
+      const at = row * ACROSS + col;
+      if (b.before[at + end - x + 1] === b.before[at]) {
+        x = end + 1;
+        continue;
       }
+      const cells = b.cells;
+      let k = row * BLOCK + col;
+      while (cells[k] === FREE) {
+        k++;
+        x++;
+      }
+      this.hit = cells[k] as number;
+      return x;
     }
-    return true;
+    return xe + 1;
   }
 
   /** Whether row `y` from column `xs` to `xe` lies off the chart's grid: nothing is known of it. */
@@ -292,14 +359,16 @@ export class Field {
         found = MAYBE;
         continue;
       }
-      const through = this.notFree(y, xs, xe, (x, c) => {
+      for (let x = this.nextNotFree(y, xs, xe); x <= xe; x = this.nextNotFree(y, x + 1, xe)) {
+        if (first) {
+          return MAYBE;
+        }
         // Inside the box proper: the cell holds ground of it, not just an edge.
         const inside = x + 1 > x0 && x < x1 && y + 1 > y0 && y < y1;
-        found = !first && c === BAD && inside ? BAD : MAYBE;
-        return found !== BAD && !first;
-      });
-      if (!through) {
-        return found;
+        if (this.hit === BAD && inside) {
+          return BAD;
+        }
+        found = MAYBE;
       }
     }
     return found;
@@ -320,16 +389,17 @@ export class Field {
         found = MAYBE;
         continue;
       }
-      const through = this.notFree(y, xs, xe, (x, c) => {
+      for (let x = this.nextNotFree(y, xs, xe); x <= xe; x = this.nextNotFree(y, x + 1, xe)) {
         if (segmentToSquare(long, x, y) > hold) {
-          return true;
+          continue;
         }
-        const closed = c === BAD && inside > 0 && segmentToSquare(leg, x, y) < inside;
-        found = closed ? BAD : MAYBE;
-        return !closed && !first;
-      });
-      if (!through) {
-        return found;
+        if (this.hit === BAD && inside > 0 && segmentToSquare(leg, x, y) < inside) {
+          return BAD;
+        }
+        if (first) {
+          return MAYBE;
+        }
+        found = MAYBE;
       }
     }
     return found;
@@ -391,7 +461,7 @@ export function fieldOf(session: Session, rule: PassRule): Field | undefined {
     held = new Map();
     fields.set(session, held);
   }
-  const key = `${String(rule.probability)}|${rule.accept.join(",")}`;
+  const key = ruleKey(rule);
   let field = held.get(key);
   if (!field) {
     field = new Field(session, rule);
