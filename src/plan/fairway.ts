@@ -33,16 +33,23 @@ export class Graph {
   readonly points: LonLat[] = [];
   readonly edges: Edge[][] = [];
   private readonly ids = new Map<string, number>();
+  /** The node of each point already asked for, by the point itself: a line's legs share theirs. */
+  private readonly known = new Map<LonLat, number>();
 
   node(p: LonLat): number {
+    let id = this.known.get(p);
+    if (id !== undefined) {
+      return id;
+    }
     const key = `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
-    let id = this.ids.get(key);
+    id = this.ids.get(key);
     if (id === undefined) {
       id = this.points.length;
       this.ids.set(key, id);
       this.points.push(p);
       this.edges.push([]);
     }
+    this.known.set(p, id);
     return id;
   }
 
@@ -96,11 +103,8 @@ const GRID_DEG = 0.01;
 /** A leg whose box meets more grid squares than this is held against every point instead. */
 const GRID_SQUARES_AT_MOST = 64;
 
-/** The legs of a point's own square, then the legs held apart for spanning many. */
-function* candidates(own: readonly number[], long: readonly number[]): Generator<number> {
-  yield* own;
-  yield* long;
-}
+/** No legs: a grid square none lies in. */
+const NO_LEGS: readonly number[] = [];
 
 /**
  * Where the lines meet: a line's point within SNAP of another line's leg, by leg. Lines meet at
@@ -121,9 +125,11 @@ function junctions(legs: [LonLat, LonLat][]): Map<number, LonLat[]> {
   });
   // The legs by the grid squares their boxes meet: a point is held against the legs of its
   // own square alone, not every leg of the region, and against the few legs too long to grid.
-  const grid = new Map<string, number[]>();
+  const grid = new Map<number, number[]>();
   const long: number[] = [];
   const square = (v: number): number => Math.floor(v / GRID_DEG);
+  // A square's column and row as one number: a row is within ±9 000 of the equator's.
+  const at = (x: number, y: number): number => x * 32_768 + y;
   boxes.forEach((box, j) => {
     const [w, s, e, n] = box as [number, number, number, number];
     if ((square(e) - square(w) + 1) * (square(n) - square(s) + 1) > GRID_SQUARES_AT_MOST) {
@@ -132,34 +138,49 @@ function junctions(legs: [LonLat, LonLat][]): Map<number, LonLat[]> {
     }
     for (let x = square(w); x <= square(e); x++) {
       for (let y = square(s); y <= square(n); y++) {
-        const key = `${x},${y}`;
-        const at = grid.get(key);
-        if (at) {
-          at.push(j);
+        const held = grid.get(at(x, y));
+        if (held) {
+          held.push(j);
         } else {
-          grid.set(key, [j]);
+          grid.set(at(x, y), [j]);
         }
       }
     }
   });
-  const same = (p: LonLat, q: LonLat): boolean => p[0] === q[0] && p[1] === q[1];
+  /** Point `p` of leg `i` held against leg `j`: a cut of `j` where it lies on it. */
+  const hold = (p: LonLat, i: number, j: number): void => {
+    const leg = legs[j] as [LonLat, LonLat];
+    const a = leg[0];
+    const b = leg[1];
+    const box = boxes[j] as number[];
+    if (
+      j === i ||
+      (p[0] === a[0] && p[1] === a[1]) ||
+      (p[0] === b[0] && p[1] === b[1]) ||
+      p[0] < (box[0] as number) ||
+      p[0] > (box[2] as number) ||
+      p[1] < (box[1] as number) ||
+      p[1] > (box[3] as number)
+    ) {
+      return;
+    }
+    if (haversine(p, nearestOn(p, a, b)) <= SNAP) {
+      const held = cuts.get(j);
+      if (held) {
+        held.push(p);
+      } else {
+        cuts.set(j, [p]);
+      }
+    }
+  };
   legs.forEach((leg, i) => {
     for (const p of leg) {
-      const own = grid.get(`${square(p[0])},${square(p[1])}`) ?? [];
-      for (const j of candidates(own, long)) {
-        const [a, b] = legs[j] as [LonLat, LonLat];
-        const [w, s, e, n] = boxes[j] as [number, number, number, number];
-        if (j === i || same(p, a) || same(p, b) || p[0] < w || p[0] > e || p[1] < s || p[1] > n) {
-          continue;
-        }
-        if (haversine(p, nearestOn(p, a, b)) <= SNAP) {
-          const at = cuts.get(j);
-          if (at) {
-            at.push(p);
-          } else {
-            cuts.set(j, [p]);
-          }
-        }
+      // The legs of the point's own square, then the legs held apart for spanning many.
+      for (const j of grid.get(at(square(p[0]), square(p[1]))) ?? NO_LEGS) {
+        hold(p, i, j);
+      }
+      for (const j of long) {
+        hold(p, i, j);
       }
     }
   });
