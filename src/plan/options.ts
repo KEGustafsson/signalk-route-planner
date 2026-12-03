@@ -146,6 +146,11 @@ export interface PlanOptions {
    * less (`designDraft`) is not kept to. Absent, every line is.
    */
   preferDraft?: number;
+  /**
+   * Where the region has boating routes, keep to those and not to lines of shipping fairways
+   * alone (`forBoats` in `modes.ts`): a request's `boatRoutes`, on unless it says otherwise.
+   */
+  boatRoutes: boolean;
   /** The risk weights of the balanced and safest alternatives; the shortest's is 0. */
   balancedRisk: number;
   safestRisk: number;
@@ -192,6 +197,7 @@ export const DEFAULT_PLAN: PlanOptions = {
   preferWeight: 0.15,
   preferLines: false,
   starboardOffset: 15,
+  boatRoutes: true,
   balancedRisk: 2,
   safestRisk: 10
 };
@@ -241,13 +247,20 @@ export function withWorkSetting(
 /** `opts` with a request's own risk weight, preference for lines, narrows and draft for lines. */
 export function requestOptions(
   opts: PlanOptions,
-  input: { riskWeight?: number; preferLines?: boolean; narrows?: boolean; draft?: number }
+  input: {
+    riskWeight?: number;
+    preferLines?: boolean;
+    narrows?: boolean;
+    draft?: number;
+    boatRoutes?: boolean;
+  }
 ): PlanOptions {
   const preferLines = input.preferLines ?? opts.preferLines;
   return {
     ...opts,
     riskWeight: input.riskWeight ?? opts.riskWeight,
     preferLines,
+    boatRoutes: input.boatRoutes ?? opts.boatRoutes,
     narrows: input.narrows ?? opts.narrows,
     ...(preferLines && { narrowWeight: opts.narrowWeightLines, narrowEntry: 0 }),
     ...(input.draft !== undefined && { preferDraft: input.draft })

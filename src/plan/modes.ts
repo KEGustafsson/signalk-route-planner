@@ -1,5 +1,5 @@
 import type { LonLat } from "../foundation/geo";
-import type { Session, Verdict } from "../oracle/contract";
+import type { ChartObject, Session, Verdict } from "../oracle/contract";
 import type { RiskCost } from "../search/fallback";
 import { crossable, fallbackWeight, strictWeight } from "../search/fallback";
 import type { PassRule } from "../search/passes";
@@ -10,6 +10,7 @@ import type { Preferred, PreferredLine } from "../search/prefer";
 import { offLine, preferredIn } from "../search/prefer";
 import { IdMap } from "../search/id-map";
 import type { QuadNode, QuadTree } from "../search/quadtree";
+import { laidOutFor } from "./laid-out";
 import type { PlanOptions } from "./options";
 
 /**
@@ -101,6 +102,22 @@ export function narrowing(mode: Mode, narrow: Narrow | undefined): Mode {
 /** The classes of chart objects whose lines a route keeps to. */
 const PREFERRED = new Set(["NAVLNE", "RECTRC", "NAVLINE", "TRACK"]);
 
+/**
+ * The lines a boat keeps to where the region has boating routes (decision 2026-12-03): those, and
+ * every line no class is stated for, but not a line of shipping fairways alone (the FTIA's
+ * VL1–VL3), whose water stays open but no longer draws the route. A small craft keeps out of the
+ * way of ships in a narrow channel (COLREG rule 9(b)), and the boating routes are laid out for
+ * it. Where the region has none, every line stays.
+ */
+export function forBoats<T extends Pick<ChartObject, "boatRoute">>(
+  lines: readonly T[],
+  boatRoutes: boolean
+): T[] {
+  return boatRoutes && lines.some((o) => o.boatRoute === true)
+    ? lines.filter((o) => o.boatRoute !== false)
+    : [...lines];
+}
+
 /** The preference lines a session lists in the tree's region, in its units. */
 export function linesIn(
   tree: QuadTree,
@@ -125,13 +142,15 @@ export function linesIn(
     }
     throw err;
   }
-  const lines: PreferredLine[] = objects
-    .filter((o) => PREFERRED.has(o.class) && o.geometry.type === "LineString")
-    .filter((o) => !(o.designDraft !== undefined && (opts.preferDraft ?? 0) > o.designDraft))
-    .map((o) => ({
-      coordinates: o.geometry.coordinates as LonLat[],
-      ...(o.twoWay === true && { twoWay: true })
-    }));
+  const lines: PreferredLine[] = forBoats(
+    objects
+      .filter((o) => PREFERRED.has(o.class) && o.geometry.type === "LineString")
+      .filter((o) => laidOutFor(o, opts.preferDraft)),
+    opts.boatRoutes
+  ).map((o) => ({
+    coordinates: o.geometry.coordinates as LonLat[],
+    ...(o.twoWay === true && { twoWay: true })
+  }));
   return preferredIn(tree, lines, ends, {
     reachMetres: opts.preferReach,
     weight: opts.preferWeight,

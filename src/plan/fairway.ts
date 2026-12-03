@@ -5,6 +5,7 @@ import { Heap } from "../search/heap";
 import type { PassRule } from "../search/passes";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
+import { laidOutFor } from "./laid-out";
 import { bridges, nearest, nearestOn } from "./line-bridges";
 
 /**
@@ -83,8 +84,7 @@ function legsIn(
   }
   const legs: [LonLat, LonLat][] = [];
   for (const o of objects) {
-    const laidOut = o.designDraft === undefined || draft === undefined || o.designDraft >= draft;
-    if (!FOLLOWED.has(o.class) || o.geometry.type !== "LineString" || !laidOut) {
+    if (!FOLLOWED.has(o.class) || o.geometry.type !== "LineString" || !laidOutFor(o, draft)) {
       continue;
     }
     const c = o.geometry.coordinates as LonLat[];

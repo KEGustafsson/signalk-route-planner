@@ -32,6 +32,8 @@ export interface PlanRequest {
   alternatives?: boolean;
   /** Keep to leading lines, fairway lines and the boat's own tracks. */
   preferLines?: boolean;
+  /** Where the region has boating routes, keep to those, not to shipping fairways alone. */
+  boatRoutes?: boolean;
   /** Plan passages narrower than the corridor at the harbour corridor (`plan/narrows.ts`). */
   narrows?: boolean;
   /** Beside a route that passes, a much shorter one over a short failing stretch (`plan/shorter.ts`). */
@@ -238,6 +240,7 @@ export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest
   const { riskWeight, riskBudget, alternatives } = riskOptions(b, errors);
   const waitPoints = waitPointsOf(b, errors);
   const preferLines = flag(b, "preferLines", errors);
+  const boatRoutes = flag(b, "boatRoutes", errors);
   const narrows = flag(b, "narrows", errors);
   const shorter = flag(b, "shorter", errors);
   if (errors.length > 0 || !from || !to) {
@@ -263,6 +266,7 @@ export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest
         riskBudget,
         alternatives,
         preferLines,
+        boatRoutes,
         narrows,
         shorter
       }).filter(([, v]) => v !== undefined)
