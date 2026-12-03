@@ -2,7 +2,7 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-03
 
 ### Added
 

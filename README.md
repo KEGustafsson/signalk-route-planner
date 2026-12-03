@@ -29,11 +29,11 @@ not running" and `/plan` answers 503 with that reason.
 
 On Open Data Charts use signalk-underkeel 0.10.0 or later. It reads the seams between the
 charts' tiles as water, reads their dredged and swept areas with a stated depth as dredged in any
-country, and derives fairway centre lines from those areas, since the charts carry none. With
+country, and derives fairway centre lines from those areas where the charts carry none. With
 earlier versions routes on Open Data Charts may find no way through narrow passages, or go round
-them. With signalk-underkeel 0.12.0 and charts that carry the FTIA's register (Finland), the
-planner follows the FTIA's own navigation lines on the charts, as on the Traficom WFS, and is held
-to the charts' bridges, restricted areas and traffic lanes.
+them. With signalk-underkeel 0.12.0 or later and charts that carry the FTIA's register (Finland),
+the planner follows the FTIA's own navigation lines on the charts, as on the Traficom WFS, and is
+held to the charts' bridges, restricted areas and traffic lanes.
 
 Plans are fastest with signalk-underkeel 0.11.0 or later, which answers a planning session's
 box and leg queries in about two thirds of the time of 0.10.0, with the same answers.
@@ -52,9 +52,9 @@ A trip too long for any planning box the machine builds is planned in a corridor
 signalk-underkeel 0.8.0 or later also serves `survey` and `corridor` (with its Traficom WFS depth
 source). The planner finds a coarse route on underkeel's depth survey of the trip's region, and
 underkeel builds a planning box of a band a few kilometres wide along it. Past the band the chart
-reads no coverage. With signalk-underkeel 0.12.0 the survey carries the FTIA's fairway network,
-and the coarse route keeps to the fairways laid out for the boat's draft where they are not much
-longer. The survey and the band are downloaded first, which takes minutes. A trip
+reads no coverage. With signalk-underkeel 0.12.0 or later the survey carries the FTIA's fairway
+network, and the coarse route keeps to the fairways laid out for the boat's draft where they are
+not much longer. The survey and the band are downloaded first, which takes minutes. A trip
 planned in a corridor may be up to 100 nm long, and its search may take longer, in proportion to
 the trip: about half a minute on a Raspberry Pi 4 for 50 nm.
 
@@ -209,7 +209,9 @@ trials have yet to show it makes routes better. A line is laid out for the boat 
 draft takes the draft or, where it states none, the depth it is swept to does. Where the region
 has boating routes (the FTIA's VL4–VL6), the route keeps to those and not to shipping fairways
 alone, as a small craft keeps out of the way of ships in a narrow channel; `boatRoutes: false`
-keeps to every line.
+keeps to every line. The swept depths and the boating routes are stated by signalk-underkeel
+0.12.0 or later; an earlier one reads the FTIA's design draft of 0 as 0 m, so a line with none
+stated is left out at any draft, and boating routes are not told from shipping fairways.
 
 Every offered route states its `risk`: the chance that some leg has UKC < 0, its legs taken as
 independent. `riskWeight` (0 to 100, default 0, the shortest route) adds a cost per metre in

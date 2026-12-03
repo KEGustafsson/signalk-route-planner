@@ -1,6 +1,6 @@
 {
   "name": "signalk-route-planner",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Safe-water route planner for Signal K and Freeboard-SK: the shortest route through water deep enough for the boat, proved by signalk-underkeel's route check.",
   "main": "lib/index.js",
   "files": [

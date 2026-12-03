@@ -671,7 +671,8 @@ or a wait the request asks for.
 - **Preference lines (R4c),** asked for with `preferLines`: the lines a session lists
   (`objects`) of class `NAVLNE`, `RECTRC`, `NAVLINE` (a fairway's navigation line, such as the
   FTIA's) and `TRACK` (the boat's own passages) are kept to (`src/search/prefer.ts`), but not a
-  navigation line laid out for less than the request's draft (`designDraft`). Water whose
+  navigation line laid out for less than the request's draft (its `designDraft`, else its swept
+  `depth`: lines laid out for the boat, below). Water whose
   square's centre lies within reach of a line (`preferReach`) costs what it would anyway, and
   any other a little more per metre (`preferWeight`): a discount on the lines that keeps every
   weight at least 1, as A*'s heuristic needs, so a route keeps to a line where the detour costs
@@ -783,7 +784,9 @@ or a wait the request asks for.
   "waitEnRoute": true, // optional, with latestDeparture: wait on the way too (§4.3 R3b)
   "waitPoints": [[22.05, 60.01]], // optional, with waitEnRoute: where to rather wait (§4.3 R3c)
   "riskWeight": 2, // optional, 0..100, default 0: the risk cost's α (§4.4)
-  "riskBudget": 0.01 // optional: refuse a route whose risk is over this
+  "riskBudget": 0.01, // optional: refuse a route whose risk is over this
+  "preferLines": true, // optional, default false: keep to the charted lines (§4.4 R4c)
+  "boatRoutes": false // optional, default true, with preferLines: false keeps to every line (§4.4)
 }
 ```
 
