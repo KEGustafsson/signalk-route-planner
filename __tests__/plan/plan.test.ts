@@ -289,6 +289,19 @@ describe("no water level known", () => {
     expect(body.length).toBeGreaterThan(5200);
   });
 
+  test("a shoal that needs water above chart datum stays closed, whatever the tide would be", async () => {
+    // 2 m of water would open the shoal on the direct line, which needs 1 m.
+    const shoal = { obstacles: [], tidal: [{ x: 2500, y: 0, r: 600, needs: 1 }], tide: () => 2 };
+    const known = await plan(syntheticApi(shoal), trip, NEVER, NOW);
+    expect((known.body as Body).length).toBeLessThan(5010);
+    const unknown = await plan(syntheticApi({ ...shoal, levelUnknown: true }), trip, NEVER, NOW);
+    expect(unknown.status).toBe(200);
+    const body = unknown.body as Body;
+    // Round the shoal, 600 m in radius: 170 m longer than through it.
+    expect(body.length).toBeGreaterThan(5100);
+    expect(body.check.legs.some((l) => l.status === "fail")).toBe(false);
+  });
+
   test("charts not for navigation still need accepting", async () => {
     const chart = { ...island, notForNavigation: true };
     expect((await plan(syntheticApi(chart), trip, NEVER, NOW)).status).toBe(422);

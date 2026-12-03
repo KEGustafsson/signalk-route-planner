@@ -660,7 +660,7 @@ or a wait the request asks for.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height
   setting or `design.airHeight`): blocked under a bridge or an overhead cable or pipe whose
   clearance minus the water level rise above its datum is below air height plus
-  signalk-underkeel's air margin (its setting, 0.5 m unless set).
+  signalk-underkeel's air margin (its **Air margin** setting).
   signalk-underkeel holds every box, leg and route check to it, and to the hard rules below, at
   the window's highest water (its plan §4.11, feature `objects`), so a square under a bridge too
   low for the mast is never free, and its flags, `AIR_DRAFT` and `CLEARANCE_UNKNOWN`, are not

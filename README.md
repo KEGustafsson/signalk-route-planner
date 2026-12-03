@@ -199,7 +199,7 @@ its `place` (`user`, `anchorage` or `route`).
 
 `airHeight` (m above the waterline; unset, signalk-underkeel's Air height or Signal K
 `design.airHeight`) keeps the route off bridges and overhead cables the mast does not clear by
-signalk-underkeel's air margin (its setting, 0.5 m unless set) at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
+signalk-underkeel's air margin (its **Air margin** setting) at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
 rules, entry-prohibited areas and traffic lanes sailed the wrong way, and the planner never trades
 them for distance; a signalk-underkeel too old to check bridges is refused an air height.
 
