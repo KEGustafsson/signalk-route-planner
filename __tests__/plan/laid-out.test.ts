@@ -1,6 +1,7 @@
 import { parsePlanRequest } from "../../src/api/plan-request";
 import { laidOutFor } from "../../src/plan/laid-out";
-import { forBoats } from "../../src/plan/modes";
+import type { ChartObject } from "../../src/oracle/contract";
+import { forBoats, keptLines } from "../../src/plan/modes";
 import { DEFAULT_PLAN, requestOptions } from "../../src/plan/options";
 
 /**
@@ -43,6 +44,33 @@ describe("boating routes", () => {
     // Asked not to, or with none in the region, every line stays.
     expect(forBoats([boat, ship, unclassed], false)).toHaveLength(3);
     expect(forBoats([ship, unclassed], true)).toHaveLength(2);
+  });
+
+  test("a deeper draft never keeps a shipping fairway a shallower one left out", () => {
+    const line = (props: Partial<ChartObject>): ChartObject => ({
+      class: "NAVLINE",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [22, 60],
+          [22.1, 60]
+        ]
+      },
+      ...props
+    });
+    // A boating route laid out for 1 m beside a shipping fairway laid out for 4 m.
+    const objects = [
+      line({ boatRoute: true, designDraft: 1, name: "boat" }),
+      line({ boatRoute: false, designDraft: 4, name: "ship" })
+    ];
+    const kept = (draft: number) =>
+      keptLines(objects, { boatRoutes: true, preferDraft: draft }).map((o) => o.name);
+    expect(kept(1)).toEqual(["boat"]);
+    // Too deep for the boating route: no line, not the shipping fairway.
+    expect(kept(2)).toEqual([]);
+    expect(keptLines(objects, { boatRoutes: false, preferDraft: 2 }).map((o) => o.name)).toEqual([
+      "ship"
+    ]);
   });
 
   test("on unless the request says otherwise", () => {

@@ -703,8 +703,10 @@ or a wait the request asks for.
   has lines of boating routes (the FTIA's VL4–VL6), the preference keeps to those and to lines no
   class is stated for, not to lines of shipping fairways alone, whose water stays open but no
   longer draws the route: a small craft keeps out of the way of ships in a narrow channel (COLREG
-  rule 9(b)), and the boating routes are laid out for it. A request's `boatRoutes: false` keeps
-  to every line. The fairway stage through narrows follows every line laid out for the draft.
+  rule 9(b)), and the boating routes are laid out for it. The boating routes are found among all
+  the region's lines before the draft is asked (`keptLines`), so where they are too shallow for
+  the boat no shipping fairway draws the route in their place, and a deeper draft never keeps to
+  a line a shallower one does not. A request's `boatRoutes: false` keeps to every line. The fairway stage through narrows follows every line laid out for the draft.
 - **Own tracks:** passages the boat has logged (underkeel's living chart), served as `TRACK`
   objects only at a water level no lower than when they were sailed, so a track lowers cost, never
   risk (invariant 6).

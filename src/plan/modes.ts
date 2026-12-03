@@ -118,6 +118,22 @@ export function forBoats<T extends Pick<ChartObject, "boatRoute">>(
     : [...lines];
 }
 
+/**
+ * The lines of `objects` a plan keeps to: of the preferred classes, those `forBoats` keeps, and
+ * of them those laid out for the draft. Boating routes are found among all the region's lines
+ * before the draft is asked, so a deeper draft never keeps to a line a shallower one does not: a
+ * shipping fairway stays left out where the boating routes are too shallow for the boat.
+ */
+export function keptLines(
+  objects: readonly ChartObject[],
+  opts: Pick<PlanOptions, "boatRoutes" | "preferDraft">
+): ChartObject[] {
+  const candidates = objects.filter(
+    (o) => PREFERRED.has(o.class) && o.geometry.type === "LineString"
+  );
+  return forBoats(candidates, opts.boatRoutes).filter((o) => laidOutFor(o, opts.preferDraft));
+}
+
 /** The preference lines a session lists in the tree's region, in its units. */
 export function linesIn(
   tree: QuadTree,
@@ -142,12 +158,7 @@ export function linesIn(
     }
     throw err;
   }
-  const lines: PreferredLine[] = forBoats(
-    objects
-      .filter((o) => PREFERRED.has(o.class) && o.geometry.type === "LineString")
-      .filter((o) => laidOutFor(o, opts.preferDraft)),
-    opts.boatRoutes
-  ).map((o) => ({
+  const lines: PreferredLine[] = keptLines(objects, opts).map((o) => ({
     coordinates: o.geometry.coordinates as LonLat[],
     ...(o.twoWay === true && { twoWay: true })
   }));

@@ -126,11 +126,24 @@ describe("coarse route", () => {
     const a = grid(10, 10, () => 5);
     const lanes = new Float32Array(100).fill(NaN);
     lanes[55] = 2.4;
-    const m = mosaic([{ ...a, fairway: lanes }, a]);
-    const marked = Array.from(m.fairway ?? []).filter((v) => !Number.isNaN(v));
-    // The mosaic's cells are cut afresh: the one fairway cell is in one or two of them.
-    expect(marked.length).toBeGreaterThan(0);
-    expect(marked.every((v) => Math.abs(v - 2.4) < 1e-5)).toBe(true);
+    // A second grid's fairway through the same cell, laid out for less.
+    const shallower = new Float32Array(100).fill(NaN);
+    shallower[55] = 1.2;
+    for (const grids of [
+      [
+        { ...a, fairway: lanes },
+        { ...a, fairway: shallower }
+      ],
+      [
+        { ...a, fairway: shallower },
+        { ...a, fairway: lanes }
+      ]
+    ]) {
+      const marked = Array.from(mosaic(grids).fairway ?? []).filter((v) => !Number.isNaN(v));
+      // The mosaic's cells are cut afresh: the one fairway cell is in one or two of them.
+      expect(marked.length).toBeGreaterThan(0);
+      expect(marked.every((v) => Math.abs(v - 2.4) < 1e-5)).toBe(true);
+    }
     expect(mosaic([a, a]).fairway).toBeUndefined();
   });
 
