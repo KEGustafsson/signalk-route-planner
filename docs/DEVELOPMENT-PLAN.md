@@ -112,6 +112,13 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
    returns for the final route at its departure; the planner never sets a status itself.
 2. **Unverified is never safe.** A path through `NO_COVERAGE`, `UNASSESSED`, `NO_DEPTH` or a
    fallback water level is reported `unverified` with the reason, and is never ranked as `ok`.
+   The search plans through water whose level is not known, at chart datum, whatever a request
+   accepts (decision, 2026-12-03, `search/passes.ts`): a route can be planned anywhere, at the
+   area's water level where signalk-underkeel has one and at chart datum where it has none. Each
+   such leg comes back `unverified` with `WATER_LEVEL_FALLBACK`, which the panel words as "no
+   current water level". Before, such a trip was refused and its fallback ran to the work limit,
+   every square costing as unverified water. No other flag is accepted with it: charts not for
+   navigation still need `accept`.
 3. **Monotonic.** A deeper draft, a taller air draft, a lower water level or a smaller accepted
    probability never yields a route that a less constrained request rejected. Covered by a
    fast-check property over the synthetic oracle. A refusal at the work limit is not a
@@ -652,7 +659,8 @@ or a wait the request asks for.
   0–3 m depth area between two swept parts of the Haverö–Högen fairway.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height
   setting or `design.airHeight`): blocked under a bridge or an overhead cable or pipe whose
-  clearance minus the water level rise above its datum is below air height plus 0.5 m.
+  clearance minus the water level rise above its datum is below air height plus
+  signalk-underkeel's air margin (its setting, 0.5 m unless set).
   signalk-underkeel holds every box, leg and route check to it, and to the hard rules below, at
   the window's highest water (its plan §4.11, feature `objects`), so a square under a bridge too
   low for the mast is never free, and its flags, `AIR_DRAFT` and `CLEARANCE_UNKNOWN`, are not

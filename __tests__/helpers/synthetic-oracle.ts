@@ -58,6 +58,11 @@ export interface Chart {
   halfWidth?: number;
   /** Every chart is marked not for navigation: clear water is `unverified`, NOT_FOR_NAVIGATION. */
   notForNavigation?: boolean;
+  /**
+   * No water level is known: every verdict is taken at chart datum, and clear water is
+   * `unverified`, WATER_LEVEL_FALLBACK, as signalk-underkeel marks it.
+   */
+  levelUnknown?: boolean;
 }
 
 export const at = (x: number, y: number): LonLat => FRAME.toLonLat(x, y);
@@ -138,15 +143,19 @@ function judgeDepth(chart: Chart, near: (c: Circle) => boolean, level: number): 
   if (unverified) {
     return { status: "unverified", risk: 0, flags };
   }
+  // As underkeel: a flag that leaves the water unchecked makes it unverified, not marginal or ok.
+  const unchecked = [
+    ...(chart.notForNavigation ? ["NOT_FOR_NAVIGATION"] : []),
+    ...(chart.levelUnknown ? ["WATER_LEVEL_FALLBACK"] : [])
+  ];
   if ((chart.marginal ?? []).some(near)) {
-    // As underkeel: a flag that leaves the water unchecked makes it unverified, not marginal.
-    return chart.notForNavigation
-      ? { status: "unverified", risk: 0.005, flags: ["NOT_FOR_NAVIGATION"] }
+    return unchecked.length > 0
+      ? { status: "unverified", risk: 0.005, flags: unchecked }
       : { status: "marginal", risk: 0.005, flags: [] };
   }
   const risk = Math.max(0, ...(chart.risky ?? []).filter(near).map((c) => c.risk));
-  return chart.notForNavigation
-    ? { status: "unverified", risk, flags: ["NOT_FOR_NAVIGATION"] }
+  return unchecked.length > 0
+    ? { status: "unverified", risk, flags: unchecked }
     : { status: "ok", risk, flags: [] };
 }
 

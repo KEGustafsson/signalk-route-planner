@@ -243,3 +243,62 @@ describe("charts not for navigation", () => {
     expect(body.check.legs.every((l) => l.status === "unverified")).toBe(true);
   });
 });
+
+describe("no water level known", () => {
+  const island = { obstacles: [{ x: 2500, y: 0, r: 600 }], levelUnknown: true };
+  const trip = { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3 };
+  type Body = {
+    status: string;
+    length: number;
+    check: { legs: { status: string; flags: string[] }[] };
+  };
+
+  test("a route is planned at chart datum, every leg unverified and saying so, never ok", async () => {
+    const r = await plan(syntheticApi(island), trip, NEVER, NOW);
+    expect(r.status).toBe(200);
+    const body = r.body as Body;
+    expect(body.status).toBe("unverified");
+    expect(body.check.legs.every((l) => l.status === "unverified")).toBe(true);
+    expect(body.check.legs.every((l) => l.flags.includes("WATER_LEVEL_FALLBACK"))).toBe(true);
+    // Round the island, not through it.
+    expect(body.length).toBeGreaterThan(5000);
+  });
+
+  test("it is the route planned with a level known", async () => {
+    const known = await plan(syntheticApi({ obstacles: island.obstacles }), trip, NEVER, NOW);
+    const unknown = await plan(syntheticApi(island), trip, NEVER, NOW);
+    expect((unknown.body as { route: unknown }).route).toEqual(
+      (known.body as { route: unknown }).route
+    );
+  });
+
+  test("water too shallow at chart datum stays closed", async () => {
+    // Shallows across the whole way but for a gap in the north.
+    const barred = {
+      obstacles: [],
+      shallows: [
+        { x: 2500, y: 0, r: 900 },
+        { x: 2500, y: -1700, r: 900 }
+      ],
+      levelUnknown: true
+    };
+    const r = await plan(syntheticApi(barred), trip, NEVER, NOW);
+    expect(r.status).toBe(200);
+    const body = r.body as Body;
+    expect(body.check.legs.some((l) => l.status === "fail")).toBe(false);
+    expect(body.length).toBeGreaterThan(5200);
+  });
+
+  test("charts not for navigation still need accepting", async () => {
+    const chart = { ...island, notForNavigation: true };
+    expect((await plan(syntheticApi(chart), trip, NEVER, NOW)).status).toBe(422);
+    const r = await plan(
+      syntheticApi(chart),
+      { ...trip, accept: ["NOT_FOR_NAVIGATION"] },
+      NEVER,
+      NOW
+    );
+    expect(r.status).toBe(200);
+    expect((r.body as Body).status).toBe("unverified");
+  });
+});
