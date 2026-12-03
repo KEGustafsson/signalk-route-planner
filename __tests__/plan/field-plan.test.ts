@@ -87,8 +87,8 @@ describe("a plan with the session's raster", () => {
       ),
       {
         numRuns: 12,
-        // Under the default budget the plan without the raster stopped refining short here.
         examples: [
+          // Under the default budget the plan without the raster stopped refining short here.
           [
             [
               [199, 141, 24],
@@ -97,6 +97,16 @@ describe("a plan with the session's raster", () => {
               [99, 85, 16],
               [98, 132, 21],
               [192, 89, 20]
+            ],
+            true
+          ],
+          // A 4 km leg grazes an island: its corridor is half a metre wider for the leg's bow.
+          [
+            [
+              [223, 142, 14],
+              [118, 139, 5],
+              [128, 186, 17],
+              [177, 104, 9]
             ],
             true
           ]

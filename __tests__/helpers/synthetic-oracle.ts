@@ -58,6 +58,11 @@ export interface Chart {
   halfWidth?: number;
   /** Every chart is marked not for navigation: clear water is `unverified`, NOT_FOR_NAVIGATION. */
   notForNavigation?: boolean;
+  /**
+   * No water level is known: every verdict is taken at chart datum whatever `tide` says, and
+   * clear water is `unverified`, WATER_LEVEL_FALLBACK, as signalk-underkeel marks it.
+   */
+  levelUnknown?: boolean;
 }
 
 export const at = (x: number, y: number): LonLat => FRAME.toLonLat(x, y);
@@ -78,8 +83,14 @@ function rectDist(px: number, py: number, x0: number, y0: number, x1: number, y1
   return Math.hypot(dx, dy);
 }
 
-/** The highest water level over [start, end], sampled each minute and at the end. */
+/**
+ * The highest water level over [start, end], sampled each minute and at the end; chart datum
+ * where no level is known.
+ */
 function highest(chart: Chart, w?: { start: number; end: number }): number {
+  if (chart.levelUnknown) {
+    return 0;
+  }
   if (!chart.tide || !w) {
     return chart.tide?.(0) ?? 0;
   }
@@ -96,8 +107,14 @@ export interface Air {
   level: number;
 }
 
-/** The lowest water level over [start, end], sampled each minute and at the end. */
+/**
+ * The lowest water level over [start, end], sampled each minute and at the end; chart datum
+ * where no level is known.
+ */
 function lowest(chart: Chart, w?: { start: number; end: number }): number {
+  if (chart.levelUnknown) {
+    return 0;
+  }
   if (!chart.tide || !w) {
     return chart.tide?.(0) ?? 0;
   }
@@ -138,15 +155,19 @@ function judgeDepth(chart: Chart, near: (c: Circle) => boolean, level: number): 
   if (unverified) {
     return { status: "unverified", risk: 0, flags };
   }
+  // As underkeel: a flag that leaves the water unchecked makes it unverified, not marginal or ok.
+  const unchecked = [
+    ...(chart.notForNavigation ? ["NOT_FOR_NAVIGATION"] : []),
+    ...(chart.levelUnknown ? ["WATER_LEVEL_FALLBACK"] : [])
+  ];
   if ((chart.marginal ?? []).some(near)) {
-    // As underkeel: a flag that leaves the water unchecked makes it unverified, not marginal.
-    return chart.notForNavigation
-      ? { status: "unverified", risk: 0.005, flags: ["NOT_FOR_NAVIGATION"] }
+    return unchecked.length > 0
+      ? { status: "unverified", risk: 0.005, flags: unchecked }
       : { status: "marginal", risk: 0.005, flags: [] };
   }
   const risk = Math.max(0, ...(chart.risky ?? []).filter(near).map((c) => c.risk));
-  return chart.notForNavigation
-    ? { status: "unverified", risk, flags: ["NOT_FOR_NAVIGATION"] }
+  return unchecked.length > 0
+    ? { status: "unverified", risk, flags: unchecked }
     : { status: "ok", risk, flags: [] };
 }
 

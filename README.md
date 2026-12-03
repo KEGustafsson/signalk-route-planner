@@ -129,7 +129,9 @@ A `/plan` body carries `from` and `to` as `[lon, lat]`, and optionally `departur
 `speed` (m/s), `xteLimit` (m), `probability` and `draft` (m); unset options take
 signalk-underkeel's route-check settings. `accept: ["NOT_FOR_NAVIGATION"]` plans on depth data
 marked not for navigation (its legs stay `unverified`); without `accept`, the plugin setting
-**Plan on depth data marked not for navigation** decides. `fallback: true` returns, when no
+**Plan on depth data marked not for navigation** decides. Where no water level is known the
+route is planned at chart datum, and its legs are `unverified` with `WATER_LEVEL_FALLBACK`.
+`fallback: true` returns, when no
 route passes, the lowest risk-weighted route through charted water with its risky legs marked. Start and destination may be at most 60 km apart, or 100 nm where signalk-underkeel serves
 its depth survey: such a trip is planned in a corridor, or in a planning box where the machine
 builds its whole region, with a corridor's work budget either way.
@@ -197,7 +199,7 @@ its `place` (`user`, `anchorage` or `route`).
 
 `airHeight` (m above the waterline; unset, signalk-underkeel's Air height or Signal K
 `design.airHeight`) keeps the route off bridges and overhead cables the mast does not clear by
-0.5 m at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
+signalk-underkeel's air margin (its **Air margin** setting) at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
 rules, entry-prohibited areas and traffic lanes sailed the wrong way, and the planner never trades
 them for distance; a signalk-underkeel too old to check bridges is refused an air height.
 

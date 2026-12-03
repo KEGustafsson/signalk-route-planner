@@ -3,13 +3,14 @@ import { haversine } from "../../src/foundation/geo";
 import type { PlanningApiV1, Raster, Reply, Session, Verdict } from "../../src/oracle/contract";
 import { RASTER } from "../../src/oracle/contract";
 import type { Segment } from "../../src/search/field-geometry";
-import { cellsOf, segmentToSquare } from "../../src/search/field-geometry";
+import { bowOf, cellsOf, segmentToSquare } from "../../src/search/field-geometry";
 
 /**
  * A planning API over a chart of land tiles, for tests of the raster field: as
  * signalk-underkeel's index, the chart is its finest tiles, and a leg or a box fails where a
- * land tile lies within its corridor. With `raster`, its sessions serve the raster of those
- * tiles; without, the same verdicts and no raster, so a plan made either way can be compared.
+ * land tile lies within its corridor, a leg's widened by the gap between its rhumb line and its
+ * great circle. With `raster`, its sessions serve the raster of those tiles; without, the same
+ * verdicts and no raster, so a plan made either way can be compared.
  */
 
 export const TILE_ZOOM = 20;
@@ -69,8 +70,9 @@ export function tiledApi(land: readonly [number, number][], raster: boolean): Ti
         y > Math.max(s[1], s[3]) + r;
       return !out && segmentToSquare(s, x, y) < r;
     });
+  // As signalk-underkeel's `legCorridors`: a leg's corridor is widened by its bow.
   const leg = (a: LonLat, b: LonLat, r: number): Verdict =>
-    near([...cells(a), ...cells(b)], r / TILE_M) ? FAIL : OK;
+    near([...cells(a), ...cells(b)], (r + bowOf(a, b)) / TILE_M) ? FAIL : OK;
   const api: Tiled = {
     version: 1,
     provider: "tiled",

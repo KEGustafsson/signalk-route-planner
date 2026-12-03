@@ -1,12 +1,12 @@
 import type { Verdict } from "../oracle/contract";
 
 /**
- * Which verdicts the search may plan through (plan §4.1). `ok` always. With
- * `accept` set, also an `unverified` verdict whose every flag is listed there
- * and whose risk is below `probability`: water the chart scores as passable but
- * the route check cannot verify for a listed reason, such as data marked not for
- * navigation. The route check still decides each leg's status, so a route
- * through such water comes back `unverified`, never `ok` (AGENTS.md invariant 2).
+ * Which verdicts the search may plan through (plan §4.1). `ok` always. Also an `unverified`
+ * verdict whose every flag is listed in `accept`, or is `LEVEL_UNKNOWN`, and whose risk is
+ * below `probability`: water the chart scores as passable but the route check cannot verify
+ * for a listed reason, such as data marked not for navigation, or because no water level is
+ * known there. The route check still decides each leg's status, so a route through such water
+ * comes back `unverified`, never `ok` (AGENTS.md invariant 2).
  */
 export interface PassRule {
   accept: readonly string[];
@@ -34,6 +34,15 @@ export const DESCRIBES: ReadonlySet<string> = new Set([
   "AREA_TO_BE_AVOIDED"
 ]);
 
+/**
+ * The flag of a verdict taken at chart datum because no water level is known where it lies
+ * (signalk-underkeel's fallback, σ 0.3 m). The search plans through it whatever a request
+ * accepts (decision, 2026-12-03): a route can be planned anywhere, at the area's water level
+ * where there is one and at chart datum where there is none. The route check marks each such leg
+ * `unverified` with this flag, so the route says that its water level is not known.
+ */
+export const LEVEL_UNKNOWN = "WATER_LEVEL_FALLBACK";
+
 export function passes(v: Verdict, rule: PassRule): boolean {
   if (v.status === "ok") {
     return true;
@@ -41,9 +50,8 @@ export function passes(v: Verdict, rule: PassRule): boolean {
   const causes = v.flags.filter((f) => !DESCRIBES.has(f));
   return (
     v.status === "unverified" &&
-    rule.accept.length > 0 &&
     causes.length > 0 &&
-    causes.every((f) => rule.accept.includes(f)) &&
+    causes.every((f) => f === LEVEL_UNKNOWN || rule.accept.includes(f)) &&
     v.risk < rule.probability
   );
 }
