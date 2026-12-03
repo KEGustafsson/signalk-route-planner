@@ -2,6 +2,22 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- With `preferLines`, where the region has boating routes (the FTIA's VL4–VL6), the route keeps to
+  those and not to lines of shipping fairways alone, which stay open water; `boatRoutes: false`
+  keeps to every line. Needs signalk-underkeel 0.12.0, which states each line's route.
+- A trip planned in a corridor keeps its coarse route to the FTIA's fairways laid out for the
+  draft where they are not much longer (signalk-underkeel 0.12.0's survey carries them).
+
+### Fixed
+
+- A navigation line that states no design draft is laid out for the boat when the depth it is
+  swept to takes the draft, rather than for none: with signalk-underkeel 0.12.0, which no longer
+  reads the FTIA's 0 as a design draft, such lines are followed again.
+
 ## [0.4.0] - 2026-12-03
 
 ### Changed
