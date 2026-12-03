@@ -43,6 +43,13 @@ const SNAP = 1500;
  * areas across land the survey's cells blur.
  */
 export const MAYBE_COST = 3;
+/**
+ * A step into a cell a fairway laid out for the draft runs through (`Survey.fairway`) costs this
+ * share of one: the coarse route keeps to the fairway network where it is not much longer, as a
+ * long trip through an archipelago does, and leaves it where open water is shorter. The A*
+ * heuristic is scaled by it, so it never overestimates.
+ */
+export const FAIRWAY_COST = 0.7;
 /** signalk-underkeel takes at most this many boxes. */
 const MAX_PARTS = 400;
 
@@ -94,9 +101,11 @@ export function mosaic(grids: readonly Survey[]): Survey {
   const out: Cells = {
     depth: new Float32Array(cols * rows).fill(NaN),
     shallowest: new Float32Array(cols * rows).fill(NaN),
+    fairway: new Float32Array(cols * rows).fill(NaN),
     unsure: new Uint8Array(cols * rows)
   };
   const sure = grids.every((g) => g.shallowest !== undefined);
+  const lines = grids.some((g) => g.fairway !== undefined);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const cell: Bbox = [
@@ -125,13 +134,16 @@ export function mosaic(grids: readonly Survey[]): Survey {
     rows,
     cellMetres,
     depth: out.depth,
-    ...(sure && { shallowest: out.shallowest })
+    ...(sure && { shallowest: out.shallowest }),
+    ...(lines && { fairway: out.fairway })
   };
 }
 
 interface Cells {
   depth: Float32Array;
   shallowest: Float32Array;
+  /** The greatest draft a fairway through any of the grids' cells it touches is laid out for. */
+  fairway: Float32Array;
   /** A cell touching one of a grid's with no charted depth. */
   unsure: Uint8Array;
 }
@@ -168,6 +180,10 @@ function merge(g: Survey, cell: Bbox, i: number, out: Cells): void {
       }
       if (!((out.depth[i] as number) >= d)) {
         out.depth[i] = d;
+      }
+      const lane = g.fairway?.[j];
+      if (lane !== undefined && !Number.isNaN(lane) && !((out.fairway[i] as number) >= lane)) {
+        out.fairway[i] = lane;
       }
       const least = g.shallowest?.[j];
       if (least === undefined || Number.isNaN(least)) {
@@ -273,9 +289,32 @@ const STEPS: readonly [number, number, number][] = [
 ];
 
 /**
+ * What a step into cell `j` costs per cell crossed: FAIRWAY_COST on a fairway laid out for
+ * `draft`, 1 in a cell deep enough all over, MAYBE_COST elsewhere.
+ */
+function cellCost(g: Survey, draft: number): (j: number) => number {
+  const lanes = g.fairway;
+  const least = g.shallowest;
+  return (j) => {
+    if (lanes !== undefined && (lanes[j] as number) >= draft) {
+      return FAIRWAY_COST;
+    }
+    return least === undefined || (least[j] as number) >= draft ? 1 : MAYBE_COST;
+  };
+}
+
+/** A* never overestimates: with a fairway network a step may cost FAIRWAY_COST. */
+function heuristic(g: Survey, goal: number): (i: number) => number {
+  const toGoal = octile(g, goal);
+  const floor = g.fairway ? FAIRWAY_COST : 1;
+  return (i) => floor * toGoal(i);
+}
+
+/**
  * The cheapest 8-connected path of cells taking `draft` from the cell nearest `from` to the one
- * nearest `to`, a cell whose shallowest does not take it costing MAYBE_COST times, as cell
- * indexes; undefined when the survey joins them by none.
+ * nearest `to`, a cell whose shallowest does not take it costing MAYBE_COST times and one on a
+ * fairway laid out for it FAIRWAY_COST times, as cell indexes; undefined when the survey joins
+ * them by none.
  */
 export function coarseRoute(
   g: Survey,
@@ -288,7 +327,8 @@ export function coarseRoute(
   if (start < 0 || goal < 0) {
     return undefined;
   }
-  const h = octile(g, goal);
+  const h = heuristic(g, goal);
+  const stepCost = cellCost(g, draft);
   const cost = new Float64Array(g.cols * g.rows).fill(Infinity);
   const came = new Int32Array(g.cols * g.rows).fill(-1);
   const done = new Uint8Array(g.cols * g.rows);
@@ -309,8 +349,7 @@ export function coarseRoute(
       const [nc, nr] = [c + dc, r + dr];
       const j = nr * g.cols + nc;
       const inGrid = nc >= 0 && nr >= 0 && nc < g.cols && nr < g.rows;
-      const sure = g.shallowest === undefined || (g.shallowest[j] as number) >= draft;
-      const next = (cost[i] as number) + step * (sure ? 1 : MAYBE_COST);
+      const next = (cost[i] as number) + step * stepCost(j);
       if (inGrid && (g.depth[j] as number) >= draft && next < (cost[j] as number)) {
         cost[j] = next;
         came[j] = i;

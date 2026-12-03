@@ -15,6 +15,7 @@ import {
   CORRIDOR_WIDTHS,
   corridorsFor,
   corridorParts,
+  mosaic,
   surveyRegion
 } from "../../src/plan/corridor";
 import { BUILDING, inCorridor, Preparer, snugRegion, tripRegion } from "../../src/plan/prepare";
@@ -99,6 +100,38 @@ describe("coarse route", () => {
     ).toBeGreaterThanOrEqual(40);
     // Without the shallowest, straight across.
     expect(Math.max(...rows(coarseRoute(base, from, to, 2)))).toBeLessThan(25);
+  });
+
+  test("keeps to a fairway laid out for the draft where it is not much longer", () => {
+    // Open water all over; a fairway along row 40, laid out for 2.4 m, a detour from row 20.
+    const base = grid(200, 100, () => 5);
+    const fairway = new Float32Array(base.depth.length).fill(NaN);
+    for (let c = 0; c < 200; c++) {
+      for (let r = 30; r <= 40; r++) {
+        fairway[r * 200 + c] = r === 40 || c === 20 || c === 180 ? 2.4 : NaN;
+      }
+    }
+    const from = centre(base, 20, 30);
+    const to = centre(base, 180, 30);
+    const rows = (p: number[] | undefined) => (p ?? []).map((i) => Math.floor(i / 200));
+    const on = coarseRoute({ ...base, fairway }, from, to, 2);
+    // Along the fairway: most of the way on row 40.
+    expect(rows(on).filter((r) => r === 40).length).toBeGreaterThan(100);
+    // A deeper draft than the fairway is laid out for goes straight, as without it.
+    const deep = coarseRoute({ ...base, fairway }, from, to, 3);
+    expect(deep).toEqual(coarseRoute(base, from, to, 3));
+  });
+
+  test("a mosaic keeps the greatest draft any grid's fairway is laid out for", () => {
+    const a = grid(10, 10, () => 5);
+    const lanes = new Float32Array(100).fill(NaN);
+    lanes[55] = 2.4;
+    const m = mosaic([{ ...a, fairway: lanes }, a]);
+    const marked = Array.from(m.fairway ?? []).filter((v) => !Number.isNaN(v));
+    // The mosaic's cells are cut afresh: the one fairway cell is in one or two of them.
+    expect(marked.length).toBeGreaterThan(0);
+    expect(marked.every((v) => Math.abs(v - 2.4) < 1e-5)).toBe(true);
+    expect(mosaic([a, a]).fairway).toBeUndefined();
   });
 
   test("none when the draft is deeper than the survey joins the ends by", () => {

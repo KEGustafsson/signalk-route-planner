@@ -179,6 +179,11 @@ export interface Survey {
    * takes a draft is deep enough all over. Absent from a provider before signalk-underkeel 0.8.0.
    */
   readonly shallowest?: Float32Array;
+  /**
+   * The fairway network: per cell, the greatest draft a navigation line through it is laid out
+   * for, NaN where none passes. From signalk-underkeel 0.12.0, with the FTIA's lines.
+   */
+  readonly fairway?: Float32Array;
 }
 
 export type SurveyResult =
