@@ -478,7 +478,11 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   joined to the nearest such cell. A cell whose least charted bound does not take the draft
   costs more, so the route keeps to water deep enough all over where it can: such a cell may
   hold a shoal or an island the cells blur, and on Turku to Utö a route through them missed the
-  real way. The corridor is the coarse route with a band each side and more around each end for
+  real way. Where the survey carries the FTIA's fairway network (signalk-underkeel 0.12.0,
+  `Survey.fairway`: per cell the greatest draft a navigation line through it is laid out for), a
+  cell whose value takes the draft costs `FAIRWAY_COST` (0.7) of one, the A\* heuristic scaled by
+  it, so the coarse route keeps to the fairways where they are not much longer, as a long trip
+  through the archipelago does (decision, 2026-12-03). The corridor is the coarse route with a band each side and more around each end for
   the harbour stage, cut into boxes, and `prepare` builds those boxes alone; while the machine
   refuses it as too large (413), narrower ones are asked for in turn. The survey is optimistic,
   so the coarse route only says where to look: the search and the route check on the corridor's
@@ -689,7 +693,20 @@ or a wait the request asks for.
   navigation line gives one.
 - **Finnish fairway data:** Finnish Transport Infrastructure Agency open data (fairway areas and
   navigation lines, CC BY 4.0) as preference lines, read through underkeel's WFS client and served
-  as `NAVLINE` objects, two-way.
+  as `NAVLINE` objects, two-way; from signalk-underkeel 0.12.0 also from Open Data Charts, which
+  carries them in Finland, each with its swept `depth`, its fairway's `name` and `boatRoute`.
+- **Lines laid out for the boat** (decision, 2026-12-03, `src/plan/laid-out.ts`): a line is kept
+  to and followed where its design draft takes the request's draft, or, where it states none (the
+  FTIA writes 0), where the depth it is swept to does; a line stating neither takes any boat. A
+  deeper draft never keeps to a line a shallower one does not (invariant 3).
+- **Boating routes** (decision, 2026-12-03, `forBoats` in `src/plan/modes.ts`): where the region
+  has lines of boating routes (the FTIA's VL4–VL6), the preference keeps to those and to lines no
+  class is stated for, not to lines of shipping fairways alone, whose water stays open but no
+  longer draws the route: a small craft keeps out of the way of ships in a narrow channel (COLREG
+  rule 9(b)), and the boating routes are laid out for it. The boating routes are found among all
+  the region's lines before the draft is asked (`keptLines`), so where they are too shallow for
+  the boat no shipping fairway draws the route in their place, and a deeper draft never keeps to
+  a line a shallower one does not. A request's `boatRoutes: false` keeps to every line. The fairway stage through narrows follows every line laid out for the draft.
 - **Own tracks:** passages the boat has logged (underkeel's living chart), served as `TRACK`
   objects only at a water level no lower than when they were sailed, so a track lowers cost, never
   risk (invariant 6).

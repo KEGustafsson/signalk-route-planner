@@ -55,6 +55,18 @@ export interface ChartObject {
   twoWay?: boolean;
   /** The draft a fairway's navigation line is laid out for, metres. */
   designDraft?: number;
+  /**
+   * The depth a line is swept or kept to, metres below its own reference level, from
+   * signalk-underkeel 0.12.0.
+   */
+  depth?: number;
+  /** The object's name: a line's fairway, a bridge's own (signalk-underkeel 0.12.0). */
+  name?: string;
+  /**
+   * Whether a line is of a boating route (the FTIA's VL4–VL6); false for a line of shipping
+   * fairways alone; absent where no class is stated (signalk-underkeel 0.12.0).
+   */
+  boatRoute?: boolean;
   cell?: string;
 }
 
@@ -167,6 +179,11 @@ export interface Survey {
    * takes a draft is deep enough all over. Absent from a provider before signalk-underkeel 0.8.0.
    */
   readonly shallowest?: Float32Array;
+  /**
+   * The fairway network: per cell, the greatest draft a navigation line through it is laid out
+   * for, NaN where none passes. From signalk-underkeel 0.12.0, with the FTIA's lines.
+   */
+  readonly fairway?: Float32Array;
 }
 
 export type SurveyResult =
