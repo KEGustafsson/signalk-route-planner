@@ -2,14 +2,14 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-04
 
 ### Changed
 
 - A route is planned where no water level is known, at chart datum: each such leg is
   `unverified` with `WATER_LEVEL_FALLBACK` ("no current water level" in the panel). Before, the
   trip was refused and its lowest-risk route ran to the work limit. With signalk-underkeel
-  after 0.12.0 a plan takes the water level of its own region, so a trip far from the boat
+  0.13.0 or later a plan takes the water level of its own region, so a trip far from the boat
   (HEL, at Helsinki, from a boat at Pargas) is planned at Helsinki's forecast.
 
 ## [0.5.0] - 2026-12-03

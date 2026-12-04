@@ -35,6 +35,14 @@ them. With signalk-underkeel 0.12.0 or later and charts that carry the FTIA's re
 the planner follows the FTIA's own navigation lines on the charts, as on the Traficom WFS, and is
 held to the charts' bridges, restricted areas and traffic lanes.
 
+With signalk-underkeel 0.13.0 or later a plan takes the water level of the region it is planned
+in, wherever the boat is: with FMI, the forecast across the region, the lowest for depth and the
+highest for bridges. With an earlier one and FMI, a trip more than 30 km from the boat has no
+water level and is planned at chart datum. From 0.13.0 a bridge whose clearance states no datum, as the
+FTIA's bridge register on the Traficom WFS and Open Data Charts, is held to the water level
+where one is known, in place of a fixed 2 m of rise: 0.12.0 routes a boat 4 m high round a 6 m
+bridge.
+
 Plans are fastest with signalk-underkeel 0.11.0 or later, which answers a planning session's
 box and leg queries in about two thirds of the time of 0.10.0, with the same answers.
 
@@ -199,7 +207,8 @@ its `place` (`user`, `anchorage` or `route`).
 
 `airHeight` (m above the waterline; unset, signalk-underkeel's Air height or Signal K
 `design.airHeight`) keeps the route off bridges and overhead cables the mast does not clear by
-signalk-underkeel's air margin (its **Air margin** setting) at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
+signalk-underkeel's air margin (its **Air margin** setting from 0.13.0, 0.5 m unless set and in
+earlier versions) at the highest water of the trip. signalk-underkeel holds every leg to them and to its hard
 rules, entry-prohibited areas and traffic lanes sailed the wrong way, and the planner never trades
 them for distance; a signalk-underkeel too old to check bridges is refused an air height.
 
