@@ -1038,7 +1038,8 @@ squares and legs across a thread boundary.
 
 - **What stays on the server's thread:** parsing the request, the rate limit, the preparation of
   the region (`prepare`, the survey and the corridor, which download and build), and in
-  underkeel the admission and queue of each session and the final route check.
+  underkeel the admission and queue of each session and of the final route check, whose work
+  is done in the request thread as any route check's.
 - **Same region.** The plan in the thread is over the planning box and the corridor the server's
   thread prepared: no region is prepared twice, and none in the thread.
 - **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
