@@ -156,6 +156,32 @@ export interface Prepared {
   ): Promise<SessionResult<T>>;
   routeCheck(body: unknown, signal: AbortSignal): Promise<Reply>;
   release(): void;
+  /** With feature "offload": `PlanningApiV1.offload` over this index. */
+  offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
+}
+
+/**
+ * A function of a module for the provider to run in its request thread (feature "offload"): the
+ * export `name` ("default" when absent) of the CommonJS module at the absolute path `module`,
+ * called with a `Host` and `args`.
+ */
+export interface HostedJob {
+  module: string;
+  name?: string;
+  /** Structured-cloned to the thread: no function in it. */
+  args: unknown;
+}
+
+/** What a hosted function is called with. */
+export interface Host {
+  /**
+   * The planning API as the thread serves it: its sessions run in the thread, on the index and
+   * levels as they stood when each one's turn in the provider's queue came; its route check is
+   * the provider's own; it has no `prepare`, `survey` or `offload`.
+   */
+  api: PlanningApiV1;
+  /** Aborts when the request does. */
+  signal: AbortSignal;
 }
 
 export type PrepareResult =
@@ -234,6 +260,21 @@ export interface PlanningApiV1 {
    * them alone; past them the index reads no coverage.
    */
   survey?(region: Bbox, cellMetres: number, signal: AbortSignal): Promise<SurveyResult>;
+  /**
+   * With `features` listing "offload": runs `job` in the provider's request thread, off the
+   * server's own, and resolves to what its function resolves to,
+   * structured-cloned back. 501 when it cannot run there and nothing ran: the caller runs it
+   * itself. 503 when the request was aborted or the thread died, 500 with the function's own
+   * error when it throws.
+   */
+  offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
+}
+
+/** Whether `api` runs a hosted job in a thread of the provider's (feature "offload"). */
+export function canOffload(
+  api: PlanningApiV1
+): api is PlanningApiV1 & Required<Pick<PlanningApiV1, "offload">> {
+  return typeof api.offload === "function";
 }
 
 /** Whether `api` serves `survey` and corridors, for a trip past what a planning box holds. */

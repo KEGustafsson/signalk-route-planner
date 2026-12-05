@@ -169,12 +169,20 @@ export function tripLimits(
  */
 const SESSION_FEATURES = new Set(["objects"]);
 
-/** The planning APIs over a corridor's index (`onPrepared`), for `inCorridor`. */
-const CORRIDORS = new WeakSet<PlanningApiV1>();
+/** The planning APIs over a prepared index (`onPrepared`), each with its corridor if it has one. */
+const PREPARED = new WeakMap<PlanningApiV1, { corridor?: readonly Bbox[] }>();
 
 /** Whether `api` is over a corridor's index: its trip is planned with a corridor's limits. */
 export function inCorridor(api: PlanningApiV1): boolean {
-  return CORRIDORS.has(api);
+  return PREPARED.get(api)?.corridor !== undefined;
+}
+
+/**
+ * What `onPrepared` was given besides the index when it made `api`; undefined for an API it did
+ * not make. `plan/offloaded.ts` makes the same API of it in the provider's thread.
+ */
+export function preparedOf(api: PlanningApiV1): { corridor?: readonly Bbox[] } | undefined {
+  return PREPARED.get(api);
 }
 
 /**
@@ -201,11 +209,11 @@ export function onPrepared(
         signal,
         corridor === undefined ? job : (s) => job(withinCorridor(s, corridor))
       ),
-    routeCheck: (body, signal) => p.routeCheck(body, signal)
+    routeCheck: (body, signal) => p.routeCheck(body, signal),
+    // The index's own: a job handed over plans on this index, not the provider's.
+    ...(p.offload && { offload: (job, signal) => p.offload!(job, signal) })
   };
-  if (corridor !== undefined) {
-    CORRIDORS.add(over);
-  }
+  PREPARED.set(over, corridor === undefined ? {} : { corridor });
   return over;
 }
 
