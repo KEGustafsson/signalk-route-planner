@@ -1041,7 +1041,9 @@ squares and legs across a thread boundary.
   underkeel the admission and queue of each session and of the final route check, whose work
   is done in the request thread as any route check's.
 - **Same region.** The plan in the thread is over the planning box and the corridor the server's
-  thread prepared: no region is prepared twice, and none in the thread.
+  thread prepared for it: the thread prepares nothing, and handing the plan over prepares
+  nothing again. A box underkeel released before the plan's session is prepared again on the
+  server's thread, once, as without the thread.
 - **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
   route, statuses, stats and work (`offloaded.test.ts`; with both plugins' compiled code and a
   real worker, the two replies of a 9.2 km plan were equal byte for byte). The route offered is
