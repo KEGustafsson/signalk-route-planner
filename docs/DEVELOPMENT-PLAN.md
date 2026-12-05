@@ -1039,10 +1039,8 @@ squares and legs across a thread boundary.
 - **What stays on the server's thread:** parsing the request, the rate limit, the preparation of
   the region (`prepare`, the survey and the corridor, which download and build), and in
   underkeel the admission and queue of each session and the final route check.
-- **What is sent:** the parsed request, the time it started, the plugin's limits and the corridor
-  of the prepared region. `prepare.ts` keeps the provider's own answer for a prepared API
-  (`preparedOf`), so `offload` is called on that and the plan in the thread is over the same
-  planning box.
+- **Same region.** The plan in the thread is over the planning box and the corridor the server's
+  thread prepared: no region is prepared twice, and none in the thread.
 - **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
   route, statuses, stats and work (`offloaded.test.ts`; with both plugins' compiled code and a
   real worker, the two replies of a 9.2 km plan were equal byte for byte). The route offered is
