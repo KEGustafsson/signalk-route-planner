@@ -18,10 +18,11 @@ All notable changes to signalk-route-planner are documented here.
   signalk-underkeel after 0.14.0. What the panel says with the field left blank follows them:
   with the margin and no air height, the closed row and the field say that bridges and
   overhead cables are not checked; with neither (an earlier signalk-underkeel, or settings
-  that did not load), the field says that the air height a plan is held to is not known, and
-  the closed row names none.
+  that did not load), the closed row and the field say that the air height a plan is held to
+  is not known.
 - The panel reads the route check's settings again before each plan and each re-plan of a
-  dragged waypoint, so a blank field shows what that plan takes. Under a result it says what
+  dragged waypoint, so a blank field shows what that plan takes; a read that fails leaves the
+  panel with none, not with the ones read before. Under a result it says what
   the route on the chart was planned with ("Planned with: Draft … · Air height … · …"), which
   stays as it was when the fields are changed afterwards.
 

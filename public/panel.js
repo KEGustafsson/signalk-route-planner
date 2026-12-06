@@ -498,14 +498,12 @@ function keepChoices() {
   }
 }
 
+/**
+ * Reads the route check's settings again. A read that fails leaves none: the fields then claim
+ * nothing the next plan may not take (`readDefaults`).
+ */
 async function loadDefaults() {
-  try {
-    const res = await fetch(`${P.API}/status`, { credentials: "same-origin" });
-    const body = await res.json();
-    defaults = body && body.defaults;
-  } catch (err) {
-    console.warn("route planner status", err);
-  }
+  defaults = await P.readDefaults(fetch);
   showParams();
 }
 

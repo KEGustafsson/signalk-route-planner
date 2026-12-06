@@ -751,7 +751,8 @@ or a wait the request asks for.
   earlier, does not say what it plans with, and the panel says that. `GET /status` states
   neither for a provider without the feature `objects`, which gives the planner no bridges, so
   the panel never reads an air height as checked there. The panel reads `GET /status` again
-  before each plan and each re-plan of a dragged waypoint, and under a result it says what the
+  before each plan and each re-plan of a dragged waypoint (a read that fails leaves it no
+  settings, so it shows the air height as not known and not the one read before), and under a result it says what the
   route on the chart was planned with, so the fields changed afterwards describe the next plan
   alone. An air height typed out of range states no clearance. Narrows and the re-plan of a
   dragged waypoint are always on. The lowest-risk route is no longer a check box: after a

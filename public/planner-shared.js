@@ -493,6 +493,22 @@
   }
 
   /**
+   * The route check's settings as `GET /status` gives them now (`fetchFn` is the page's
+   * `fetch`), or undefined when it gives none: the planner is off, the answer is not JSON, or
+   * there is no answer. Never the settings read before: a plan asked after a read that failed
+   * takes signalk-underkeel's values of that moment, which the ones shown earlier may not be.
+   */
+  async function readDefaults(fetchFn) {
+    try {
+      const res = await fetchFn(API + "/status", { credentials: "same-origin" });
+      const body = await res.json();
+      return body && typeof body.defaults === "object" && body.defaults !== null ? body.defaults : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * The line under a result: the route parameters the route on the chart was planned with
    * (`routeParams`, as the plan was asked), which the fields above may since have left. `legs`
    * for the legs beside a moved waypoint, planned again on their own.
@@ -509,7 +525,8 @@
   /**
    * The closed parameter row: "Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk,
    * under 1 %", with "changed" when the plan's differ from the route check's. Without an air
-   * height from a signalk-underkeel that would state one, it says bridges are not checked.
+   * height it says bridges are not checked, from a signalk-underkeel that would state one, and
+   * else that the air height is not known.
    */
   function paramsText(params) {
     const p = params || {};
@@ -521,6 +538,8 @@
       parts.push("Air height " + metresText(p.airHeight));
     } else if (p.overhead === "unchecked") {
       parts.push("no air height, bridges not checked");
+    } else if (p.overhead === "unknown") {
+      parts.push("air height not known");
     }
     if (isFinite(p.xte)) {
       parts.push("XTE " + Number(p.xte.toFixed(1)) + " m");
@@ -602,6 +621,7 @@
     routeParams: routeParams,
     overheadNote: overheadNote,
     plannedWith: plannedWith,
+    readDefaults: readDefaults,
     decimal: decimal,
     paramsText: paramsText,
     offersFallback: offersFallback
