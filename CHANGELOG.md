@@ -9,11 +9,13 @@ All notable changes to signalk-route-planner are documented here.
 - With signalk-underkeel 0.14.0 or later (its Planning API feature `offload`), a plan's search
   runs in underkeel's request thread and not on the Signal K server's thread: the server keeps
   handling deltas and requests while a route is planned, and the search no longer takes turns
-  with other plugins' work. The plan is the one the server's thread would give. Reading the
-  request, the rate limit, the preparation of the region and the admission of each session
-  stay on the server's thread, where a busy server still delays them. With an earlier
-  signalk-underkeel, or its thread turned off, plans run as in 0.6.0. If the thread dies
-  mid-plan the request answers 503 with `Retry-After`.
+  with other plugins' work. The plan is the one the server's thread would give, with one
+  exception: where the search reaches a chart block not loaded yet (one compressed to over
+  256 kB), the server's thread reads no coverage until the block has loaded, and the request
+  thread reads the block. Reading the request, the rate limit, the preparation of the region
+  and the admission of each session stay on the server's thread, where a busy server still
+  delays them. With an earlier signalk-underkeel, or its thread turned off, plans run as in
+  0.6.0. If the thread dies mid-plan the request answers 503 with `Retry-After`.
 
 ## [0.6.0] - 2026-12-04
 
