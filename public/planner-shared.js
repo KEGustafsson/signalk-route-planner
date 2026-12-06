@@ -509,12 +509,47 @@
   }
 
   /**
+   * Reads of the route check's settings, of which the last one asked counts. `read()` answers
+   * with the settings of the latest read to have ended: one that ends after a later one did
+   * changes nothing, so a slow answer never puts back what a later read replaced or cleared.
+   */
+  function settingsReader(fetchFn) {
+    const order = writes();
+    let current;
+    return {
+      read: async function () {
+        const ticket = order.take();
+        const read = await readDefaults(fetchFn);
+        if (order.done(ticket)) {
+          current = read;
+        }
+        return current;
+      }
+    };
+  }
+
+  /**
    * The line under a result: the route parameters the route on the chart was planned with
    * (`routeParams`, as the plan was asked), which the fields above may since have left. `legs`
-   * for the legs beside a moved waypoint, planned again on their own.
+   * for the legs beside a moved waypoint, planned again on their own. A value not typed was not
+   * sent: the plan took signalk-underkeel's own at that moment, and the line shows it as the
+   * panel read it just before, which it says.
    */
   function plannedWith(params, legs) {
-    return (legs ? "The legs beside the moved waypoint were planned with: " : "Planned with: ") + paramsText(params) + ".";
+    const p = params || {};
+    const f = p.fields || {};
+    const own =
+      f.draft === undefined ||
+      f.airHeight === undefined ||
+      f.xteLimit === undefined ||
+      f.speed === undefined ||
+      f.probability === undefined;
+    return (
+      (legs ? "The legs beside the moved waypoint were planned with: " : "Planned with: ") +
+      paramsText(p) +
+      "." +
+      (own ? " A value not typed is signalk-underkeel's own at the time of the plan, shown as read just before it." : "")
+    );
   }
 
   /** Metres to two decimals at most, without trailing zeros: "4.5 m". */
@@ -622,6 +657,7 @@
     overheadNote: overheadNote,
     plannedWith: plannedWith,
     readDefaults: readDefaults,
+    settingsReader: settingsReader,
     decimal: decimal,
     paramsText: paramsText,
     offersFallback: offersFallback

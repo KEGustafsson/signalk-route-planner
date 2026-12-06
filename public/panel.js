@@ -226,18 +226,22 @@ async function planSelected(fallback = false) {
   if (!routeId) {
     return;
   }
-  let op;
+  // Reserved before the settings are read: a waypoint dragged meanwhile takes over, as it does
+  // during the plan.
+  const op = ++latestOp;
   button.disabled = true;
   try {
     // The route check's settings as they are now: a blank field takes them, and the plan is
     // shown with the ones it was asked with.
     await loadDefaults();
+    if (op !== latestOp) {
+      return;
+    }
     const params = paramsNow();
     if (params.errors.length > 0) {
       show("fail", "Not planned: " + params.errors.join("; ") + ".");
       return;
     }
-    op = ++latestOp;
     lowest.hidden = true;
     shorterButton.hidden = true;
     offeredShorter = undefined;
@@ -284,7 +288,7 @@ async function planSelected(fallback = false) {
       }
     }
   } catch (err) {
-    if (op === undefined || op === latestOp) {
+    if (op === latestOp) {
       show("unverified", "Not planned: the chart host or the planner did not answer.");
     }
     console.warn("route planner", err);
@@ -502,8 +506,10 @@ function keepChoices() {
  * Reads the route check's settings again. A read that fails leaves none: the fields then claim
  * nothing the next plan may not take (`readDefaults`).
  */
+const settings = P.settingsReader((url, init) => fetch(url, init));
+
 async function loadDefaults() {
-  defaults = await P.readDefaults(fetch);
+  defaults = await settings.read();
   showParams();
 }
 

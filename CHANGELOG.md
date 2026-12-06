@@ -22,9 +22,12 @@ All notable changes to signalk-route-planner are documented here.
   is not known.
 - The panel reads the route check's settings again before each plan and each re-plan of a
   dragged waypoint, so a blank field shows what that plan takes; a read that fails leaves the
-  panel with none, not with the ones read before. Under a result it says what
-  the route on the chart was planned with ("Planned with: Draft … · Air height … · …"), which
-  stays as it was when the fields are changed afterwards.
+  panel with none, not with the ones read before, and a read that ends after a later one
+  changes nothing. Under a result it says what the route on the chart was planned with
+  ("Planned with: Draft … · Air height … · …"), which
+  stays as it was when the fields are changed afterwards. A value not typed is not sent, so the
+  plan takes signalk-underkeel's own at that moment; the line shows it as read just before the
+  plan and says so.
 
 ## [0.7.0] - 2026-12-06
 

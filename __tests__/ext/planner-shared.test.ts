@@ -454,11 +454,21 @@ describe("panel model", () => {
     expect(unloaded.overhead).toBe("unknown");
     expect(P.overheadNote(unloaded)).toContain("the route check's settings did not load");
     // What a route was planned with, said under its result.
+    // A value not typed was not sent, so the plan took signalk-underkeel's of that moment.
+    const OWN =
+      " A value not typed is signalk-underkeel's own at the time of the plan, shown as read just before it.";
     expect(P.plannedWith(typed)).toBe(
-      "Planned with: Draft 0.9 m · Air height 17.5 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0% (changed)."
+      "Planned with: Draft 0.9 m · Air height 17.5 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0% (changed)." +
+        OWN
     );
     expect(P.plannedWith(own, true)).toBe(
-      "The legs beside the moved waypoint were planned with: Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%."
+      "The legs beside the moved waypoint were planned with: Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%." +
+        OWN
+    );
+    // Every value typed and a risk level picked: nothing of the line is signalk-underkeel's.
+    const all = P.routeParams(d, { draft: "1", air: "5", xte: "20", knots: "6", risk: "low" });
+    expect(P.plannedWith(all)).toBe(
+      "Planned with: Draft 1 m · Air height 5 m · XTE 20 m · 6.0 kn · low risk, under 0.1\u00a0% (changed)."
     );
     // With an air height typed there the margin is not known, and no clearance is named.
     const oldTyped = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01 }, { air: "4" });
@@ -489,6 +499,34 @@ describe("panel model", () => {
     );
     expect(none.overhead).toBe("unknown");
     expect(P.paramsText(none)).toBe("air height not known · normal risk");
+  });
+
+  test("of two reads of the settings the later one asked counts, whichever answers last", async () => {
+    const d = { speed: 2.5, xteLimit: 30, probability: 0.01, airHeight: 4, airMargin: 0.5 };
+    const answers: ((body: unknown) => void)[] = [];
+    const fails: (() => void)[] = [];
+    const reader = P.settingsReader(
+      () =>
+        new Promise((resolve, reject) => {
+          answers.push((body) => resolve({ json: () => Promise.resolve(body) }));
+          fails.push(() => reject(new Error("offline")));
+        })
+    );
+    // The read as the page opens is slow; the read before a plan fails first.
+    const opening = reader.read();
+    const beforePlan = reader.read();
+    (fails[1] as () => void)();
+    expect(await beforePlan).toBeUndefined();
+    // The slow answer does not put the settings back.
+    (answers[0] as (body: unknown) => void)({ state: "ready", defaults: d });
+    expect(await opening).toBeUndefined();
+    // In order, each read's answer is the settings.
+    const next = reader.read();
+    (answers[2] as (body: unknown) => void)({ state: "ready", defaults: d });
+    expect(await next).toEqual(d);
+    const later = reader.read();
+    (answers[3] as (body: unknown) => void)({ state: "ready", defaults: { ...d, airHeight: 8 } });
+    expect(await later).toMatchObject({ airHeight: 8 });
   });
 
   test("a number typed with a decimal comma or point is read, anything else refused", () => {

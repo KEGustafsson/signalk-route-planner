@@ -750,11 +750,13 @@ or a wait the request asks for.
   cables are not checked (invariant 5); a signalk-underkeel that states neither, 0.14.0 or
   earlier, does not say what it plans with, and the panel says that. `GET /status` states
   neither for a provider without the feature `objects`, which gives the planner no bridges, so
-  the panel never reads an air height as checked there. The panel reads `GET /status` again
-  before each plan and each re-plan of a dragged waypoint (a read that fails leaves it no
-  settings, so it shows the air height as not known and not the one read before), and under a result it says what the
-  route on the chart was planned with, so the fields changed afterwards describe the next plan
-  alone. An air height typed out of range states no clearance. Narrows and the re-plan of a
+  the panel never reads an air height as checked there. What the panel shows describes the plan
+  it sits beside: the fields show the route check's settings as they are when a plan is asked,
+  never ones kept from an earlier plan, and say the air height is not known when they cannot be
+  read; under a result the panel says what the route on the chart was planned with, so fields
+  changed afterwards describe the next plan alone. A value not typed is signalk-underkeel's
+  own at the time of the plan, and the panel says so. An air height typed out of range
+  states no clearance. Narrows and the re-plan of a
   dragged waypoint are always on. The lowest-risk route is no longer a check box: after a
   refusal the panel offers it as a button, which plans again with `fallback`, so the boat's
   crew sees why no route passes before they take one with risky legs. Depth data marked not
