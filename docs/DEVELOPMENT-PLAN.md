@@ -103,6 +103,9 @@ the planner relies on:
   a risk at or over the accepted probability, a cell no water level in the window opens, and a
   cell that only `segment` answers for (a rule object, a living-chart sounding, a fallback water
   level). The planner settles legs and squares on it where it can (§4.1 step 17).
+- With `"offload"`, `offload(job, signal)` runs a function of the planner's in underkeel's
+  request thread with a planning API whose sessions run there. The planner hands it the whole
+  plan (§6, the search off the server's thread).
 
 ## 3. Safety invariants
 
@@ -1020,12 +1023,50 @@ Still open after 0.4.0:
   (1 786 188 over 950 000; 725 365 over 670 000 when run after `parainen-nauvo` alone), with the
   same work in 0.3.0.
 
-A session's searches still run on the server's own thread, in turns, shared with every other
-plugin: in the running server the plan took 34.8 s where the separate process took 13.9 s, and
-with the field 3.4 to 3.8 s where the separate process takes 2.2 s. A search in a worker of its
-own is the next step, not taken here. The first plan of the trip's region, its index downloaded
-and built, took 88 s in the running server where it took 235 s; the first after a restart, the
-index read back, 29 s while the server was still starting.
+Through 0.6.0 a session's searches ran on the server's own thread, in turns, shared with every
+other plugin: in the running server the plan took 34.8 s where the separate process took 13.9 s,
+and with the field 3.4 to 3.8 s where the separate process takes 2.2 s. The first plan of the
+trip's region, its index downloaded and built, took 88 s in the running server where it took
+235 s; the first after a restart, the index read back, 29 s while the server was still starting.
+
+**The search off the server's thread** (decision, 2026-12-05; `src/plan/offloaded.ts`). With a
+signalk-underkeel that lists the feature `offload` (0.14.0 on), `POST /plan` hands the whole of
+`plan()` to underkeel's request thread: the stages, the searches, the smoothing, the
+alternatives, and every square, raster and leg they ask of a session, which is answered in that
+thread with no message between the two. A worker of the planner's own would have asked each of a
+plan's thousands of squares and legs across a thread boundary.
+
+- **What stays on the server's thread:** parsing the request, the rate limit, the preparation of
+  the region (`prepare`, the survey and the corridor, which download and build), and in
+  underkeel the admission and queue of each session and of the final route check, whose work
+  is done in the request thread as any route check's.
+- **Same region.** The plan in the thread is over the planning box and the corridor the server's
+  thread prepared for it: the thread prepares nothing, and handing the plan over prepares
+  nothing again. A plan over a prepared index goes to that index's own `offload`, so the API
+  the thread gives it is that index's: its coverage, and its sessions, which underkeel binds
+  to the planning box (refused once it is released) or to an index in use that holds the
+  region (refused once none does). The corridor therefore never meets an index it was not
+  prepared with or that does not hold its region (`offloaded.test.ts`; in underkeel
+  `planning-offload.test.ts`). A box underkeel released before the plan's session is prepared
+  again on the server's thread, once, as without the thread.
+- **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
+  route, statuses, stats and work (`offloaded.test.ts`; with both plugins' compiled code and a
+  real worker, the two replies of a 9.2 km plan were equal byte for byte). The route offered is
+  still the one underkeel's route check proved (invariant 1). Two differences are underkeel's
+  (its plan §6). A session in the thread reads the water level as it stood when its turn came,
+  where on the server's thread a forecast fetched mid-session reaches the rest of it ("Frozen
+  at admission"). A chart block compressed to over 256 kB that is not loaded reads as no
+  coverage on the server's thread until it has loaded, and the request thread reads it where
+  a query reaches it, when the read succeeds ("Blocks read on the spot").
+- **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
+  the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
+  answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.
+- **Measured** on an x86 container, not a Pi 4, on a synthetic archipelago index: the plan of
+  360 084 work units took 379–382 ms on the server's thread and 409–453 ms in the request
+  thread. A 2 ms timer on the server's thread was at worst 29–31 ms late during the first and
+  1–5 ms during the second. With other work holding the server's thread 6 ms in every 10, the
+  plan took 665–725 ms on it and 408–461 ms in the request thread.
+- **Not measured:** the 34.8 s plan in a running server, and a Pi 4.
 
 ## 7. Testing
 

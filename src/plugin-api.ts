@@ -7,8 +7,8 @@ import { planningApi } from "./oracle/contract";
 import { haversine } from "./foundation/geo";
 import type { PlanOptions } from "./plan/options";
 import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
+import { planOffThread } from "./plan/offloaded";
 import type { PlanInput } from "./plan/plan";
-import { plan } from "./plan/plan";
 import type { Reach } from "./plan/prepare";
 import { leavingAtLeast, longTrip, Preparer, searchRegion, tripLimits } from "./plan/prepare";
 import { warmed } from "./plan/warm";
@@ -365,13 +365,13 @@ export function apiFor(
       const d = on.defaults();
       // Timed for the rate alone: the budget is in work units, so the plan is the same anywhere.
       const started = clock.now();
-      const reply = await plan(
-        on,
-        inputOf(req, started, d.speed, hooks.accept?.()),
-        AbortSignal.any([client, stop]),
+      // In signalk-underkeel's request thread where it has one (`plan/offloaded.ts`).
+      const reply = await planOffThread(on, {
+        input: inputOf(req, started, d.speed, hooks.accept?.()),
+        signal: AbortSignal.any([client, stop]),
         started,
         limits
-      );
+      });
       rate.record((reply.body as { work?: unknown } | null)?.work, clock.now() - started);
       hooks.planned?.();
       return reply;
