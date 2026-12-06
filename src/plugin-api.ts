@@ -58,6 +58,18 @@ export interface PlanDefaults {
   probability: number;
   /** m: the vessel's draft, as signalk-underkeel takes it, while it states one. */
   draft?: number;
+  /**
+   * m above the waterline: the vessel's air height, as signalk-underkeel takes it, while it
+   * states one and gives the planner its bridges (feature `objects`).
+   */
+  airHeight?: number;
+  /**
+   * m: the room signalk-underkeel keeps above the air height under a bridge or an overhead
+   * cable, from one that states it (after 0.14.0) and gives the planner its bridges. With it and
+   * no `airHeight`, a plan whose request gives no air height is checked against no bridge or
+   * cable.
+   */
+  airMargin?: number;
 }
 
 /** `GET /status`'s `work`: the budget a plan gets at least, and the plans that measured the rate. */
@@ -387,11 +399,20 @@ export function apiFor(
         return { state: "off", reason: publicReason(api) };
       }
       const d = api.defaults();
+      // A provider that gives the planner no bridges (`objects`) holds no plan to them, whatever
+      // air height it has: neither value is stated, so nothing reads as checked (invariant 5).
+      const overhead = (api.features ?? []).includes("objects");
       const defaults: PlanDefaults = {
         speed: d.speed,
         xteLimit: d.xteLimit,
         probability: d.probability,
-        ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft })
+        ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft }),
+        ...(overhead &&
+          d.airHeight !== undefined &&
+          Number.isFinite(d.airHeight) && { airHeight: d.airHeight }),
+        ...(overhead &&
+          d.airMargin !== undefined &&
+          Number.isFinite(d.airMargin) && { airMargin: d.airMargin })
       };
       return { state: "ready", provider: api.provider, work: workStatus(base(), rate), defaults };
     },

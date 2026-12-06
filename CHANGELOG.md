@@ -2,6 +2,33 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- The panel's route parameters show the air height a plan is held to under bridges and overhead
+  cables, and take one for the plan: **Air height** beside the draft, blank for
+  signalk-underkeel's (its Air height setting, else Signal K `design.airHeight`). Under the
+  field the panel gives the clearance a bridge or a cable must have, the air height plus
+  signalk-underkeel's air margin. An air height typed is sent as the request's `airHeight` for
+  each plan and each re-plan of a dragged waypoint until the panel is closed, and is not kept
+  in the browser; one outside 0.1 to 100 m is refused under the field, with no clearance named.
+  `GET /status` `defaults` gives `airHeight` and `airMargin` where signalk-underkeel states
+  them and gives the planner its bridges (Planning API feature `objects`), which takes a
+  signalk-underkeel after 0.14.0. What the panel says with the field left blank follows them:
+  with the margin and no air height, the closed row and the field say that bridges and
+  overhead cables are not checked; with neither (an earlier signalk-underkeel, or settings
+  that did not load), the closed row and the field say that the air height a plan is held to
+  is not known.
+- The panel reads the route check's settings again before each plan and each re-plan of a
+  dragged waypoint, so a blank field shows what that plan takes; a read that fails leaves the
+  panel with none, not with the ones read before, and a read that ends after a later one
+  changes nothing. Under a result it says what the route on the chart was planned with
+  ("Planned with: Draft … · Air height … · …"), which
+  stays as it was when the fields are changed afterwards. A value not typed is not sent, so the
+  plan takes signalk-underkeel's own at that moment; the line shows it as read just before the
+  plan and says so.
+
 ## [0.7.0] - 2026-12-06
 
 ### Changed

@@ -381,7 +381,10 @@
    * `risk` level. `fields` are the request fields of every value typed and of a risk level other
    * than normal; `changed` whether any of them differs from the defaults; `errors` the values out
    * of the planner's range, and a low or high risk level without the route check's probability
-   * to set it from, when the plan cannot be asked for.
+   * to set it from, when the plan cannot be asked for. `air` is the air height typed, in metres:
+   * `airHeight` is it, else the defaults', and `overhead` says what holds the plan to bridges and
+   * overhead cables (`overheadCheck`). One typed out of range is no air height: `airHeight` is
+   * undefined and `overhead` "refused", so nothing states a clearance for it.
    */
   function routeParams(defaults, choice) {
     const d = defaults || {};
@@ -411,6 +414,15 @@
     } else if (!blank(c.draft)) {
       fields.draft = draft;
     }
+    const airTyped = blank(c.air) ? undefined : decimal(c.air);
+    const airRefused =
+      !blank(c.air) && !(isFinite(airTyped) && airTyped >= 0.1 && airTyped <= 100);
+    const airHeight = airRefused ? undefined : blank(c.air) ? d.airHeight : airTyped;
+    if (airRefused) {
+      errors.push(AIR_RANGE);
+    } else if (!blank(c.air)) {
+      fields.airHeight = airHeight;
+    }
     const level = c.risk === "low" || c.risk === "high" ? c.risk : "normal";
     const probability = isFinite(d.probability) ? riskLevels(d.probability)[level] : undefined;
     // Without it the server would plan at its own probability, the chosen level left unsaid.
@@ -421,6 +433,9 @@
     }
     return {
       draft: draft,
+      airHeight: airHeight,
+      airMargin: d.airMargin,
+      overhead: airRefused ? "refused" : overheadCheck(airHeight, d.airMargin),
       xte: xte,
       speed: speed,
       level: level,
@@ -430,20 +445,136 @@
         fields.probability !== undefined ||
         (fields.xteLimit !== undefined && fields.xteLimit !== d.xteLimit) ||
         (fields.speed !== undefined && fields.speed !== d.speed) ||
-        (fields.draft !== undefined && fields.draft !== d.draft),
+        (fields.draft !== undefined && fields.draft !== d.draft) ||
+        (fields.airHeight !== undefined && fields.airHeight !== d.airHeight),
       errors: errors
     };
   }
 
+  const AIR_RANGE = "the air height must be 0.1 to 100 m";
+
   /**
-   * The closed parameter row: "Draft 0.9 m · XTE 30 m · 4.9 kn · normal risk, under 1 %", with
-   * "changed" when the plan's differ from the route check's.
+   * What holds a plan to bridges and overhead cables, from the air height it is asked with and
+   * the room signalk-underkeel says it keeps above one (`defaults.airMargin`):
+   * "checked" with an air height; "unchecked" with none from a signalk-underkeel that states its
+   * margin, which then checks no bridge or cable; "unknown" with none and no margin stated: the
+   * route check's settings did not load, or the signalk-underkeel is an earlier version, or one
+   * the planner gets no bridges from. It checks them if it has an air height, and does not say.
+   */
+  function overheadCheck(airHeight, airMargin) {
+    if (isFinite(airHeight)) {
+      return "checked";
+    }
+    return isFinite(airMargin) ? "unchecked" : "unknown";
+  }
+
+  /**
+   * The line under the air height field: the clearance a bridge or an overhead cable must give,
+   * or that none is checked and where to set the air height.
+   */
+  function overheadNote(params) {
+    const p = params || {};
+    if (p.overhead === "checked") {
+      return isFinite(p.airMargin)
+        ? "A bridge or an overhead cable is passed only where it clears " +
+            metresText(p.airHeight + p.airMargin) +
+            " at the highest water expected there: the air height and signalk-underkeel's air margin of " +
+            metresText(p.airMargin) +
+            ". Not every bridge and cable is charted."
+        : "A bridge or an overhead cable is passed only where it clears the air height and signalk-underkeel's air margin at the highest water expected there. Not every bridge and cable is charted.";
+    }
+    if (p.overhead === "unchecked") {
+      return "No air height is set: bridges and overhead cables are not checked. Type it here for this plan, or set it in Under-Keel Awareness's setup or as Signal K's design.airHeight.";
+    }
+    if (p.overhead === "refused") {
+      return "Not an air height a plan takes: " + AIR_RANGE + ".";
+    }
+    return "The air height a plan is held to is not known here: the route check's settings did not load, or this signalk-underkeel does not state it. Type it here to hold the plan to bridges and overhead cables.";
+  }
+
+  /**
+   * The route check's settings as `GET /status` gives them now (`fetchFn` is the page's
+   * `fetch`), or undefined when it gives none: the planner is off, the answer is not JSON, or
+   * there is no answer. Never the settings read before: a plan asked after a read that failed
+   * takes signalk-underkeel's values of that moment, which the ones shown earlier may not be.
+   */
+  async function readDefaults(fetchFn) {
+    try {
+      const res = await fetchFn(API + "/status", { credentials: "same-origin" });
+      const body = await res.json();
+      return body && typeof body.defaults === "object" && body.defaults !== null ? body.defaults : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Reads of the route check's settings, of which the last one asked counts. `read()` answers
+   * with the settings of the latest read to have ended: one that ends after a later one did
+   * changes nothing, so a slow answer never puts back what a later read replaced or cleared.
+   */
+  function settingsReader(fetchFn) {
+    const order = writes();
+    let current;
+    return {
+      read: async function () {
+        const ticket = order.take();
+        const read = await readDefaults(fetchFn);
+        if (order.done(ticket)) {
+          current = read;
+        }
+        return current;
+      }
+    };
+  }
+
+  /**
+   * The line under a result: the route parameters the route on the chart was planned with
+   * (`routeParams`, as the plan was asked), which the fields above may since have left. `legs`
+   * for the legs beside a moved waypoint, planned again on their own. A value not typed was not
+   * sent: the plan took signalk-underkeel's own at that moment, and the line shows it as the
+   * panel read it just before, which it says.
+   */
+  function plannedWith(params, legs) {
+    const p = params || {};
+    const f = p.fields || {};
+    const own =
+      f.draft === undefined ||
+      f.airHeight === undefined ||
+      f.xteLimit === undefined ||
+      f.speed === undefined ||
+      f.probability === undefined;
+    return (
+      (legs ? "The legs beside the moved waypoint were planned with: " : "Planned with: ") +
+      paramsText(p) +
+      "." +
+      (own ? " A value not typed is signalk-underkeel's own at the time of the plan, shown as read just before it." : "")
+    );
+  }
+
+  /** Metres to two decimals at most, without trailing zeros: "4.5 m". */
+  function metresText(m) {
+    return Number(m.toFixed(2)) + " m";
+  }
+
+  /**
+   * The closed parameter row: "Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk,
+   * under 1 %", with "changed" when the plan's differ from the route check's. Without an air
+   * height it says bridges are not checked, from a signalk-underkeel that would state one, and
+   * else that the air height is not known.
    */
   function paramsText(params) {
     const p = params || {};
     const parts = [];
     if (isFinite(p.draft)) {
       parts.push("Draft " + Number(p.draft.toFixed(2)) + " m");
+    }
+    if (isFinite(p.airHeight)) {
+      parts.push("Air height " + metresText(p.airHeight));
+    } else if (p.overhead === "unchecked") {
+      parts.push("no air height, bridges not checked");
+    } else if (p.overhead === "unknown") {
+      parts.push("air height not known");
     }
     if (isFinite(p.xte)) {
       parts.push("XTE " + Number(p.xte.toFixed(1)) + " m");
@@ -523,6 +654,10 @@
     riskLevels: riskLevels,
     percent: percent,
     routeParams: routeParams,
+    overheadNote: overheadNote,
+    plannedWith: plannedWith,
+    readDefaults: readDefaults,
+    settingsReader: settingsReader,
     decimal: decimal,
     paramsText: paramsText,
     offersFallback: offersFallback

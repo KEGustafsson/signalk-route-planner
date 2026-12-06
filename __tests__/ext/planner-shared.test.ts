@@ -355,7 +355,7 @@ describe("panel model", () => {
       errors: []
     });
     expect(P.paramsText(same)).toBe(
-      "Draft 0.9 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+      "Draft 0.9 m · air height not known · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
     );
     // A value typed as the route check's setting is sent, so it holds if that setting changes.
     const typed = P.routeParams(d, { xte: "30", knots: (2.5 / P.KNOT).toString(), draft: "0.9" });
@@ -366,17 +366,167 @@ describe("panel model", () => {
     expect(own.fields).toEqual({ xteLimit: 10, speed: 6 * P.KNOT, draft: 1.2, probability: 0.001 });
     expect(own.errors).toEqual([]);
     expect(P.paramsText(own)).toBe(
-      "Draft 1.2 m · XTE 10 m · 6.0 kn · low risk, under 0.1\u00a0% (changed)"
+      "Draft 1.2 m · air height not known · XTE 10 m · 6.0 kn · low risk, under 0.1\u00a0% (changed)"
     );
     const bad = P.routeParams(d, { xte: "-1", knots: "0", draft: "0", risk: "high" });
     expect(bad.errors).toHaveLength(3);
     // Without a draft from signalk-underkeel, none is shown and none is sent.
     const unknown = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01 }, {});
     expect(unknown.fields).toEqual({});
-    expect(P.paramsText(unknown)).toBe("XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%");
+    expect(P.paramsText(unknown)).toBe(
+      "air height not known · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
     expect(bad.fields).toEqual({ probability: 0.05 });
     // An unknown level is the route check's own.
     expect(P.routeParams(d, { risk: "reckless" }).fields).toEqual({});
+  });
+
+  test("the air height is shown, sent when typed, and its absence is said", () => {
+    const d = {
+      speed: 2.5,
+      xteLimit: 30,
+      probability: 0.01,
+      draft: 0.9,
+      airHeight: 4,
+      airMargin: 0.5
+    };
+    const own = P.routeParams(d, {});
+    expect(own).toMatchObject({
+      airHeight: 4,
+      airMargin: 0.5,
+      overhead: "checked",
+      fields: {},
+      changed: false
+    });
+    expect(P.paramsText(own)).toBe(
+      "Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
+    expect(P.overheadNote(own)).toContain("clears 4.5 m");
+    expect(P.overheadNote(own)).toContain("air margin of 0.5 m");
+    // Typed: sent, and the clearance follows it.
+    const typed = P.routeParams(d, { air: "17,5" });
+    expect(typed.fields).toEqual({ airHeight: 17.5 });
+    expect(typed.changed).toBe(true);
+    expect(P.paramsText(typed)).toContain("Air height 17.5 m");
+    expect(P.overheadNote(typed)).toContain("clears 18 m");
+    // Typed as signalk-underkeel's own: sent, and not a change.
+    expect(P.routeParams(d, { air: "4" })).toMatchObject({
+      fields: { airHeight: 4 },
+      changed: false
+    });
+    // One out of range is no air height: it is not sent, and no clearance is stated for it.
+    for (const bad of ["0", "0.05", "101", "tall", "-3"]) {
+      const r = P.routeParams(d, { air: bad });
+      expect(r.errors).toEqual(["the air height must be 0.1 to 100 m"]);
+      expect(r.fields).toEqual({});
+      expect(r).toMatchObject({ overhead: "refused", airMargin: 0.5 });
+      expect(r.airHeight).toBeUndefined();
+      expect(P.overheadNote(r)).toBe(
+        "Not an air height a plan takes: the air height must be 0.1 to 100 m."
+      );
+    }
+    // No air height anywhere, from a signalk-underkeel that states its margin: nothing overhead
+    // is checked, and the row and the note say so.
+    const none = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01, airMargin: 0.5 }, {});
+    expect(none).toMatchObject({ overhead: "unchecked", fields: {} });
+    expect(none.airHeight).toBeUndefined();
+    expect(P.paramsText(none)).toBe(
+      "no air height, bridges not checked · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
+    expect(P.overheadNote(none)).toContain("bridges and overhead cables are not checked");
+    // One typed there is checked.
+    const given = P.routeParams(
+      { speed: 2.5, xteLimit: 30, probability: 0.01, airMargin: 0.5 },
+      { air: "3" }
+    );
+    expect(given).toMatchObject({ overhead: "checked", fields: { airHeight: 3 } });
+    // An earlier signalk-underkeel states neither: the panel claims nothing about bridges.
+    const old = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01, draft: 0.9 }, {});
+    expect(old.overhead).toBe("unknown");
+    expect(P.paramsText(old)).toBe(
+      "Draft 0.9 m · air height not known · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
+    // Under a result too: the route was planned with an air height the panel does not know.
+    expect(P.plannedWith(old)).toContain("air height not known");
+    expect(P.overheadNote(old)).toContain("is not known here");
+    // The same before the route check's settings have loaded, or when they do not.
+    const unloaded = P.routeParams(undefined, {});
+    expect(unloaded.overhead).toBe("unknown");
+    expect(P.overheadNote(unloaded)).toContain("the route check's settings did not load");
+    // What a route was planned with, said under its result.
+    // A value not typed was not sent, so the plan took signalk-underkeel's of that moment.
+    const OWN =
+      " A value not typed is signalk-underkeel's own at the time of the plan, shown as read just before it.";
+    expect(P.plannedWith(typed)).toBe(
+      "Planned with: Draft 0.9 m · Air height 17.5 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0% (changed)." +
+        OWN
+    );
+    expect(P.plannedWith(own, true)).toBe(
+      "The legs beside the moved waypoint were planned with: Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%." +
+        OWN
+    );
+    // Every value typed and a risk level picked: nothing of the line is signalk-underkeel's.
+    const all = P.routeParams(d, { draft: "1", air: "5", xte: "20", knots: "6", risk: "low" });
+    expect(P.plannedWith(all)).toBe(
+      "Planned with: Draft 1 m · Air height 5 m · XTE 20 m · 6.0 kn · low risk, under 0.1\u00a0% (changed)."
+    );
+    // With an air height typed there the margin is not known, and no clearance is named.
+    const oldTyped = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01 }, { air: "4" });
+    expect(oldTyped).toMatchObject({ overhead: "checked", fields: { airHeight: 4 } });
+    expect(P.overheadNote(oldTyped)).not.toMatch(/clears \d/);
+  });
+
+  test("the route check's settings are those of the last read: a read that fails leaves none", async () => {
+    const d = { speed: 2.5, xteLimit: 30, probability: 0.01, airHeight: 4, airMargin: 0.5 };
+    const asked: string[] = [];
+    const answering = (body: unknown) => (url: string) => {
+      asked.push(url);
+      return Promise.resolve({ json: () => Promise.resolve(body) });
+    };
+    expect(await P.readDefaults(answering({ state: "ready", defaults: d }))).toEqual(d);
+    expect(asked).toEqual(["/plugins/signalk-route-planner/v1/status"]);
+    // The planner off, an answer that is not JSON, no answer: none, never the ones read before.
+    expect(await P.readDefaults(answering({ state: "off", reason: "no chart" }))).toBeUndefined();
+    expect(await P.readDefaults(answering(null))).toBeUndefined();
+    expect(
+      await P.readDefaults(() => Promise.resolve({ json: () => Promise.reject(new Error("html")) }))
+    ).toBeUndefined();
+    expect(await P.readDefaults(() => Promise.reject(new Error("offline")))).toBeUndefined();
+    // With none, a blank air height field claims no clearance.
+    const none = P.routeParams(
+      await P.readDefaults(() => Promise.reject(new Error("offline"))),
+      {}
+    );
+    expect(none.overhead).toBe("unknown");
+    expect(P.paramsText(none)).toBe("air height not known · normal risk");
+  });
+
+  test("of two reads of the settings the later one asked counts, whichever answers last", async () => {
+    const d = { speed: 2.5, xteLimit: 30, probability: 0.01, airHeight: 4, airMargin: 0.5 };
+    const answers: ((body: unknown) => void)[] = [];
+    const fails: (() => void)[] = [];
+    const reader = P.settingsReader(
+      () =>
+        new Promise((resolve, reject) => {
+          answers.push((body) => resolve({ json: () => Promise.resolve(body) }));
+          fails.push(() => reject(new Error("offline")));
+        })
+    );
+    // The read as the page opens is slow; the read before a plan fails first.
+    const opening = reader.read();
+    const beforePlan = reader.read();
+    (fails[1] as () => void)();
+    expect(await beforePlan).toBeUndefined();
+    // The slow answer does not put the settings back.
+    (answers[0] as (body: unknown) => void)({ state: "ready", defaults: d });
+    expect(await opening).toBeUndefined();
+    // In order, each read's answer is the settings.
+    const next = reader.read();
+    (answers[2] as (body: unknown) => void)({ state: "ready", defaults: d });
+    expect(await next).toEqual(d);
+    const later = reader.read();
+    (answers[3] as (body: unknown) => void)({ state: "ready", defaults: { ...d, airHeight: 8 } });
+    expect(await later).toMatchObject({ airHeight: 8 });
   });
 
   test("a number typed with a decimal comma or point is read, anything else refused", () => {

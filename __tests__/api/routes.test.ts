@@ -166,6 +166,56 @@ describe("REST routes", () => {
     });
   });
 
+  test("the status states the air height and margin signalk-underkeel plans with, when it states them", async () => {
+    const given = (extra: { airHeight?: number; airMargin?: number }, features = ["objects"]) =>
+      syntheticApi(
+        { obstacles: [] },
+        {
+          features,
+          defaults: () => ({
+            speed: 3,
+            xteLimit: 30,
+            probability: 0.01,
+            planningBuffer: 10,
+            ...extra
+          })
+        }
+      );
+    g[PLANNING_API] = given({ airHeight: 4, airMargin: 0.5 });
+    expect((await mount().call("GET", "/v1/status")).body).toMatchObject({
+      defaults: { speed: 3, xteLimit: 30, probability: 0.01, airHeight: 4, airMargin: 0.5 }
+    });
+    // The margin alone: no air height is known, and none is invented.
+    g[PLANNING_API] = given({ airMargin: 0.5 });
+    expect(
+      ((await mount().call("GET", "/v1/status")).body as { defaults: unknown }).defaults
+    ).toEqual({
+      speed: 3,
+      xteLimit: 30,
+      probability: 0.01,
+      airMargin: 0.5
+    });
+    // From a provider that gives the planner no bridges, neither: a plan there is held to none,
+    // and the panel must not read an air height as one a bridge is checked against.
+    g[PLANNING_API] = given({ airHeight: 4, airMargin: 0.5 }, ["raster"]);
+    expect(
+      ((await mount().call("GET", "/v1/status")).body as { defaults: unknown }).defaults
+    ).toEqual({
+      speed: 3,
+      xteLimit: 30,
+      probability: 0.01
+    });
+    // Not a number: left out.
+    g[PLANNING_API] = given({ airHeight: Number.NaN, airMargin: Number.POSITIVE_INFINITY });
+    expect(
+      ((await mount().call("GET", "/v1/status")).body as { defaults: unknown }).defaults
+    ).toEqual({
+      speed: 3,
+      xteLimit: 30,
+      probability: 0.01
+    });
+  });
+
   test("the plugin's not-for-navigation setting is the accept of a request that names none", async () => {
     g[PLANNING_API] = syntheticApi({ obstacles: [] });
     const f = fakeRouter();

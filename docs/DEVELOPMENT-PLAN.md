@@ -81,7 +81,10 @@ the planner relies on:
 
 - `unavailable()` says why planning cannot run now; `defaults()` gives the route check's speed,
   cross-track limit, probability and planning buffer (since signalk-underkeel 0.8.0 half the
-  vessel's beam, the corridor's reach past the cross-track limit).
+  vessel's beam, the corridor's reach past the cross-track limit). A signalk-underkeel after
+  0.14.0 adds `airMargin`, the room it keeps above the air height under a bridge or an overhead
+  cable, and the vessel's `airHeight` while it knows one; with `airMargin` and no `airHeight` it
+  checks no bridge or cable for a session that gives no air height.
 - `session(params, signal, job)` runs `job` in underkeel's request queue with a `Session` over a
   time window: `box(sw, ne)` checks every point of the box with the corridor half-width around
   it, `segment(a, b)` checks a leg as `/route-check` does, both at the window's lowest water
@@ -739,7 +742,21 @@ or a wait the request asks for.
   min(5 · _p_, 0.5). A stricter level never offers what a less strict one refused (invariant 3).
   The row shows the draft too, as signalk-underkeel states it in `defaults()` (its configured
   draft, else Signal K `design.draft.maximum`); a draft typed in the panel is sent for the plan
-  and not kept, so it never plans a later trip unseen. Narrows and the re-plan of a
+  and not kept, so it never plans a later trip unseen. The air height is shown and typed the
+  same way (`defaults()`'s `airHeight`: signalk-underkeel's Air height setting, else Signal K
+  `design.airHeight`; sent as the request's `airHeight`, not kept), with the clearance a bridge
+  or an overhead cable must give under it: the air height plus `defaults()`'s `airMargin`. With
+  `airMargin` stated and no air height, the row and the field say that bridges and overhead
+  cables are not checked (invariant 5); a signalk-underkeel that states neither, 0.14.0 or
+  earlier, does not say what it plans with, and the panel says that. `GET /status` states
+  neither for a provider without the feature `objects`, which gives the planner no bridges, so
+  the panel never reads an air height as checked there. What the panel shows describes the plan
+  it sits beside: the fields show the route check's settings as they are when a plan is asked,
+  never ones kept from an earlier plan, and say the air height is not known when they cannot be
+  read; under a result the panel says what the route on the chart was planned with, so fields
+  changed afterwards describe the next plan alone. A value not typed is signalk-underkeel's
+  own at the time of the plan, and the panel says so. An air height typed out of range
+  states no clearance. Narrows and the re-plan of a
   dragged waypoint are always on. The lowest-risk route is no longer a check box: after a
   refusal the panel offers it as a button, which plans again with `fallback`, so the boat's
   crew sees why no route passes before they take one with risky legs. Depth data marked not
