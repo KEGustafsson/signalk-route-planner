@@ -28,7 +28,13 @@ export interface OffloadedPlan {
   prepared?: { corridor?: readonly Bbox[] };
 }
 
-/** The hosted function: `plan` on the thread's API, made over a prepared index as it was here. */
+/**
+ * The hosted function: `plan` on the thread's API, made over a prepared index as it was here.
+ * A plan over a prepared index is handed to that index's own `offload` (`onPrepared`), so
+ * `host.api` is the index the corridor was prepared with: its coverage, and its sessions, which
+ * the provider refuses once the index is released or no longer holds the region. The corridor is
+ * never joined to an index that does not hold its region.
+ */
 export default function planHosted(host: Host, a: OffloadedPlan): Promise<Reply> {
   const { api, signal } = host;
   const on = a.prepared

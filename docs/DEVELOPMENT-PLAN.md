@@ -1042,8 +1042,13 @@ squares and legs across a thread boundary.
   is done in the request thread as any route check's.
 - **Same region.** The plan in the thread is over the planning box and the corridor the server's
   thread prepared for it: the thread prepares nothing, and handing the plan over prepares
-  nothing again. A box underkeel released before the plan's session is prepared again on the
-  server's thread, once, as without the thread.
+  nothing again. A plan over a prepared index goes to that index's own `offload`, so the API
+  the thread gives it is that index's: its coverage, and its sessions, which underkeel binds
+  to the planning box (refused once it is released) or to an index in use that holds the
+  region (refused once none does). The corridor therefore never meets an index it was not
+  prepared with or that does not hold its region (`offloaded.test.ts`; in underkeel
+  `planning-offload.test.ts`). A box underkeel released before the plan's session is prepared
+  again on the server's thread, once, as without the thread.
 - **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
   route, statuses, stats and work (`offloaded.test.ts`; with both plugins' compiled code and a
   real worker, the two replies of a 9.2 km plan were equal byte for byte). The route offered is

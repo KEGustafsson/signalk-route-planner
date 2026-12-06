@@ -156,7 +156,11 @@ export interface Prepared {
   ): Promise<SessionResult<T>>;
   routeCheck(body: unknown, signal: AbortSignal): Promise<Reply>;
   release(): void;
-  /** With feature "offload": `PlanningApiV1.offload` over this index. */
+  /**
+   * With feature "offload": `PlanningApiV1.offload` over this index. The API its job is called
+   * with is this index's: `coverage()` is `coverage`, and its sessions and route check are
+   * these, refused as these are once the index is released or no longer serves the region.
+   */
   offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
 }
 
@@ -177,7 +181,9 @@ export interface Host {
   /**
    * The planning API as the thread serves it: its sessions run in the thread, on the index and
    * levels as they stood when each one's turn in the provider's queue came; its route check is
-   * the provider's own; it has no `prepare`, `survey` or `offload`.
+   * the provider's own; it has no `prepare`, `survey` or `offload`. Asked of a prepared index
+   * (`Prepared.offload`) it is that index's API: a session of it runs on what a session of the
+   * prepared index runs on, or is refused as that one is.
    */
   api: PlanningApiV1;
   /** Aborts when the request does. */

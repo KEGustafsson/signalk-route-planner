@@ -12,6 +12,7 @@ import { DEFAULT_PLAN } from "../../src/plan/options";
 import type { PlanInput } from "../../src/plan/plan";
 import { plan } from "../../src/plan/plan";
 import { inCorridor, onPrepared, preparedOf } from "../../src/plan/prepare";
+import { boxReleased } from "../../src/plugin-api";
 import type { Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -121,6 +122,44 @@ describe("a plan handed to the provider's thread", () => {
     const open = await plan(p.api, TRIP, NEVER, NOW, DEFAULT_PLAN);
     const work = (r: { body: unknown }): number => (r.body as { work: number }).work;
     expect(work(there)).not.toBe(work(open));
+  });
+
+  test("over a prepared index released since is refused by that index, and plans on no other", async () => {
+    const p = provider();
+    const jobs: HostedJob[] = [];
+    const coverage: [number, number, number, number] = [21, 59, 23, 61];
+    const asked = { released: 0, provider: 0 };
+    const session = p.inner.session.bind(p.inner);
+    p.inner.session = (params, s, job) => {
+      asked.provider++;
+      return session(params, s, job);
+    };
+    // As underkeel refuses a session on a planning box released since it was prepared.
+    const prepared: Prepared = {
+      coverage,
+      session: () => {
+        asked.released++;
+        return Promise.resolve({
+          ok: false as const,
+          status: 503,
+          error: "the planning box was released; prepare it again"
+        });
+      },
+      routeCheck: (b, s) => p.inner.routeCheck(b, s),
+      release: () => undefined
+    };
+    prepared.offload = offloadOver(prepared, p.api, () => coverage, jobs);
+    const on = onPrepared(p.api, prepared, [coverage]);
+    const here = await plan(on, TRIP, NEVER, NOW, DEFAULT_PLAN);
+    const there = await planOffThread(on, args(), MODULE);
+    // The refusal `/plan` prepares again on, from the thread as from here.
+    expect(boxReleased(there)).toBe(true);
+    expect(there).toEqual(here);
+    // The thread's sessions were the released index's own: the provider's index in use, which
+    // the corridor was not made for, was asked nothing.
+    expect(jobs).toHaveLength(1);
+    expect(p.jobs).toEqual([]);
+    expect(asked).toEqual({ released: 2, provider: 0 });
   });
 
   test("over a prepared index with no corridor is told so, and has its coverage", async () => {
