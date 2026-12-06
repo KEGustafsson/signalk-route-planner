@@ -383,7 +383,8 @@
    * of the planner's range, and a low or high risk level without the route check's probability
    * to set it from, when the plan cannot be asked for. `air` is the air height typed, in metres:
    * `airHeight` is it, else the defaults', and `overhead` says what holds the plan to bridges and
-   * overhead cables (`overheadCheck`).
+   * overhead cables (`overheadCheck`). One typed out of range is no air height: `airHeight` is
+   * undefined and `overhead` "refused", so nothing states a clearance for it.
    */
   function routeParams(defaults, choice) {
     const d = defaults || {};
@@ -413,9 +414,12 @@
     } else if (!blank(c.draft)) {
       fields.draft = draft;
     }
-    const airHeight = blank(c.air) ? d.airHeight : decimal(c.air);
-    if (!blank(c.air) && !(isFinite(airHeight) && airHeight >= 0.1 && airHeight <= 100)) {
-      errors.push("the air height must be 0.1 to 100 m");
+    const airTyped = blank(c.air) ? undefined : decimal(c.air);
+    const airRefused =
+      !blank(c.air) && !(isFinite(airTyped) && airTyped >= 0.1 && airTyped <= 100);
+    const airHeight = airRefused ? undefined : blank(c.air) ? d.airHeight : airTyped;
+    if (airRefused) {
+      errors.push(AIR_RANGE);
     } else if (!blank(c.air)) {
       fields.airHeight = airHeight;
     }
@@ -431,7 +435,7 @@
       draft: draft,
       airHeight: airHeight,
       airMargin: d.airMargin,
-      overhead: overheadCheck(airHeight, d.airMargin),
+      overhead: airRefused ? "refused" : overheadCheck(airHeight, d.airMargin),
       xte: xte,
       speed: speed,
       level: level,
@@ -447,12 +451,15 @@
     };
   }
 
+  const AIR_RANGE = "the air height must be 0.1 to 100 m";
+
   /**
    * What holds a plan to bridges and overhead cables, from the air height it is asked with and
    * the room signalk-underkeel says it keeps above one (`defaults.airMargin`):
    * "checked" with an air height; "unchecked" with none from a signalk-underkeel that states its
-   * margin, which then checks no bridge or cable; "unknown" with none from one that states
-   * neither, an earlier version: it checks them if it has an air height, and does not say.
+   * margin, which then checks no bridge or cable; "unknown" with none and no margin stated: the
+   * route check's settings did not load, or the signalk-underkeel is an earlier version, or one
+   * the planner gets no bridges from. It checks them if it has an air height, and does not say.
    */
   function overheadCheck(airHeight, airMargin) {
     if (isFinite(airHeight)) {
@@ -479,7 +486,19 @@
     if (p.overhead === "unchecked") {
       return "No air height is set: bridges and overhead cables are not checked. Type it here for this plan, or set it in Under-Keel Awareness's setup or as Signal K's design.airHeight.";
     }
-    return "This signalk-underkeel does not say what air height it plans with: type it here to hold the plan to bridges and overhead cables.";
+    if (p.overhead === "refused") {
+      return "Not an air height a plan takes: " + AIR_RANGE + ".";
+    }
+    return "The air height a plan is held to is not known here: the route check's settings did not load, or this signalk-underkeel does not state it. Type it here to hold the plan to bridges and overhead cables.";
+  }
+
+  /**
+   * The line under a result: the route parameters the route on the chart was planned with
+   * (`routeParams`, as the plan was asked), which the fields above may since have left. `legs`
+   * for the legs beside a moved waypoint, planned again on their own.
+   */
+  function plannedWith(params, legs) {
+    return (legs ? "The legs beside the moved waypoint were planned with: " : "Planned with: ") + paramsText(params) + ".";
   }
 
   /** Metres to two decimals at most, without trailing zeros: "4.5 m". */
@@ -582,6 +601,7 @@
     percent: percent,
     routeParams: routeParams,
     overheadNote: overheadNote,
+    plannedWith: plannedWith,
     decimal: decimal,
     paramsText: paramsText,
     offersFallback: offersFallback

@@ -412,10 +412,16 @@ describe("panel model", () => {
       fields: { airHeight: 4 },
       changed: false
     });
+    // One out of range is no air height: it is not sent, and no clearance is stated for it.
     for (const bad of ["0", "0.05", "101", "tall", "-3"]) {
       const r = P.routeParams(d, { air: bad });
       expect(r.errors).toEqual(["the air height must be 0.1 to 100 m"]);
       expect(r.fields).toEqual({});
+      expect(r).toMatchObject({ overhead: "refused", airMargin: 0.5 });
+      expect(r.airHeight).toBeUndefined();
+      expect(P.overheadNote(r)).toBe(
+        "Not an air height a plan takes: the air height must be 0.1 to 100 m."
+      );
     }
     // No air height anywhere, from a signalk-underkeel that states its margin: nothing overhead
     // is checked, and the row and the note say so.
@@ -436,7 +442,18 @@ describe("panel model", () => {
     const old = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01, draft: 0.9 }, {});
     expect(old.overhead).toBe("unknown");
     expect(P.paramsText(old)).toBe("Draft 0.9 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%");
-    expect(P.overheadNote(old)).toContain("does not say what air height it plans with");
+    expect(P.overheadNote(old)).toContain("is not known here");
+    // The same before the route check's settings have loaded, or when they do not.
+    const unloaded = P.routeParams(undefined, {});
+    expect(unloaded.overhead).toBe("unknown");
+    expect(P.overheadNote(unloaded)).toContain("the route check's settings did not load");
+    // What a route was planned with, said under its result.
+    expect(P.plannedWith(typed)).toBe(
+      "Planned with: Draft 0.9 m · Air height 17.5 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0% (changed)."
+    );
+    expect(P.plannedWith(own, true)).toBe(
+      "The legs beside the moved waypoint were planned with: Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%."
+    );
     // With an air height typed there the margin is not known, and no clearance is named.
     const oldTyped = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01 }, { air: "4" });
     expect(oldTyped).toMatchObject({ overhead: "checked", fields: { airHeight: 4 } });

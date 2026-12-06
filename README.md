@@ -97,7 +97,8 @@ risk; **Change** sets them for the plan, the risk as low, normal or high (a tent
 signalk-underkeel's setting). Under the air height field the panel gives the clearance a bridge
 or an overhead cable must have, the air height and signalk-underkeel's air margin together, and
 with no air height set it says that bridges and overhead cables are not checked. A draft or an
-air height typed in the panel holds for the plans asked until the panel is closed. Drag a waypoint of the planned route and the legs on either side of
+air height typed in the panel holds for the plans asked until the panel is closed. Under a
+result the panel says which of these values the route on the chart was planned with. Drag a waypoint of the planned route and the legs on either side of
 it are planned again. The panel keeps its choices in the browser. Freeboard finds the planner as
 the `routePlan` service of its `navigationSafety` services.
 
@@ -164,7 +165,8 @@ builds its whole region, with a corridor's work budget either way.
 signalk-underkeel states one. With a signalk-underkeel after 0.14.0 it also gives `airMargin`
 (m), the room kept above the air height under a bridge or an overhead cable, and the boat's
 `airHeight` (m) while signalk-underkeel states one; `airMargin` without `airHeight` means a
-plan whose request gives no `airHeight` is checked against no bridge or cable. `work` gives the plan's work budget and, once a plan of at least 100 000 work units has run, the
+plan whose request gives no `airHeight` is checked against no bridge or cable. Neither is given
+for a provider that does not give the planner its bridges (feature `objects`). `work` gives the plan's work budget and, once a plan of at least 100 000 work units has run, the
 work units a second this machine does and what the budget takes here (`unitsPerSecond`,
 `budgetSeconds`). The plugin's
 setting **Work budget per plan** sets the budget a plan has at least; a longer trip is given more,

@@ -14,6 +14,7 @@ const select = $("route");
 const button = $("plan");
 const result = $("result");
 const table = $("legs");
+const plannedWith = $("plannedWith");
 const creditsLine = $("credits");
 const lowest = $("lowest");
 const shorterButton = $("shorter");
@@ -225,20 +226,25 @@ async function planSelected(fallback = false) {
   if (!routeId) {
     return;
   }
-  const params = paramsNow();
-  if (params.errors.length > 0) {
-    show("fail", "Not planned: " + params.errors.join("; ") + ".");
-    return;
-  }
-  const op = ++latestOp;
+  let op;
   button.disabled = true;
-  lowest.hidden = true;
-  shorterButton.hidden = true;
-  offeredShorter = undefined;
-  table.hidden = true;
-  // The credits stay with the route on the chart until a plan replaces it.
-  show("muted", "Planning…");
   try {
+    // The route check's settings as they are now: a blank field takes them, and the plan is
+    // shown with the ones it was asked with.
+    await loadDefaults();
+    const params = paramsNow();
+    if (params.errors.length > 0) {
+      show("fail", "Not planned: " + params.errors.join("; ") + ".");
+      return;
+    }
+    op = ++latestOp;
+    lowest.hidden = true;
+    shorterButton.hidden = true;
+    offeredShorter = undefined;
+    table.hidden = true;
+    plannedWith.hidden = true;
+    // The credits stay with the route on the chart until a plan replaces it.
+    show("muted", "Planning…");
     if ($("boat").checked && !P.hasPosition(boat)) {
       show(
         "fail",
@@ -268,6 +274,7 @@ async function planSelected(fallback = false) {
     if (wrote) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
+      showPlannedWith(params, false);
       // Not after a drag took over while it was written: the offer was for the route before it.
       if (body.shorter && op === latestOp) {
         // The points as the plan wrote them: a route edited since is not overwritten by it.
@@ -277,13 +284,22 @@ async function planSelected(fallback = false) {
       }
     }
   } catch (err) {
-    if (op === latestOp) {
+    if (op === undefined || op === latestOp) {
       show("unverified", "Not planned: the chart host or the planner did not answer.");
     }
     console.warn("route planner", err);
   } finally {
     button.disabled = false;
   }
+}
+
+/**
+ * The route parameters the route on the chart was planned with, under its result: the fields
+ * above say what the next plan takes, and may have changed since.
+ */
+function showPlannedWith(params, legs) {
+  plannedWith.textContent = P.plannedWith(params, legs);
+  plannedWith.hidden = false;
 }
 
 /**
@@ -305,6 +321,7 @@ async function replanDrag(routeId) {
   const pts = now.points;
   // What was shown was for the route before the drag, and so was the shorter route offered.
   table.hidden = true;
+  plannedWith.hidden = true;
   lowest.hidden = true;
   shorterButton.hidden = true;
   offeredShorter = undefined;
@@ -339,7 +356,12 @@ async function replanDrag(routeId) {
     show("unverified", "The moved waypoint stays as you left it, the legs beside it unchecked: " + reason);
   };
   // A parameter out of range plans nothing, as for the whole route. Both legs are asked with
-  // these parameters, as validated here, whatever the controls change to while they plan.
+  // these parameters, as validated here, whatever the controls change to while they plan. The
+  // route check's settings are read again first, as for a plan of the whole route.
+  await loadDefaults();
+  if (op !== latestOp) {
+    return;
+  }
   const params = paramsNow();
   if (params.errors.length > 0) {
     unplanned(params.errors.join("; ") + ".");
@@ -374,6 +396,7 @@ async function replanDrag(routeId) {
   }
   const status = P.worstStatus([left.status, right.status]);
   showLegs([...left.legs, ...right.legs]);
+  showPlannedWith(params, true);
   // The rest of the route still leans on what it did: the new legs' credits add to its own.
   showCredits(P.credits(shownCredits, left.attributions, right.attributions));
   show(
@@ -406,11 +429,12 @@ function showParams() {
   const p = paramsNow();
   $("paramsText").textContent = p.errors.length > 0 ? p.errors.join("; ") : P.paramsText(p);
   $("paramsText").className = p.errors.length > 0 ? "fail" : "";
+  // Said without the route check's settings too: what holds a plan to bridges is then not known.
+  $("airNote").textContent = P.overheadNote(p);
+  $("airNote").className = { unchecked: "unverified", refused: "fail" }[p.overhead] ?? "";
+  $("draft").placeholder = !defaults || defaults.draft === undefined ? "" : String(defaults.draft);
+  $("air").placeholder = !defaults || defaults.airHeight === undefined ? "" : String(defaults.airHeight);
   if (defaults) {
-    $("draft").placeholder = defaults.draft === undefined ? "" : String(defaults.draft);
-    $("air").placeholder = defaults.airHeight === undefined ? "" : String(defaults.airHeight);
-    $("airNote").textContent = P.overheadNote(p);
-    $("airNote").className = p.overhead === "unchecked" ? "unverified" : "";
     $("xte").placeholder = String(defaults.xteLimit);
     $("knots").placeholder = (defaults.speed / P.KNOT).toFixed(1);
     const l = P.riskLevels(defaults.probability);
