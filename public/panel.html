@@ -44,6 +44,7 @@
       .params input[type="text"] { width: 100%; box-sizing: border-box; min-height: 30px; font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--field); border-radius: 6px; padding: 0 6px; }
       .params small, #paramsReset, .params .seg.small, #riskLabel { grid-column: 1 / -1; }
       .params small { color: var(--muted); font-size: 11px; }
+      .params small.unverified { color: var(--unverified); }
       button.link { margin: 0; min-height: 0; padding: 2px 0; color: var(--accent); background: none; font-weight: 600; justify-self: start; }
       button.secondary { color: var(--accent); background: var(--page); border: 1px solid var(--accent); }
       #plan { width: 100%; margin-top: 14px; min-height: 38px; font-weight: 600; }
@@ -88,6 +89,9 @@
       <div class="grid" id="paramsBody" hidden>
         <label for="draft">Draft (m)</label>
         <input id="draft" type="text" inputmode="decimal" autocomplete="off" />
+        <label for="air">Air height, the highest point above the water (m)</label>
+        <input id="air" type="text" inputmode="decimal" autocomplete="off" />
+        <small id="airNote"></small>
         <label for="xte">Cross-track limit, how far off the line I may be (m)</label>
         <input id="xte" type="text" inputmode="decimal" autocomplete="off" />
         <label for="knots">Speed (kn)</label>

@@ -2,6 +2,22 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- The panel's route parameters show the air height a plan is held to under bridges and overhead
+  cables, and take one for the plan: **Air height** beside the draft, blank for
+  signalk-underkeel's (its Air height setting, else Signal K `design.airHeight`). Under the
+  field the panel gives the clearance a bridge or a cable must have, the air height plus
+  signalk-underkeel's air margin. With no air height set anywhere, the closed row and the field
+  say that bridges and overhead cables are not checked. An air height typed is sent as the
+  request's `airHeight` for each plan and each re-plan of a dragged waypoint until the panel is
+  closed, and is not kept in the browser. `GET /status` `defaults` gives `airHeight` and
+  `airMargin` where signalk-underkeel states them, which takes a signalk-underkeel after
+  0.14.0; with an earlier one the panel says that it does not know the air height planned
+  with, and a typed one is still sent.
+
 ## [0.7.0] - 2026-12-06
 
 ### Changed
