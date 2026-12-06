@@ -1030,11 +1030,11 @@ trip's region, its index downloaded and built, took 88 s in the running server w
 235 s; the first after a restart, the index read back, 29 s while the server was still starting.
 
 **The search off the server's thread** (decision, 2026-12-05; `src/plan/offloaded.ts`). With a
-signalk-underkeel that lists the feature `offload`, `POST /plan` hands the whole of `plan()` to
-underkeel's request thread: the stages, the searches, the smoothing, the alternatives, and every
-square, raster and leg they ask of a session, which is answered in that thread with no message
-between the two. A worker of the planner's own would have asked each of a plan's thousands of
-squares and legs across a thread boundary.
+signalk-underkeel that lists the feature `offload` (0.14.0 on), `POST /plan` hands the whole of
+`plan()` to underkeel's request thread: the stages, the searches, the smoothing, the
+alternatives, and every square, raster and leg they ask of a session, which is answered in that
+thread with no message between the two. A worker of the planner's own would have asked each of a
+plan's thousands of squares and legs across a thread boundary.
 
 - **What stays on the server's thread:** parsing the request, the rate limit, the preparation of
   the region (`prepare`, the survey and the corridor, which download and build), and in
