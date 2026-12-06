@@ -379,6 +379,70 @@ describe("panel model", () => {
     expect(P.routeParams(d, { risk: "reckless" }).fields).toEqual({});
   });
 
+  test("the air height is shown, sent when typed, and its absence is said", () => {
+    const d = {
+      speed: 2.5,
+      xteLimit: 30,
+      probability: 0.01,
+      draft: 0.9,
+      airHeight: 4,
+      airMargin: 0.5
+    };
+    const own = P.routeParams(d, {});
+    expect(own).toMatchObject({
+      airHeight: 4,
+      airMargin: 0.5,
+      overhead: "checked",
+      fields: {},
+      changed: false
+    });
+    expect(P.paramsText(own)).toBe(
+      "Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
+    expect(P.overheadNote(own)).toContain("clears 4.5 m");
+    expect(P.overheadNote(own)).toContain("air margin of 0.5 m");
+    // Typed: sent, and the clearance follows it.
+    const typed = P.routeParams(d, { air: "17,5" });
+    expect(typed.fields).toEqual({ airHeight: 17.5 });
+    expect(typed.changed).toBe(true);
+    expect(P.paramsText(typed)).toContain("Air height 17.5 m");
+    expect(P.overheadNote(typed)).toContain("clears 18 m");
+    // Typed as signalk-underkeel's own: sent, and not a change.
+    expect(P.routeParams(d, { air: "4" })).toMatchObject({
+      fields: { airHeight: 4 },
+      changed: false
+    });
+    for (const bad of ["0", "0.05", "101", "tall", "-3"]) {
+      const r = P.routeParams(d, { air: bad });
+      expect(r.errors).toEqual(["the air height must be 0.1 to 100 m"]);
+      expect(r.fields).toEqual({});
+    }
+    // No air height anywhere, from a signalk-underkeel that states its margin: nothing overhead
+    // is checked, and the row and the note say so.
+    const none = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01, airMargin: 0.5 }, {});
+    expect(none).toMatchObject({ overhead: "unchecked", fields: {} });
+    expect(none.airHeight).toBeUndefined();
+    expect(P.paramsText(none)).toBe(
+      "no air height, bridges not checked · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%"
+    );
+    expect(P.overheadNote(none)).toContain("bridges and overhead cables are not checked");
+    // One typed there is checked.
+    const given = P.routeParams(
+      { speed: 2.5, xteLimit: 30, probability: 0.01, airMargin: 0.5 },
+      { air: "3" }
+    );
+    expect(given).toMatchObject({ overhead: "checked", fields: { airHeight: 3 } });
+    // An earlier signalk-underkeel states neither: the panel claims nothing about bridges.
+    const old = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01, draft: 0.9 }, {});
+    expect(old.overhead).toBe("unknown");
+    expect(P.paramsText(old)).toBe("Draft 0.9 m · XTE 30 m · 4.9 kn · normal risk, under 1\u00a0%");
+    expect(P.overheadNote(old)).toContain("does not say what air height it plans with");
+    // With an air height typed there the margin is not known, and no clearance is named.
+    const oldTyped = P.routeParams({ speed: 2.5, xteLimit: 30, probability: 0.01 }, { air: "4" });
+    expect(oldTyped).toMatchObject({ overhead: "checked", fields: { airHeight: 4 } });
+    expect(P.overheadNote(oldTyped)).not.toMatch(/clears \d/);
+  });
+
   test("a number typed with a decimal comma or point is read, anything else refused", () => {
     expect([P.decimal("7,5"), P.decimal(" 7.5 "), P.decimal("30"), P.decimal(",5")]).toEqual([
       7.5, 7.5, 30, 0.5

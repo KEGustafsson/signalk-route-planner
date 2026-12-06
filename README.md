@@ -90,10 +90,14 @@ the trip: about half a minute on a Raspberry Pi 4 for 50 nm.
 
 A wait for the tide leaves at
 the earliest time every leg passes, and when no departure does, may also wait at an anchorage on
-the way. The row under it shows the draft (signalk-underkeel's, which is Signal K's
-`design.draft` unless set there) and the route check's cross-track limit, speed and accepted
+the way. The row under it shows the draft and the air height (signalk-underkeel's, which are
+Signal K's `design.draft` and `design.airHeight` unless set there) and the route check's
+cross-track limit, speed and accepted
 risk; **Change** sets them for the plan, the risk as low, normal or high (a tenth, once or five times
-signalk-underkeel's setting). Drag a waypoint of the planned route and the legs on either side of
+signalk-underkeel's setting). Under the air height field the panel gives the clearance a bridge
+or an overhead cable must have, the air height and signalk-underkeel's air margin together, and
+with no air height set it says that bridges and overhead cables are not checked. A draft or an
+air height typed in the panel holds for the plans asked until the panel is closed. Drag a waypoint of the planned route and the legs on either side of
 it are planned again. The panel keeps its choices in the browser. Freeboard finds the planner as
 the `routePlan` service of its `navigationSafety` services.
 
@@ -157,7 +161,10 @@ builds its whole region, with a corridor's work budget either way.
 
 `defaults` gives the settings a plan takes unless the request sets them: `speed` (m/s),
 `xteLimit` (m) and `probability` from the route check, and the boat's `draft` (m) while
-signalk-underkeel states one. `work` gives the plan's work budget and, once a plan of at least 100 000 work units has run, the
+signalk-underkeel states one. With a signalk-underkeel after 0.14.0 it also gives `airMargin`
+(m), the room kept above the air height under a bridge or an overhead cable, and the boat's
+`airHeight` (m) while signalk-underkeel states one; `airMargin` without `airHeight` means a
+plan whose request gives no `airHeight` is checked against no bridge or cable. `work` gives the plan's work budget and, once a plan of at least 100 000 work units has run, the
 work units a second this machine does and what the budget takes here (`unitsPerSecond`,
 `budgetSeconds`). The plugin's
 setting **Work budget per plan** sets the budget a plan has at least; a longer trip is given more,

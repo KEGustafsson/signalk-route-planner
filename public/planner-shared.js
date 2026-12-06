@@ -381,7 +381,9 @@
    * `risk` level. `fields` are the request fields of every value typed and of a risk level other
    * than normal; `changed` whether any of them differs from the defaults; `errors` the values out
    * of the planner's range, and a low or high risk level without the route check's probability
-   * to set it from, when the plan cannot be asked for.
+   * to set it from, when the plan cannot be asked for. `air` is the air height typed, in metres:
+   * `airHeight` is it, else the defaults', and `overhead` says what holds the plan to bridges and
+   * overhead cables (`overheadCheck`).
    */
   function routeParams(defaults, choice) {
     const d = defaults || {};
@@ -411,6 +413,12 @@
     } else if (!blank(c.draft)) {
       fields.draft = draft;
     }
+    const airHeight = blank(c.air) ? d.airHeight : decimal(c.air);
+    if (!blank(c.air) && !(isFinite(airHeight) && airHeight >= 0.1 && airHeight <= 100)) {
+      errors.push("the air height must be 0.1 to 100 m");
+    } else if (!blank(c.air)) {
+      fields.airHeight = airHeight;
+    }
     const level = c.risk === "low" || c.risk === "high" ? c.risk : "normal";
     const probability = isFinite(d.probability) ? riskLevels(d.probability)[level] : undefined;
     // Without it the server would plan at its own probability, the chosen level left unsaid.
@@ -421,6 +429,9 @@
     }
     return {
       draft: draft,
+      airHeight: airHeight,
+      airMargin: d.airMargin,
+      overhead: overheadCheck(airHeight, d.airMargin),
       xte: xte,
       speed: speed,
       level: level,
@@ -430,20 +441,67 @@
         fields.probability !== undefined ||
         (fields.xteLimit !== undefined && fields.xteLimit !== d.xteLimit) ||
         (fields.speed !== undefined && fields.speed !== d.speed) ||
-        (fields.draft !== undefined && fields.draft !== d.draft),
+        (fields.draft !== undefined && fields.draft !== d.draft) ||
+        (fields.airHeight !== undefined && fields.airHeight !== d.airHeight),
       errors: errors
     };
   }
 
   /**
-   * The closed parameter row: "Draft 0.9 m · XTE 30 m · 4.9 kn · normal risk, under 1 %", with
-   * "changed" when the plan's differ from the route check's.
+   * What holds a plan to bridges and overhead cables, from the air height it is asked with and
+   * the room signalk-underkeel says it keeps above one (`defaults.airMargin`):
+   * "checked" with an air height; "unchecked" with none from a signalk-underkeel that states its
+   * margin, which then checks no bridge or cable; "unknown" with none from one that states
+   * neither, an earlier version: it checks them if it has an air height, and does not say.
+   */
+  function overheadCheck(airHeight, airMargin) {
+    if (isFinite(airHeight)) {
+      return "checked";
+    }
+    return isFinite(airMargin) ? "unchecked" : "unknown";
+  }
+
+  /**
+   * The line under the air height field: the clearance a bridge or an overhead cable must give,
+   * or that none is checked and where to set the air height.
+   */
+  function overheadNote(params) {
+    const p = params || {};
+    if (p.overhead === "checked") {
+      return isFinite(p.airMargin)
+        ? "A bridge or an overhead cable is passed only where it clears " +
+            metresText(p.airHeight + p.airMargin) +
+            " at the highest water expected there: the air height and signalk-underkeel's air margin of " +
+            metresText(p.airMargin) +
+            ". Not every bridge and cable is charted."
+        : "A bridge or an overhead cable is passed only where it clears the air height and signalk-underkeel's air margin at the highest water expected there. Not every bridge and cable is charted.";
+    }
+    if (p.overhead === "unchecked") {
+      return "No air height is set: bridges and overhead cables are not checked. Type it here for this plan, or set it in Under-Keel Awareness's setup or as Signal K's design.airHeight.";
+    }
+    return "This signalk-underkeel does not say what air height it plans with: type it here to hold the plan to bridges and overhead cables.";
+  }
+
+  /** Metres to two decimals at most, without trailing zeros: "4.5 m". */
+  function metresText(m) {
+    return Number(m.toFixed(2)) + " m";
+  }
+
+  /**
+   * The closed parameter row: "Draft 0.9 m · Air height 4 m · XTE 30 m · 4.9 kn · normal risk,
+   * under 1 %", with "changed" when the plan's differ from the route check's. Without an air
+   * height from a signalk-underkeel that would state one, it says bridges are not checked.
    */
   function paramsText(params) {
     const p = params || {};
     const parts = [];
     if (isFinite(p.draft)) {
       parts.push("Draft " + Number(p.draft.toFixed(2)) + " m");
+    }
+    if (isFinite(p.airHeight)) {
+      parts.push("Air height " + metresText(p.airHeight));
+    } else if (p.overhead === "unchecked") {
+      parts.push("no air height, bridges not checked");
     }
     if (isFinite(p.xte)) {
       parts.push("XTE " + Number(p.xte.toFixed(1)) + " m");
@@ -523,6 +581,7 @@
     riskLevels: riskLevels,
     percent: percent,
     routeParams: routeParams,
+    overheadNote: overheadNote,
     decimal: decimal,
     paramsText: paramsText,
     offersFallback: offersFallback

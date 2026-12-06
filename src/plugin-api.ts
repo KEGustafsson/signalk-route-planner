@@ -58,6 +58,14 @@ export interface PlanDefaults {
   probability: number;
   /** m: the vessel's draft, as signalk-underkeel takes it, while it states one. */
   draft?: number;
+  /** m above the waterline: the vessel's air height, as signalk-underkeel takes it, while it states one. */
+  airHeight?: number;
+  /**
+   * m: the room signalk-underkeel keeps above the air height under a bridge or an overhead
+   * cable, from one that states it (after 0.14.0). With it and no `airHeight`, a plan whose request
+   * gives no air height is checked against no bridge or cable.
+   */
+  airMargin?: number;
 }
 
 /** `GET /status`'s `work`: the budget a plan gets at least, and the plans that measured the rate. */
@@ -391,7 +399,10 @@ export function apiFor(
         speed: d.speed,
         xteLimit: d.xteLimit,
         probability: d.probability,
-        ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft })
+        ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft }),
+        ...(d.airHeight !== undefined &&
+          Number.isFinite(d.airHeight) && { airHeight: d.airHeight }),
+        ...(d.airMargin !== undefined && Number.isFinite(d.airMargin) && { airMargin: d.airMargin })
       };
       return { state: "ready", provider: api.provider, work: workStatus(base(), rate), defaults };
     },

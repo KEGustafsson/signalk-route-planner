@@ -394,6 +394,7 @@ function paramsNow() {
   const risk = Object.keys(RISK).find((k) => $(RISK[k]).checked) ?? "normal";
   return P.routeParams(defaults, {
     draft: $("draft").value,
+    air: $("air").value,
     xte: $("xte").value,
     knots: $("knots").value,
     risk
@@ -407,6 +408,9 @@ function showParams() {
   $("paramsText").className = p.errors.length > 0 ? "fail" : "";
   if (defaults) {
     $("draft").placeholder = defaults.draft === undefined ? "" : String(defaults.draft);
+    $("air").placeholder = defaults.airHeight === undefined ? "" : String(defaults.airHeight);
+    $("airNote").textContent = P.overheadNote(p);
+    $("airNote").className = p.overhead === "unchecked" ? "unverified" : "";
     $("xte").placeholder = String(defaults.xteLimit);
     $("knots").placeholder = (defaults.speed / P.KNOT).toFixed(1);
     const l = P.riskLevels(defaults.probability);
@@ -417,7 +421,7 @@ function showParams() {
       P.percent(l.normal) +
       ", high: " +
       P.percent(l.high) +
-      "; blank fields take signalk-underkeel's settings, the draft Signal K's design.draft unless set there. A draft typed here holds until the panel is closed.";
+      "; blank fields take signalk-underkeel's settings, the draft and the air height Signal K's design.draft and design.airHeight unless set there. A draft or an air height typed here holds until the panel is closed.";
   }
 }
 
@@ -520,6 +524,7 @@ $("paramsToggle").addEventListener("click", () => {
 });
 $("paramsReset").addEventListener("click", () => {
   $("draft").value = "";
+  $("air").value = "";
   $("xte").value = "";
   $("knots").value = "";
   $("riskNormal").checked = true;
@@ -529,8 +534,8 @@ $("paramsReset").addEventListener("click", () => {
 restoreChoices();
 showTide();
 showParams();
-// The draft is not kept: a draft typed for one trip must not plan the next one unseen.
-for (const id of [...KEPT, "draft"]) {
+// The draft and the air height are not kept: one typed for a trip must not plan the next unseen.
+for (const id of [...KEPT, "draft", "air"]) {
   $(id).addEventListener("input", () => {
     showTide();
     showParams();

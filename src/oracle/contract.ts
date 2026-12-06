@@ -230,7 +230,10 @@ export interface PlanningApiV1 {
   coverage(): [number, number, number, number] | undefined;
   /**
    * The route check's settings, and the vessel's `draft` a session without one takes, from
-   * signalk-underkeel 0.8.0 while it knows one.
+   * signalk-underkeel 0.8.0 while it knows one. A signalk-underkeel after 0.14.0 also gives
+   * `airMargin`, the room it keeps above the air height under a bridge or an overhead cable, and
+   * the vessel's `airHeight` a session without one takes, while it knows one. A provider that
+   * states `airMargin` and no `airHeight` checks no bridge or cable for such a session.
    */
   defaults(): {
     speed: number;
@@ -238,6 +241,8 @@ export interface PlanningApiV1 {
     probability: number;
     planningBuffer: number;
     draft?: number;
+    airHeight?: number;
+    airMargin?: number;
   };
   session<T>(
     params: SessionParams,
