@@ -1052,10 +1052,12 @@ plan's thousands of squares and legs across a thread boundary.
 - **Same plan.** The thread runs `plan()` itself. The reply is the one the server's thread gives,
   route, statuses, stats and work (`offloaded.test.ts`; with both plugins' compiled code and a
   real worker, the two replies of a 9.2 km plan were equal byte for byte). The route offered is
-  still the one underkeel's route check proved (invariant 1). One difference is underkeel's:
-  a chart block compressed to over 256 kB that is not loaded reads as no coverage on the
-  server's thread until it has loaded, and the request thread reads it where a query reaches
-  it (underkeel's plan §6, "Blocks read on the spot").
+  still the one underkeel's route check proved (invariant 1). Two differences are underkeel's
+  (its plan §6). A session in the thread reads the water level as it stood when its turn came,
+  where on the server's thread a forecast fetched mid-session reaches the rest of it ("Frozen
+  at admission"). A chart block compressed to over 256 kB that is not loaded reads as no
+  coverage on the server's thread until it has loaded, and the request thread reads it where
+  a query reaches it, when the read succeeds ("Blocks read on the spot").
 - **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
   the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
   answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.

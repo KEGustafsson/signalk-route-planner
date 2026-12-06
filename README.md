@@ -48,11 +48,14 @@ box and leg queries in about two thirds of the time of 0.10.0, with the same ans
 
 With signalk-underkeel 0.14.0 or later a plan's search runs in underkeel's request thread, not
 on the Signal K server's own thread: the server keeps handling deltas and requests while a route
-is planned. The plan is the same, except where the search reaches a chart block not loaded yet
-(one compressed to over 256 kB): the server's thread reads no coverage there until the block
-has loaded, and the request thread reads the block. With an earlier signalk-underkeel, or with
-its **Run route work in a thread of its own** cleared, the search runs on the server's thread
-as before, as it does when underkeel's thread cannot take the plan.
+is planned. The request thread reads the water level as it stood when each of the plan's
+sessions took its turn; on the server's thread a forecast fetched mid-plan reaches the rest of
+the search. From the same level the plan is the same, except where the search reaches a chart
+block not loaded yet (one compressed to over 256 kB): the server's thread reads no coverage
+there until the block has loaded, and the request thread reads the block when it can. With an
+earlier signalk-underkeel, or with its **Run route work in a thread of its own** cleared, the
+search runs on the server's thread as before, as it does when underkeel's thread cannot take
+the plan.
 
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
