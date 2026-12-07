@@ -141,7 +141,8 @@ fairway there. A request with `narrows: false` turns this off.
 
 ## REST API
 
-Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users.
+Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users. `POST` bodies are
+JSON sent as `application/json`; any other type is answered 415.
 
 | Route           | Answer                                                                                        |
 | --------------- | --------------------------------------------------------------------------------------------- |

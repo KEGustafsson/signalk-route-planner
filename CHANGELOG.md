@@ -36,6 +36,8 @@ All notable changes to signalk-route-planner are documented here.
   trip's other end, one cut in a harbour part, and one on a route priced by risk or lines are
   not run; harbour and narrows parts are priced alike; a spliced route is drawn tight across
   the splice.
+- `POST /plan` and `POST /prepare` answer 415 to a body not sent as `application/json`: a web
+  page could send one as `text/plain` across sites with no CORS preflight.
 - A plan no longer asks the planning API a question it already asked at the same time window.
   The tide gate's fallback search, a harbour stage's fallback pass and the gate's plan leaving
   now answer from the verdicts the request's earlier searches met, so a tide-gated plan that

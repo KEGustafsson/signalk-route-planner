@@ -15,6 +15,7 @@ import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 const g = globalThis as unknown as Record<symbol, unknown>;
 const NOW = Date.parse("2026-12-07T07:00:00Z");
+const JSON_TYPE = { "content-type": "application/json" };
 const flush = () => new Promise((r) => setImmediate(r));
 
 /** A planning API whose sessions wait until their signal aborts; `signals` holds each one's. */
@@ -65,7 +66,7 @@ function mounted() {
         }
       });
     });
-    const req = { body, readableEnded: true, headers: {} } as unknown as Request;
+    const req = { body, readableEnded: true, headers: JSON_TYPE } as unknown as Request;
     void (routes.get("POST /v1/plan") as RequestHandler)(req, res, () => undefined);
     return { answered, close: () => (res as unknown as EventEmitter).emit("close") };
   };

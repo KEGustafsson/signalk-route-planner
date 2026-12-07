@@ -11,6 +11,11 @@ import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 const g = globalThis as unknown as Record<symbol, unknown>;
 const NOW = Date.parse("2026-11-18T07:00:00Z");
+const JSON_TYPE = { "content-type": "application/json" };
+
+/** A streamed request sent as JSON. */
+const streamed = (o?: ConstructorParameters<typeof PassThrough>[0]) =>
+  Object.assign(new PassThrough(o), { headers: JSON_TYPE });
 
 function fakeRouter() {
   const routes = new Map<string, RequestHandler>();
@@ -26,7 +31,7 @@ function fakeRouter() {
       return registrar;
     }
   };
-  const call = (method: string, path: string, body?: unknown) =>
+  const call = (method: string, path: string, body?: unknown, headers: object = JSON_TYPE) =>
     new Promise<{ code: number; body: unknown }>((resolve) => {
       const res = new EventEmitter() as unknown as Response & { code: number };
       Object.assign(res, {
@@ -40,7 +45,7 @@ function fakeRouter() {
           return res;
         }
       });
-      const req = { body, readableEnded: true, headers: {} } as unknown as Request;
+      const req = { body, readableEnded: true, headers } as unknown as Request;
       const h = routes.get(`${method} ${path}`) as RequestHandler;
       void h(req, res, () => undefined);
     });
@@ -251,9 +256,29 @@ describe("REST routes", () => {
     });
   });
 
+  test("a body not sent as application/json is refused 415, unread, on both routes", async () => {
+    g[PLANNING_API] = syntheticApi({ obstacles: [] });
+    const f = mount();
+    const trip = { from: at(0, 0), to: at(5000, 0) };
+    for (const path of ["/v1/plan", "/v1/prepare"]) {
+      for (const headers of [{}, { "content-type": "text/plain" }, { "content-type": "a/json" }]) {
+        const r = await f.call("POST", path, trip, headers);
+        expect({ path, headers, code: r.code }).toEqual({ path, headers, code: 415 });
+      }
+    }
+    // A charset or another case of the type is JSON still.
+    const typed = { "content-type": "Application/JSON; charset=utf-8" };
+    expect((await f.call("POST", "/v1/prepare", trip, typed)).code).toBe(200);
+    const req = Object.assign(new PassThrough(), { headers: { "content-type": "text/plain" } });
+    req.write("{}");
+    await expect(readJsonBody(req as unknown as Request)).rejects.toThrow(/application\/json/);
+    // Not read: what the client wrote is still in the stream.
+    expect(req.readableLength).toBe(2);
+  });
+
   test("an oversize streamed body is refused without closing the socket", async () => {
     // autoDestroy off: the stream would destroy itself once drained, whatever the handler does.
-    const req = new PassThrough({ autoDestroy: false });
+    const req = streamed({ autoDestroy: false });
     const read = readJsonBody(req as unknown as Request);
     req.write(Buffer.alloc(MAX_BODY_BYTES + 1, 32));
     req.end(Buffer.from("{}"));
@@ -263,7 +288,7 @@ describe("REST routes", () => {
   });
 
   test("a streamed body within the cap is parsed", async () => {
-    const req = new PassThrough();
+    const req = streamed();
     const read = readJsonBody(req as unknown as Request);
     req.end(Buffer.from('{"a":1}'));
     await expect(read).resolves.toEqual({ a: 1 });
