@@ -18,6 +18,9 @@ All notable changes to signalk-route-planner are documented here.
   timing that does not finish answers with its reason alone, never a route.
 - Waiting places and the detours to them are judged at the request's cross-track limit, not
   at signalk-underkeel's default.
+- A request's `boatRoutes: false` keeps to every line laid out for the draft, as documented; it
+  was validated and then dropped, so every plan kept to the boating routes. Every request field
+  now reaches the plan by one typed list, a compile error when a field is left out.
 
 ## [0.7.0] - 2026-12-07
 

@@ -55,6 +55,11 @@ export interface PlanInput {
   /** Keep to leading lines, fairway lines and own tracks (`search/prefer.ts`). */
   preferLines?: boolean;
   /**
+   * With `preferLines`, where the region has boating routes, keep to those, not to shipping
+   * fairways alone (`laid-out.ts`); absent, the plugin's (on).
+   */
+  boatRoutes?: boolean;
+  /**
    * Plan passages narrower than the corridor at the harbour corridor (`narrows.ts`); absent,
    * the plugin's (on).
    */

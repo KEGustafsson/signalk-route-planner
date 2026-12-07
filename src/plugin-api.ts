@@ -287,34 +287,54 @@ async function widened(
   return reply;
 }
 
+/** The request's fields `inputOf` sets itself: the ends, and those with a default here. */
+type SetHere = "from" | "to" | "departure" | "speed" | "accept";
+
+/**
+ * Every other field of a request, passed to the plan as it is. A field added to `PlanRequest`
+ * and not listed here, or listed and not a `PlanInput` field, is a compile error, so no request
+ * field is validated and then dropped (`boatRoutes` was, to 0.7.0).
+ */
+const PASSED: {
+  [K in Exclude<keyof PlanRequest, SetHere>]: K extends keyof PlanInput ? true : never;
+} = {
+  xteLimit: true,
+  probability: true,
+  draft: true,
+  airHeight: true,
+  fallback: true,
+  latestDeparture: true,
+  waitEnRoute: true,
+  waitPoints: true,
+  riskWeight: true,
+  riskBudget: true,
+  alternatives: true,
+  preferLines: true,
+  boatRoutes: true,
+  narrows: true,
+  shorter: true
+};
+
 /** The plan's input from a request, leaving at `started` unless it names a departure. */
-function inputOf(
+export function inputOf(
   req: PlanRequest,
   started: number,
   speed: number,
   accept: string[] | undefined
 ): PlanInput {
-  return {
+  const input: PlanInput = {
     from: req.from,
     to: req.to,
     departure: req.departure ?? started,
     speed: req.speed ?? speed,
-    xteLimit: req.xteLimit,
-    probability: req.probability,
-    draft: req.draft,
-    airHeight: req.airHeight,
-    accept: req.accept ?? accept,
-    fallback: req.fallback,
-    latestDeparture: req.latestDeparture,
-    waitEnRoute: req.waitEnRoute,
-    waitPoints: req.waitPoints,
-    riskWeight: req.riskWeight,
-    riskBudget: req.riskBudget,
-    alternatives: req.alternatives,
-    preferLines: req.preferLines,
-    narrows: req.narrows,
-    shorter: req.shorter
+    accept: req.accept ?? accept
   };
+  for (const key of Object.keys(PASSED) as (keyof typeof PASSED)[]) {
+    if (req[key] !== undefined) {
+      Object.assign(input, { [key]: req[key] });
+    }
+  }
+  return input;
 }
 
 /** A request taken up: its trip as parsed, the planning API to plan it on, the plugin's stop. */
