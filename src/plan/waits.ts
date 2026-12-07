@@ -31,6 +31,11 @@ export interface WaitInput extends GateInput {
   reach: number;
   /** The user's waiting points. */
   waitPoints?: readonly LonLat[];
+  /**
+   * The request's cross-track limit, metres: the places' boxes and the detour legs to them are
+   * judged in a session at it, as the route's own parts are proved at the request's corridor.
+   */
+  xteLimit?: number;
 }
 
 export interface Wait {
@@ -94,6 +99,7 @@ async function waitingPlaces(
     departure: horizon.start,
     until: horizon.end,
     speed: g.speed,
+    ...(g.xteLimit !== undefined && { xteLimit: g.xteLimit }),
     ...(g.probability !== undefined && { probability: g.probability }),
     ...(g.draft !== undefined && { draft: g.draft }),
     ...(g.airHeight !== undefined && { airHeight: g.airHeight })

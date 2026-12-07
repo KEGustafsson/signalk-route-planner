@@ -26,10 +26,14 @@ export interface GateInput {
   airHeight?: number;
 }
 
-/** The departure, or why there is none, with the planning API work the timing did. */
+/**
+ * The departure, or why there is none, with the planning API work the timing did. `stopped`:
+ * the timing did not finish (its work limit, or the planning API's error), so it found no
+ * departure without having looked at them all.
+ */
 export type Timed =
   | { ok: true; departure: number; gated: number[]; work: number }
-  | { ok: false; reason: string; work: number };
+  | { ok: false; reason: string; work: number; stopped?: true };
 
 export interface Leg {
   a: LonLat;
@@ -173,7 +177,7 @@ export async function timeDeparture(
   const horizon: Window = { start: g.departure, end: g.latest + trip + SLOT_MS };
   const windows = await passWindows(api, g, legs, horizon, ctx);
   if ("reason" in windows) {
-    return { ok: false, reason: windows.reason, work: windows.work };
+    return { ok: false, reason: windows.reason, work: windows.work, stopped: true };
   }
   const { gated: open, work } = windows;
   const gated = [...open.keys()];

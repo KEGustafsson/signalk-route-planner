@@ -2,6 +2,23 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- A plan at higher water is no longer refused where the same trip at lower water is offered a
+  route. The searches at the boat's own timing stopped after two reaches and answered "land,
+  shoals or obstacles close every way"; they now step the reach up to each route's length until
+  a route fits, the reach is the whole verdict window's, or the work is spent.
+- Allowing a wait for the tide no longer turns an offered route into a refusal. When the gate
+  finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
+  when it passes. A `latestDeparture` equal to the departure is planned as no wait.
+- The tide gate says why it timed nothing: a search for its route that reaches the work limit
+  answers that limit in `gate.reason`, one the planning API fails answers its error, and
+  timing that does not finish answers with its reason alone, never a route.
+- Waiting places and the detours to them are judged at the request's cross-track limit, not
+  at signalk-underkeel's default.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

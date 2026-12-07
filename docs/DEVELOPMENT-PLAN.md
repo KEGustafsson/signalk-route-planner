@@ -557,6 +557,19 @@ windows, at the lowest water in each.
    and the gated legs); else the refusal carries `gate.reason`, why no departure qualified: legs
    no state of the water level passes, or gated legs whose windows each pass but at no common
    departure.
+6. Decided (2026-12-07): when the timing finds no departure for the candidate (not when it
+   stopped for its work limit or an error), the plan runs once more without `latestDeparture`,
+   on the work left, as R3d plans it, and its route is offered with `gate.waitMinutes: 0` when it
+   passes as planned. The candidate is the fallback's route when the search over the whole
+   horizon found none, and the fallback crosses the shortest failing stretch, which may be a
+   shoal no water level opens rather than the bar open at the boat's own timing: a request that
+   allowed a 6 h wait was refused where the same request leaving now was offered a route.
+   Leaving now is the earliest departure the gate looks for. A `latestDeparture` equal to
+   `departure` waits for nothing and is planned as R3d plans a request without one.
+7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
+   answers with that limit in `gate.reason`, and one the planning API fails answers with its
+   error; timing that does not finish answers with its reason alone, never a route, as waiting
+   en route does (R3b). The reply said "close every way" with no `gate` before.
 
 The work of step 3 draws on what the search left of `maxWork`.
 
@@ -566,7 +579,9 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
 
 - **Where it may wait:** at points along the candidate route, outside its berth legs, where the
   planning API finds water with room to swing at anchor `ok` (verified and passing) at the
-  lowest water of the whole horizon, so any wait there is safe. Flags the request accepts for its
+  lowest water of the whole horizon, so any wait there is safe. The places and the detours to
+  them are judged at the request's corridor, the one its route parts are proved at (2026-12-07;
+  before, at the provider's default). Flags the request accepts for its
   legs never make a waiting place: a wait is in verified water or not at all. The spacing of the
   points tried and the room to swing are plan options (`waitSpacing`, `waitSwing` in
   `src/plan/options.ts`).
@@ -616,8 +631,14 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   keeps to its timing (`timing.holds: "trip"`). When it finds none, not for want of work, and some
   water it met could pass at another time, it runs again at a shorter reach near the straight
   distance. A route found there is kept only when it fits that reach, for which its windows hold;
-  else the search runs once more at a reach from that route's length, at most the verdict
-  window's (`timing.holds: "now"`: plan again before leaving later).
+  else the search runs again at that route's length, until a route fits its reach, the reach is
+  the verdict window's, or the work is spent (`timing.holds: "now"`: plan again before leaving
+  later). Decided (2026-12-07): the ladder of reaches has no count. It stopped after two reaches
+  and answered with the first search's refusal: on the review's two-gap chart the higher water
+  was refused "land, shoals or obstacles close every way" where 1 m less water was offered a
+  route (`__tests__/plan/now-monotonic.test.ts`). A wider reach only closes water, so no route
+  between a reach and the length of the route found there fits; stepping to the length never
+  steps past the least reach at which one does.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).
@@ -628,7 +649,8 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   water passes every square at least as well, and a tighter reach gives windows within a wider
   one's. Refused at the tightest, no route is passable now.
 - The proof stays the authority: every offered leg is the route check's at its own arrival
-  (invariant 1). A request with `latestDeparture` is timed by the gate (R3a) instead.
+  (invariant 1). A request with `latestDeparture` after its `departure` is timed by the gate
+  (R3a) instead.
 
 Waiting farther off the route than a detour is not planned: the plan is the route passable now,
 or a wait the request asks for.

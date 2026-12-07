@@ -16,9 +16,6 @@ const lengthOf = (points: readonly LonLat[]): number =>
 
 const AT_ITS_TIMING = "also at the water the boat meets on the way at its speed from the departure";
 
-/** Tighter reaches tried after the first: the first, then once more from the route found. */
-const NOW_PASSES = 2;
-
 interface Trip {
   from: LonLat;
   to: LonLat;
@@ -37,9 +34,11 @@ type Refused = Extract<Staged, { refusal: unknown }>;
  * however the boat keeps to its timing, and it passes wherever the trip-wide question did. When
  * it finds none, not for want of work, again at a reach near the straight distance: a route
  * found there is kept only when it is no longer than that reach, for which its windows hold, else
- * asked once more at its own length. A tighter reach gives each square a window within the
- * wider one's, so a route the wider search finds passes in the tighter one too: refused there,
- * none is passable now.
+ * asked again at its own length, until a route fits its reach, the reach is the trip's, or the
+ * work is spent (`tighter`). A tighter reach gives each square a window within the wider one's,
+ * so a route the wider search finds passes in the tighter one too: refused there, none is
+ * passable now. A request that may wait (`latestDeparture` after the departure) has the gate
+ * time its route instead; one whose latest departure is its departure waits for nothing.
  */
 export async function nowStages(
   st: Stage,
@@ -89,7 +88,7 @@ export async function nowStages(
   if (
     (!first.ok && first.refusal.reason === WORK_LIMIT) ||
     met.waterBound === 0 ||
-    input.latestDeparture !== undefined
+    mayWait(input)
   ) {
     return { found: first, holds: fallen ? "now" : "trip" };
   }
@@ -101,6 +100,10 @@ export async function nowStages(
   }
   return afterFallback(runWith(false, true), first, r);
 }
+
+/** Whether the trip may wait for the tide: a latest departure after its departure. */
+export const mayWait = (t: { departure: number; latestDeparture?: number }): boolean =>
+  t.latestDeparture !== undefined && t.latestDeparture > t.departure;
 
 /**
  * After a fallback route, the strict searches at the boat's own timing: their route if they find
@@ -134,7 +137,14 @@ function asRefused(found: Extract<Staged, { ok: true }>): Refused {
   };
 }
 
-/** The searches at reaches tighter than the trip's, after `first` found none. */
+/**
+ * The searches at reaches tighter than the trip's, after `first` found none. A route longer than
+ * its reach is asked again at its own length: a wider reach only closes water (each window holds
+ * the narrower one's), so no route between the two reaches fits, and stepping to the length
+ * never steps past the least reach a route fits. The ladder ends on a route that fits, a reach at
+ * the trip's (the first search's, which found none), a refusal, or the work spent (invariant 3:
+ * more water never ends it sooner except by the work limit).
+ */
 async function tighter(
   run: Run,
   first: Refused,
@@ -143,7 +153,7 @@ async function tighter(
   let reach = r.reach;
   let work = first.work;
   let squares = first.refusal.squares;
-  for (let k = 0; k < NOW_PASSES && reach < r.tripReach; k++) {
+  while (reach < r.tripReach) {
     const left = r.maxWork - work;
     if (left <= 0) {
       return { found: limited(first, work, squares), holds: "trip" };
@@ -169,10 +179,12 @@ async function tighter(
     if (length <= reach) {
       return { found: { ...again, work, squares }, holds: "now" };
     }
-    reach = Math.min(r.tripReach, length * 1.1);
+    reach = Math.min(r.tripReach, length);
   }
+  // Every route the tighter reaches found is longer than the trip's reach, where none passes.
+  const reason = `${first.refusal.reason}, ${AT_ITS_TIMING}`;
   return {
-    found: { ...first, refusal: { ...first.refusal, work, squares }, work },
+    found: { ...first, refusal: { ...first.refusal, reason, work, squares }, work },
     holds: "trip"
   };
 }

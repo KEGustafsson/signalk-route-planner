@@ -10,10 +10,9 @@ import type { CheckedLeg, Proof } from "./proof";
 import { berthsOf, joined, prove } from "./proof";
 import type { Part } from "./stages";
 import type { Staged } from "./stages";
-import { nowStages, retimed } from "./now";
-import { timeDeparture } from "./gate";
-import { scheduleWithWaits } from "./waits";
-import { listing, overBudget, reasonOf, refusal, routeRisk, withWork } from "./risk";
+import { mayWait, nowStages } from "./now";
+import { gated, passesAsPlanned } from "./gated";
+import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited } from "./attribution";
 import { withShorter } from "./shorter";
@@ -107,7 +106,7 @@ function offered(
 }
 
 /** One plan at `input.departure`, its verdicts holding for departures up to `latest`. */
-interface Planned {
+export interface Planned {
   reply: Reply;
   base: object;
   rule: PassRule;
@@ -207,176 +206,6 @@ async function proved(
   return { status: 200, body: await credited(api, input, signal, body, p.opts) };
 }
 
-/** True when a reply offers a route that passes as planned, with no leg left to the tide. */
-const passesAsPlanned = (r: Reply): boolean =>
-  r.status === 200 && (r.body as { fallback?: string }).fallback === undefined;
-
-/**
- * The tide gate (plan §4.3): the plan, or the fallback's route when none passes, timed to the
- * earliest departure up to `latestDeparture` at which the route check passes every leg.
- */
-async function gated(
-  api: PlanningApiV1,
-  input: PlanInput & { latestDeparture: number },
-  signal: AbortSignal,
-  now: number,
-  opts: PlanOptions,
-  first: Planned
-): Promise<Reply> {
-  // One budget for the whole request: the first search, the fallback's, and the timing.
-  let used = first.work;
-  let candidate = first.found;
-  // Held over the whole verdict window only when the strict search found it all.
-  const sure = candidate?.parts.every((p) => p.fallback === undefined) === true;
-  if (!candidate) {
-    const left = opts.maxWork - used;
-    if (left <= 0) {
-      return first.reply;
-    }
-    const again = await planAt(api, { ...input, fallback: true }, signal, now, {
-      ...opts,
-      maxWork: left
-    });
-    used += again.work;
-    candidate = again.found;
-  }
-  if (!candidate) {
-    return withWork(first.reply, used);
-  }
-  const g = { ...input, latest: input.latestDeparture };
-  const budget = Math.max(0, opts.maxWork - used);
-  const timed = await timeDeparture(api, g, candidate.parts, { rule: first.rule, signal, budget });
-  used += timed.work;
-  const note = (reason: string, total = used): Reply =>
-    withWork(
-      { ...first.reply, body: { ...(first.reply.body as object), gate: { reason } } },
-      total
-    );
-  if (!timed.ok) {
-    if (input.waitEnRoute !== true) {
-      return note(timed.reason);
-    }
-    return enRoute(api, input, signal, { opts, first, candidate, used, note, sure });
-  }
-  // Timed, the parts are held to the strict rule: no leg is left to the fallback.
-  const parts = candidate.parts.map(({ fallback: _, ...p }) => p);
-  const found = { ...candidate, parts };
-  const at = { ...input, departure: timed.departure };
-  const r = await proved(api, at, signal, { ...retimed(first, timed.departure, sure), found });
-  if (r.status !== 200) {
-    return note(`leaving at ${new Date(timed.departure).toISOString()}, ${reasonOf(r)}`);
-  }
-  const body = r.body as object;
-  return {
-    status: 200,
-    body: {
-      ...body,
-      // Every search and the timing, each counted once.
-      work: used,
-      departure: new Date(timed.departure).toISOString(),
-      gate: {
-        requested: new Date(input.departure).toISOString(),
-        departure: new Date(timed.departure).toISOString(),
-        waitMinutes: Math.round((timed.departure - input.departure) / 60_000),
-        legs: timed.gated
-      }
-    }
-  };
-}
-
-/** When no single departure passes: the plan that waits for the water on the way, if any. */
-async function enRoute(
-  api: PlanningApiV1,
-  input: PlanInput & { latestDeparture: number },
-  signal: AbortSignal,
-  w: {
-    opts: PlanOptions;
-    first: Planned;
-    candidate: Extract<Staged, { ok: true }>;
-    used: number;
-    note: (reason: string, used: number) => Reply;
-    /** Whether the search over the whole verdict window found the route. */
-    sure: boolean;
-  }
-): Promise<Reply> {
-  const { opts, first, candidate } = w;
-  const g = {
-    ...input,
-    latest: input.latestDeparture,
-    swing: opts.waitSwing,
-    spacing: opts.waitSpacing,
-    reach: opts.waitReach
-  };
-  const budget = Math.max(0, opts.maxWork - w.used);
-  const s = await scheduleWithWaits(api, g, candidate.parts, { rule: first.rule, signal, budget });
-  const used = w.used + s.work;
-  if (!s.ok && s.stopped === true) {
-    // Timing that did not finish answers with its reason alone, never a route.
-    return {
-      status: 422,
-      body: { ...first.base, reason: s.reason, gate: { reason: s.reason }, work: used }
-    };
-  }
-  if (!s.ok) {
-    return w.note(s.reason, used);
-  }
-  return waited(api, input, signal, {
-    first,
-    candidate,
-    used,
-    scheduled: s,
-    sure: w.sure,
-    note: (r) => w.note(r, used)
-  });
-}
-
-/** The plan that waits on the way: its parts proved, each from when the boat leaves for it. */
-async function waited(
-  api: PlanningApiV1,
-  input: PlanInput,
-  signal: AbortSignal,
-  w: {
-    first: Planned;
-    candidate: Extract<Staged, { ok: true }>;
-    used: number;
-    scheduled: Extract<Awaited<ReturnType<typeof scheduleWithWaits>>, { ok: true }>;
-    sure: boolean;
-    note: (reason: string) => Reply;
-  }
-): Promise<Reply> {
-  const { first, candidate, scheduled: s } = w;
-  const parts = s.parts.map(({ fallback: _, ...p }) => p);
-  const found = { ...candidate, parts };
-  const at = { ...input, departure: s.departure };
-  const r = await proved(api, at, signal, { ...retimed(first, s.departure, w.sure), found });
-  const iso = (t: number): string => new Date(t).toISOString();
-  if (r.status !== 200) {
-    return w.note(`leaving at ${iso(s.departure)} with its waits, ${reasonOf(r)}`);
-  }
-  const waits = s.waits.map((x) => ({
-    at: x.at,
-    place: x.place,
-    arrive: iso(x.arrive),
-    leave: iso(x.leave),
-    minutes: Math.round((x.leave - x.arrive) / 60_000)
-  }));
-  return {
-    status: 200,
-    body: {
-      ...(r.body as object),
-      work: w.used,
-      departure: iso(s.departure),
-      gate: {
-        requested: iso(input.departure),
-        departure: iso(s.departure),
-        waitMinutes: Math.round((s.departure - input.departure) / 60_000),
-        legs: s.gated,
-        waits
-      }
-    }
-  };
-}
-
 export async function plan(
   api: PlanningApiV1,
   input: PlanInput,
@@ -403,10 +232,11 @@ export async function plan(
   }
   const first = await planAt(api, input, signal, now, opts);
   const latest = input.latestDeparture;
-  if (latest === undefined || latest <= input.departure || passesAsPlanned(first.reply)) {
+  if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
     return input.shorter === true ? withShorter(api, input, signal, first) : first.reply;
   }
-  return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first);
+  const planner = { planAt, proved };
+  return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);
 }
 
 /**
