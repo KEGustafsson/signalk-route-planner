@@ -16,6 +16,7 @@ import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited, keptToLines } from "./attribution";
 import { withShorter } from "./shorter";
+import type { Met } from "./timing";
 
 /**
  * One plan (plan §4.1): the search in planning sessions (`stages.ts`), then the proof:
@@ -121,6 +122,8 @@ export interface Planned {
   /** The options the search ran with: the request's own weights and lines on the plan's. */
   opts: PlanOptions;
   params?: SessionParams;
+  /** The verdicts its first search met, for the request's later plans to answer from. */
+  met?: Met;
 }
 
 async function planAt(
@@ -128,7 +131,8 @@ async function planAt(
   input: PlanInput,
   signal: AbortSignal,
   now: number,
-  opts: PlanOptions
+  opts: PlanOptions,
+  reuse: readonly Met[] = []
 ): Promise<Planned> {
   const d = haversine(input.from, input.to);
   const window = Math.ceil(
@@ -151,7 +155,7 @@ async function planAt(
   const own = requestOptions(opts, input);
   const { riskWeight } = own;
   const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true };
-  const { found, holds } = await nowStages(st, input, window);
+  const { found, holds, met } = await nowStages(st, input, window, reuse);
   if ("error" in found) {
     return {
       reply: { status: found.status, body: { errors: [found.error] } },
@@ -177,10 +181,10 @@ async function planAt(
       ...(r.unverified > 0 && { unverifiedSquares: r.unverified }),
       work: found.work
     };
-    return { reply: { status: 422, body }, base, rule, work: found.work, opts: own };
+    return { reply: { status: 422, body }, base, rule, work: found.work, opts: own, met };
   }
   const reply = await proved(api, input, signal, { base, rule, found, opts: own });
-  return { reply, base, rule, found, work: found.work, opts: own, params };
+  return { reply, base, rule, found, work: found.work, opts: own, params, met };
 }
 
 /** The route check of `found` at `input.departure`, and the reply it makes. */

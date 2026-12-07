@@ -4,6 +4,7 @@ import type { Staged } from "./stages";
 import { stages } from "./stages";
 import { WORK_LIMIT } from "./search";
 import { joined } from "./proof";
+import type { Met } from "./timing";
 import { newMet, timedApi } from "./timing";
 
 type Stage = Parameters<typeof stages>[0];
@@ -39,12 +40,16 @@ type Refused = Extract<Staged, { refusal: unknown }>;
  * so a route the wider search finds passes in the tighter one too: refused there, none is
  * passable now. A request that may wait (`latestDeparture` after the departure) has the gate
  * time its route instead; one whose latest departure is its departure waits for nothing.
+ *
+ * `reuse` is what earlier searches of the same request met, answered from as `timing.ts`
+ * `reusable` allows; the verdicts the first search met are returned as `met`, for later ones.
  */
 export async function nowStages(
   st: Stage,
   input: Trip,
-  window: number
-): Promise<{ found: Staged; holds: Holds }> {
+  window: number,
+  reuse: readonly Met[] = []
+): Promise<{ found: Staged; holds: Holds; met: Met }> {
   const timing = {
     from: input.from,
     to: input.to,
@@ -53,35 +58,34 @@ export async function nowStages(
     speed: input.speed,
     slack: st.opts.timingSlack
   };
-  // The first search's verdicts no water changes serve the tighter ones as they are.
-  const met = newMet();
-  const runWith =
-    (record: boolean, strict = false): Run =>
-    (reach, maxWork) =>
-      stages(
-        {
-          ...st,
-          // The searches at the boat's own timing look for a route that passes, never a fallback.
-          ...(strict && { fallback: false }),
-          api: record
-            ? timedApi(st.api, { ...timing, reach }, met)
-            : timedApi(st.api, { ...timing, reach }, undefined, met),
-          opts: { ...st.opts, maxWork }
-        },
-        input.from,
-        input.to,
-        input.xteLimit
-      );
+  // Each search answers from what it and the searches before it met, and records what it meets:
+  // its stages ask again what an earlier stage's session asked (a harbour stage's fallback pass
+  // the strict one's squares).
+  const known: Met[] = [...reuse];
+  const search = (met: Met, strict: boolean, reach: number, maxWork: number): Promise<Staged> => {
+    const api = timedApi(st.api, { ...timing, reach }, met, [met, ...known]);
+    known.push(met);
+    return stages(
+      // The searches at the boat's own timing look for a route that passes, never a fallback.
+      { ...st, ...(strict && { fallback: false }), api, opts: { ...st.opts, maxWork } },
+      input.from,
+      input.to,
+      input.xteLimit
+    );
+  };
+  const strictRun: Run = (reach, maxWork) => search(newMet(), true, reach, maxWork);
   const tripReach = (window / 1000) * input.speed;
-  const first = await runWith(true)(tripReach, st.opts.maxWork);
+  const met = newMet();
+  const first = await search(met, false, tripReach, st.opts.maxWork);
+  const ladder = async (p: Promise<{ found: Staged; holds: Holds }>) => ({ ...(await p), met });
   if ("error" in first) {
-    return { found: first, holds: "trip" };
+    return { found: first, holds: "trip", met };
   }
   // A fallback route holds nowhere in the window for certain: the last resort, after the
   // searches at the boat's own timing.
   const fallen = first.ok && first.parts.some((p) => p.fallback !== undefined);
   if (first.ok && !fallen) {
-    return { found: first, holds: "trip" };
+    return { found: first, holds: "trip", met };
   }
   // Asked again only when some water it met could pass at another time: land stays land. A
   // request that may wait for the tide has the gate time it instead (plan §4.3, R3a).
@@ -90,15 +94,15 @@ export async function nowStages(
     met.waterBound === 0 ||
     mayWait(input)
   ) {
-    return { found: first, holds: fallen ? "now" : "trip" };
+    return { found: first, holds: fallen ? "now" : "trip", met };
   }
   const d = haversine(input.from, input.to);
   const reach = Math.max(st.opts.nowReach * d, d + 2 * st.opts.accessMetres);
   const r = { reach, tripReach, maxWork: st.opts.maxWork };
   if (!first.ok) {
-    return tighter(runWith(false, true), first, r);
+    return ladder(tighter(strictRun, first, r));
   }
-  return afterFallback(runWith(false, true), first, r);
+  return ladder(afterFallback(strictRun, first, r));
 }
 
 /** Whether the trip may wait for the tide: a latest departure after its departure. */

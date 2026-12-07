@@ -36,6 +36,10 @@ All notable changes to signalk-route-planner are documented here.
   trip's other end, one cut in a harbour part, and one on a route priced by risk or lines are
   not run; harbour and narrows parts are priced alike; a spliced route is drawn tight across
   the splice.
+- A plan no longer asks the planning API a question it already asked at the same time window.
+  The tide gate's fallback search, a harbour stage's fallback pass and the gate's plan leaving
+  now answer from the verdicts the request's earlier searches met, so a tide-gated plan that
+  falls back to leaving now stays within its work.
 - The shorter route (`shorter: true`) runs on the work the plan left, and its work counts in
   the reply's `work`; it ran on a second full budget the reply did not count.
 - A trip that starts near the charted lines and ends at a quay the search cannot join runs the

@@ -4,6 +4,7 @@ import { plan } from "../../src/plan/plan";
 import { NO_WAY, WORK_LIMIT } from "../../src/plan/search";
 import type { Staged } from "../../src/plan/stages";
 import { WORK } from "../../src/plan/gate";
+import { newMet } from "../../src/plan/timing";
 import { scheduleWithWaits } from "../../src/plan/waits";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -61,8 +62,8 @@ describe("the gate names why it timed nothing", () => {
 
   test("the fallback's search for a route to time, cut short, answers the work limit with gate.reason", async () => {
     staged
-      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip" })
-      .mockResolvedValueOnce({ found: refused(WORK_LIMIT, 600), holds: "trip" });
+      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: newMet() })
+      .mockResolvedValueOnce({ found: refused(WORK_LIMIT, 600), holds: "trip", met: newMet() });
     const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
     expect(r.status).toBe(422);
     expect((r.body as Body).gate?.reason).toBe(WORK_LIMIT);
@@ -70,14 +71,18 @@ describe("the gate names why it timed nothing", () => {
 
   test("the fallback's search failing answers the planning API's error", async () => {
     staged
-      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip" })
-      .mockResolvedValueOnce({ found: { ok: false, status: 503, error: "gone" }, holds: "trip" });
+      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: newMet() })
+      .mockResolvedValueOnce({
+        found: { ok: false, status: 503, error: "gone" },
+        holds: "trip",
+        met: newMet()
+      });
     const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
     expect(r).toEqual({ status: 503, body: { errors: ["gone"] } });
   });
 
   test("with no work left for it, the work limit with gate.reason", async () => {
-    staged.mockResolvedValueOnce({ found: refused(NO_WAY, MAX), holds: "trip" });
+    staged.mockResolvedValueOnce({ found: refused(NO_WAY, MAX), holds: "trip", met: newMet() });
     const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
     expect((r.body as Body).gate?.reason).toBe(WORK_LIMIT);
   });
@@ -91,13 +96,40 @@ describe("the gate names why it timed nothing", () => {
       work: MAX - 1,
       squares: 1
     };
-    staged.mockResolvedValueOnce({ found: route, holds: "now" });
+    staged.mockResolvedValueOnce({ found: route, holds: "now", met: newMet() });
     const r = await plan(syntheticApi(chart), { ...input, fallback: true }, NEVER, NOW, opts);
     expect(r.status).toBe(422);
     const body = r.body as Body;
     expect(body.route).toBeUndefined();
     expect(body.reason).toBe(WORK);
     expect(body.gate?.reason).toBe(WORK);
+  });
+});
+
+describe("the gate's later searches answer from the earlier ones' verdicts", () => {
+  beforeEach(() => staged.mockReset());
+
+  test("the fallback's from the first's, leaving now from both", async () => {
+    const [first, fallback, leaving] = [newMet(), newMet(), newMet()];
+    const route: Staged = {
+      ok: true,
+      parts: [{ kind: "route", coordinates: [at(0, 0), at(5000, 0)], fallback: NO_WAY }],
+      direct: { ...direct, flags: [] },
+      work: 400,
+      squares: 1
+    };
+    staged
+      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: first })
+      .mockResolvedValueOnce({ found: route, holds: "now", met: fallback })
+      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: leaving });
+    // The bar never opens: the timing finds no departure, and the plan leaving now runs.
+    await plan(syntheticApi(chart), input, NEVER, NOW, opts);
+    const reused = staged.mock.calls.map((c) => c[3]);
+    expect(reused).toHaveLength(3);
+    expect(reused[0]).toEqual([]);
+    expect(reused[1]?.[0]).toBe(first);
+    expect(reused[2]?.[0]).toBe(first);
+    expect(reused[2]?.[1]).toBe(fallback);
   });
 });
 

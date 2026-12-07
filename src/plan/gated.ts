@@ -7,6 +7,7 @@ import type { Planned, PlanInput } from "./plan";
 import { reasonOf, withWork } from "./risk";
 import { WORK_LIMIT } from "./search";
 import type { Staged } from "./stages";
+import type { Met } from "./timing";
 import { scheduleWithWaits } from "./waits";
 
 /**
@@ -24,7 +25,8 @@ export interface Planner {
     input: PlanInput,
     signal: AbortSignal,
     now: number,
-    opts: PlanOptions
+    opts: PlanOptions,
+    reuse?: readonly Met[]
   ): Promise<Planned>;
   proved(
     api: PlanningApiV1,
@@ -43,7 +45,11 @@ interface Gate {
   opts: PlanOptions;
   first: Planned;
   planner: Planner;
+  /** The verdicts the request's searches met so far, for the next to answer from. */
+  known: Met[];
 }
+
+const metBy = (p: Planned): Met[] => (p.met ? [p.met] : []);
 
 /**
  * The route the gate times: the plan's, or the fallback's when none passed, on the work left,
@@ -61,10 +67,16 @@ async function toTime(
   if (left <= 0) {
     return note(WORK_LIMIT, first.work);
   }
-  const again = await c.planner.planAt(c.api, { ...c.input, fallback: true }, c.signal, c.now, {
-    ...opts,
-    maxWork: left
-  });
+  // The fallback's search asks the first one's questions at its windows: answered from its verdicts.
+  const again = await c.planner.planAt(
+    c.api,
+    { ...c.input, fallback: true },
+    c.signal,
+    c.now,
+    { ...opts, maxWork: left },
+    c.known
+  );
+  c.known.push(...metBy(again));
   const used = first.work + again.work;
   if (again.reply.status !== 200 && again.reply.status !== 422) {
     return again.reply;
@@ -90,7 +102,7 @@ export async function gated(
   first: Planned,
   planner: Planner
 ): Promise<Reply> {
-  const c: Gate = { api, input, signal, now, opts, first, planner };
+  const c: Gate = { api, input, signal, now, opts, first, planner, known: metBy(first) };
   // Held over the whole verdict window only when the strict search found it all.
   const sure = first.found?.parts.every((p) => p.fallback === undefined) === true;
   const note = (reason: string, total: number): Reply =>
@@ -171,7 +183,16 @@ async function leavingNow(
     return w.note(reason);
   }
   const { latestDeparture: _, waitEnRoute: _w, waitPoints: _p, ...leaving } = c.input;
-  const p = await c.planner.planAt(c.api, leaving, c.signal, c.now, { ...c.opts, maxWork: left });
+  // Leaving now asks each question at a window within the first search's (an earlier latest
+  // departure): answered from the verdicts that hold there (`timing.ts` `reusable`).
+  const p = await c.planner.planAt(
+    c.api,
+    leaving,
+    c.signal,
+    c.now,
+    { ...c.opts, maxWork: left },
+    c.known
+  );
   const work = w.used + p.work;
   if (!passesAsPlanned(p.reply)) {
     return withWork(w.note(reason), work);

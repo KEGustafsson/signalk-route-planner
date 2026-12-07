@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { plan } from "../../src/plan/plan";
-import { arrivalWindow } from "../../src/plan/timing";
+import type { Session, Verdict, Window } from "../../src/oracle/contract";
+import { arrivalWindow, newMet, reusable, timedSession, waterBound } from "../../src/plan/timing";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -193,6 +194,82 @@ describe("arrival windows", () => {
         }
       ),
       { numRuns: 1000 }
+    );
+    expect(bad).toEqual([]);
+  });
+});
+
+describe("verdicts a later search of the request answers from", () => {
+  const timing = {
+    from: at(0, 0),
+    to: at(5000, 0),
+    departure: NOW,
+    latest: NOW + 6 * 60 * MIN,
+    speed: 2,
+    reach: 6000,
+    slack: 0,
+    whole: { start: NOW, end: NOW + 8 * 60 * MIN }
+  };
+  const dry: Verdict = { status: "fail", risk: 1, flags: [] };
+  const deep: Verdict = { status: "ok", risk: 0, flags: [] };
+  /** A session that answers `v` and lists the windows it was asked at. */
+  function asking(v: Verdict): { s: Session; asked: Window[] } {
+    const asked: Window[] = [];
+    const s = {
+      halfWidth: 20,
+      box: (_sw: unknown, _ne: unknown, w: Window) => (asked.push(w), v),
+      segment: (_a: unknown, _b: unknown, w: Window) => (asked.push(w), v),
+      work: () => asked.length,
+      pause: () => Promise.resolve()
+    } as unknown as Session;
+    return { s, asked };
+  }
+  const sw = at(2000, -10);
+  const ne = at(2000, 10);
+
+  test("at the same windows, every verdict is the one met: water that fails is not asked again", () => {
+    const { s, asked } = asking(dry);
+    const met = newMet();
+    timedSession(s, timing, met).box(sw, ne);
+    expect(timedSession(s, timing, undefined, [met]).box(sw, ne)).toEqual(dry);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("at an earlier latest departure, water that passed is not asked again, water that failed is", () => {
+    const leaving = { ...timing, latest: NOW };
+    for (const [v, asks] of [
+      [deep, 1],
+      [dry, 2]
+    ] as const) {
+      const { s, asked } = asking(v);
+      const met = newMet();
+      timedSession(s, timing, met).segment(sw, ne);
+      timedSession(s, leaving, undefined, [met]).segment(sw, ne);
+      expect({ v: v.status, asks: asked.length }).toEqual({ v: v.status, asks });
+    }
+  });
+
+  test("property: a verdict answers a window only when it was met at that window, or within it and no water changes it", () => {
+    const verdict = fc.record({
+      status: fc.constantFrom("ok", "marginal", "fail", "unverified") as fc.Arbitrary<
+        Verdict["status"]
+      >,
+      risk: fc.constantFrom(0, 0.3, 1),
+      flags: fc.subarray(["UNASSESSED", "LAND", "AIR_DRAFT", "NO_COVERAGE"])
+    });
+    const window = fc
+      .tuple(fc.integer({ min: 0, max: 100 }), fc.integer({ min: 0, max: 100 }))
+      .map(([a, b]) => ({ start: NOW + Math.min(a, b) * MIN, end: NOW + Math.max(a, b) * MIN }));
+    const bad: unknown[] = [];
+    fc.assert(
+      fc.property(verdict, window, window, (v, was, w) => {
+        const same = was.start === w.start && was.end === w.end;
+        const within = was.start <= w.start && w.end <= was.end;
+        if (reusable({ v, w: was }, w) !== (same || (within && !waterBound(v)))) {
+          bad.push([v, was, w]);
+        }
+      }),
+      { numRuns: 2000 }
     );
     expect(bad).toEqual([]);
   });

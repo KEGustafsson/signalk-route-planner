@@ -716,6 +716,18 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
 - The later searches ask again only about water: a verdict no water level changes (passing water,
   land, no chart, a closed area) is the first search's, since water that passes over a window
   passes over any part of it.
+- Decided (2026-12-07): one request asks each question once. Every search of a request records
+  each box and leg verdict with the window it asked at, and every later search of the request,
+  its own later stages included, answers from it: at the same window (same corridor, same
+  timing) any verdict, the same one signalk-underkeel would give; at a window within it, only a
+  verdict no water level changes (`reusable` in `src/plan/timing.ts`). The gate's fallback
+  search asks the first search's windows, and its plan leaving now (R3a step 6) windows within
+  them. Before, the fallback search asked the first search's questions again, a harbour stage's
+  fallback pass its strict pass's squares, and the plan leaving now every question again: with
+  step 6 added, the Miami Meloy Channel trial took 6.32 M work against its 4 M budget (3.31 M in
+  0.7.0, without step 6) and now takes 3.84 M. A
+  verdict reused across reaches is now checked against the window it was met at: before, a box
+  past a tighter reach was answered with the wider reach's verdict over a shorter window.
 - Monotonic: each window depends on the geometry and timing alone, never on the water, so more
   water passes every square at least as well, and a tighter reach gives windows within a wider
   one's. Refused at the tightest, no route is passable now.
