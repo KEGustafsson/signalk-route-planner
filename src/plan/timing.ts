@@ -62,10 +62,17 @@ export function arrivalWindow(t: Timing, sw: LonLat, ne: LonLat, margin: number)
     // No route within the reach passes here: the trip's own question, as before.
     return t.whole;
   }
-  return {
+  const w = {
     start: Math.max(t.whole.start, Math.floor(start / MINUTE) * MINUTE),
     end: Math.min(t.whole.end, Math.ceil(end / MINUTE) * MINUTE)
   };
+  // Clamped to the session's window, a box the boat reaches only after it ends (a short trip at
+  // a low speed) gave a reversed window, which signalk-underkeel refuses (2026-12-07): the
+  // session's whole window, as for a box beyond the reach.
+  if (!(Number.isFinite(w.start) && Number.isFinite(w.end) && w.start <= w.end)) {
+    return t.whole;
+  }
+  return w;
 }
 
 const boundsOf = (a: LonLat, b: LonLat): [LonLat, LonLat] => [

@@ -226,9 +226,11 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     tried with the fallback (decision, 2026-12-07): one at a time, a fallback way across a bar to
     the nearest handover stood where the next was reached round the bar's end and passed. When
     no handover is reached, not for want of work, a request with `fallback` gets the whole trip
-    from the main search, at the first search's corridor with narrows and the lines' way, no
-    harbour stage, on the work left; a harbour stage that reached its work limit refuses the plan
-    with it, as every search does (invariant 5). The main search then runs between the handover points, and every
+    at the request's corridor, no harbour stage, on the work left; a harbour stage that reached
+    its work limit refuses the plan with it, as every search does (invariant 5). The review
+    proposed the whole trip at the harbour corridor the first search used; on the Miami Beach
+    Marina trial its fallback search queried every 10 m square of the region, 35 M work against
+    6 M, so it stays at the request's corridor (2026-12-07). The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from
@@ -689,7 +691,10 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   the start to it takes, and no later than the latest departure plus the reach less the straight
   line from the point to the destination. String pulling only shortens a route, so every point of
   the pulled route keeps to the same bounds. A square or leg is asked about that window alone,
-  widened for a boat somewhat faster or slower (`timingSlack`), within the session's.
+  widened for a boat somewhat faster or slower (`timingSlack`), within the session's. Where that
+  clamp leaves no window (a short trip at a low speed, a box reached only after the session's
+  window ends), the session's whole window is asked: a reversed one, which signalk-underkeel
+  refuses, was asked (2026-12-07).
 - The window lies within the trip's, so the water there is never lower: a square the trip-wide
   question passed passes, and a bar the tide covers while the boat crosses it passes too, though
   it dries later in the window.

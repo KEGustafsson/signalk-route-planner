@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { plan } from "../../src/plan/plan";
 import { arrivalWindow } from "../../src/plan/timing";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -148,5 +149,51 @@ describe("arrival windows", () => {
   test("a square past the reach is asked about the whole window, as before", () => {
     const w = arrivalWindow(timing, at(2500, 3000), at(2600, 3100), 0);
     expect(w).toEqual(timing.whole);
+  });
+  test("a square the boat reaches only after the session's window ends: the whole window, never a reversed one", () => {
+    // 600 m out at 0.3 m/s: 2000 s, past a session window of 10 minutes.
+    const short = {
+      ...timing,
+      to: at(650, 0),
+      speed: 0.3,
+      reach: 700,
+      whole: { start: NOW, end: NOW + 10 * MIN }
+    };
+    expect(arrivalWindow(short, at(600, -10), at(600, 10), 0)).toEqual(short.whole);
+  });
+
+  test("property: every window is finite, in order and within the session's", () => {
+    const bad: unknown[] = [];
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 10, max: 20_000 }),
+        fc.double({ min: 0.05, max: 15, noNaN: true }),
+        fc.double({ min: 0, max: 0.5, noNaN: true }),
+        fc.integer({ min: 1, max: 24 * 60 }),
+        fc.tuple(fc.integer({ min: -2000, max: 22_000 }), fc.integer({ min: -2000, max: 2000 })),
+        (trip, speed, slack, minutes, [x, y]) => {
+          const t = {
+            ...timing,
+            to: at(trip, 0),
+            speed,
+            slack,
+            reach: trip * 1.2,
+            whole: { start: NOW, end: NOW + minutes * MIN }
+          };
+          const w = arrivalWindow(t, at(x, y), at(x + 10, y + 10), 0);
+          const ok =
+            Number.isFinite(w.start) &&
+            Number.isFinite(w.end) &&
+            w.start <= w.end &&
+            w.start >= t.whole.start &&
+            w.end <= t.whole.end;
+          if (!ok) {
+            bad.push([trip, speed, slack, minutes, x, y, w]);
+          }
+        }
+      ),
+      { numRuns: 1000 }
+    );
+    expect(bad).toEqual([]);
   });
 });

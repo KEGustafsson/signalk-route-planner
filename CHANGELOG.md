@@ -26,8 +26,10 @@ All notable changes to signalk-route-planner are documented here.
   the fallback. A fallback route's legs that a harbour part takes over are marked with it, so
   the plan offers the fallback route asked for instead of refusing it for a failing leg.
 - A harbour stage that reaches the work limit refuses the plan with it; it was answered with a
-  whole-trip fallback route. The whole-trip fallback after a harbour stage with no way out runs
-  at the first search's corridor, with narrows and the lines' way.
+  whole-trip fallback route.
+- A plan no longer asks the planning API about a reversed time window: a short trip at a low
+  speed asked one for a box the boat reaches only after the session's window ends, which
+  signalk-underkeel now refuses.
 - A second look at a route's ends no longer refuses the plan: a look that runs out of work or
   finds no way is dropped and the route stands. The passes that draw a route tighter keep 15 %
   of the work (`optionalShare`) for the second look and the shorter route. A look from the
