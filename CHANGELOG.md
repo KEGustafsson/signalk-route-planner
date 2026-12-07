@@ -40,6 +40,17 @@ All notable changes to signalk-route-planner are documented here.
   harbour stage: its way stands when it passes and is shorter than the way along the lines.
   With the lines' way in hand no fallback search runs; a search bounded by a route in hand that
   finds none shorter says so instead of searching for a fallback.
+- The shorter route's way joins two lines where they cross only where the lines give no way
+  otherwise, as the plan's own way along the lines does. 0.7.0 said a way the lines gave before
+  stays as it was; for the shorter route it did not: it turned at every crossing.
+- An end is joined to the nearest point of each line near it, four lines at most: the four
+  nearest points could all lie on one line and hide a line beyond it that passes.
+- The way along the lines closes every failing leg of a way each round, with no limit of 40
+  rounds: beside a line that fails on many legs, a line that passes is found.
+- A route along the charted lines that the plan took without `preferLines` credits the FTIA's
+  lines it keeps to in `attributions`.
+- The corridor of a long trip is found for the vessel's draft when the request gives none, as
+  the plan's sessions are, not for 2 m.
 - A search bounded by a route in hand no longer misses a shorter way that its cheapest
   arrivals hid under weights or a step: it searches again by length alone.
 - The band refinement no longer returns a route through a point its search had settled as

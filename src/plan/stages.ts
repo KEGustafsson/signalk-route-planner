@@ -39,7 +39,15 @@ export interface Part {
 }
 
 export type Staged =
-  | { ok: true; parts: Part[]; direct: Verdict; work: number; squares: number }
+  | {
+      ok: true;
+      parts: Part[];
+      direct: Verdict;
+      work: number;
+      squares: number;
+      /** Some of the route is the fairway stage's way along the charted lines (`credited`). */
+      alongLines?: true;
+    }
   | { ok: false; refusal: Extract<SearchOutcome, { ok: false }>; direct: Verdict; work: number }
   | { ok: false; status: number; error: string };
 
@@ -71,6 +79,10 @@ export const budgetOf = (opts: PlanOptions): Budget => ({
   maxWork: opts.maxWork,
   reserve: Math.max(0, Math.min(1, opts.optionalShare)) * opts.maxWork
 });
+
+/** `alongLines` of `o`, for a result built from it. */
+const lined = (o: { alongLines?: true }): { alongLines?: true } =>
+  o.alongLines ? { alongLines: true } : {};
 
 /** The parts of a main search's route: its narrows and the rest, or one route part. */
 const mainParts = (o: MainFound, xteLimit?: number): Part[] => o.parts ?? [routePart(o, xteLimit)];
@@ -233,6 +245,7 @@ async function lastResort(
     ok: true,
     parts: mainParts(o, xteLimit),
     direct: refused.direct,
+    ...lined(o),
     work: refused.work + o.work,
     // Every stage's squares: the first search's, the harbour stages' and this one's.
     squares: refused.refusal.squares + o.squares
@@ -287,6 +300,7 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
       ok: true,
       parts: mainParts(o, xteLimit),
       direct: o.direct,
+      ...lined(o),
       work: o.work,
       squares: o.squares
     };
@@ -303,6 +317,7 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
     ok: true,
     parts: mainParts(lines as MainFound, xteLimit),
     direct: o.direct,
+    alongLines: true,
     work,
     squares: (lines as MainFound).squares
   });
@@ -388,5 +403,12 @@ async function between(
   }
   work += easedParts.value.work;
   const { parts } = easedParts.value;
-  return { ok: true, parts, direct: o.direct, work, squares: h.squares + inner.value.squares };
+  return {
+    ok: true,
+    parts,
+    direct: o.direct,
+    ...lined(inner.value),
+    work,
+    squares: h.squares + inner.value.squares
+  };
 }

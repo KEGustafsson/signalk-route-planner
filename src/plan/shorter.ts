@@ -9,7 +9,7 @@ import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
 import { joined, prove } from "./proof";
-import { credited } from "./attribution";
+import { credited, keptToLines } from "./attribution";
 import type { Attribution } from "./attribution";
 import { overBudget, routeRisk, strictFails } from "./risk";
 import type { Part } from "./stages";
@@ -170,7 +170,7 @@ async function provedShorter(
   const status = order[Math.max(...legs.map((l) => order.indexOf(l.status)))] ?? "fail";
   const route = { type: "LineString" as const, coordinates: joined(parts) };
   // It runs along the charted lines, so the lines it keeps to are credited as such.
-  const lined = { ...opts, preferLines: true, preferWeight: Math.max(opts.preferWeight, 1) };
+  const lined = keptToLines(opts);
   const { attributions } = await credited(api, c.proof, signal, { route, check: { legs } }, lined);
   return {
     route,

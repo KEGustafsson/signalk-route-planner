@@ -122,6 +122,30 @@ export function lookFrom(path: readonly LonLat[], end: "start" | "end"): LonLat 
 const harbourAtCut = (again: readonly Part[], end: "start" | "end"): boolean =>
   (end === "end" ? again[0] : again[again.length - 1])?.kind === "harbour";
 
+type Ease = (
+  parts: Part[],
+  at: LonLat,
+  maxWork: number
+) => Promise<SessionResult<{ parts: Part[]; work: number }>>;
+
+/**
+ * `parts` with a look's `again` spliced in at `at` when it costs less (`spliced`), drawn tight
+ * across `at` by `ease` on at most `maxWork`; `taken` whether it was spliced in.
+ */
+async function splicedIn(
+  parts: Part[],
+  again: Part[],
+  at: LonLat,
+  how: { end: "start" | "end"; narrow: number; entry?: number; ease?: Ease; maxWork: number }
+): Promise<SessionResult<{ parts: Part[]; work: number; taken: boolean }>> {
+  const candidate = spliced(parts, again, at, how.end, how.narrow, how.entry);
+  if (candidate === parts || !how.ease) {
+    return { ok: true, value: { parts: candidate, work: 0, taken: candidate !== parts } };
+  }
+  const drawn = await how.ease(candidate, at, how.maxWork);
+  return drawn.ok ? { ok: true, value: { ...drawn.value, taken: true } } : drawn;
+}
+
 /**
  * `found` after a second look at each end: `plan` plans a stretch of the route as a trip of its
  * own on the work left; the cheaper of the two ways stands, drawn tight across the joint by
@@ -133,21 +157,14 @@ const harbourAtCut = (again: readonly Part[], end: "start" | "end"): boolean =>
 export async function secondLook(
   found: Staged,
   plan: (a: LonLat, b: LonLat, maxWork: number) => Promise<Staged>,
-  c: {
-    maxWork: number;
-    narrow: number;
-    entry?: number;
-    ease?: (
-      parts: Part[],
-      at: LonLat,
-      maxWork: number
-    ) => Promise<SessionResult<{ parts: Part[]; work: number }>>;
-  }
+  c: { maxWork: number; narrow: number; entry?: number; ease?: Ease }
 ): Promise<Staged> {
   if (!found.ok) {
     return found;
   }
   let { parts, work, squares } = found;
+  // Whether a stretch taken from a look along the lines, or the route, may keep to them.
+  let alongLines = found.alongLines === true;
   for (const end of ["end", "start"] as const) {
     const path = parts.flatMap((p) => p.coordinates);
     const at = lookFrom(path, end);
@@ -167,17 +184,14 @@ export async function secondLook(
     if (!again.ok || harbourAtCut(again.parts, end)) {
       continue;
     }
-    const candidate = spliced(parts, again.parts, at, end, c.narrow, c.entry);
-    if (candidate === parts || !c.ease) {
-      parts = candidate;
-      continue;
+    const maxWork = Math.max(0, c.maxWork - work);
+    const s = await splicedIn(parts, again.parts, at, { ...c, end, maxWork });
+    if (!s.ok) {
+      return s;
     }
-    const drawn = await c.ease(candidate, at, Math.max(0, c.maxWork - work));
-    if (!drawn.ok) {
-      return drawn;
-    }
-    work += drawn.value.work;
-    parts = drawn.value.parts;
+    work += s.value.work;
+    parts = s.value.parts;
+    alongLines ||= s.value.taken && again.alongLines === true;
   }
-  return { ...found, parts, work, squares };
+  return { ...found, parts, work, squares, ...(alongLines && { alongLines: true as const }) };
 }

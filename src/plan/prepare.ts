@@ -261,8 +261,16 @@ type Preparing = PlanningApiV1 & Required<Pick<PlanningApiV1, "prepare">>;
 /** A build's result, with the corridor's boxes when it was built for one. */
 type Prepping = PrepareResult & { corridor?: readonly Bbox[] };
 
-/** The draft the corridor is found for when the request gives none, metres. */
+/** The draft the corridor is found for when neither the request nor the vessel gives one, metres. */
 export const COARSE_DRAFT = 2;
+
+/**
+ * The draft a trip's corridor is found for: the request's, else the vessel's that the planning
+ * sessions take (`defaults().draft`), else COARSE_DRAFT. The vessel's was skipped for 2 m, so a
+ * 0.9 m boat's corridor kept out of water 0.9–2 m deep its sessions pass (2026-12-07).
+ */
+export const tripDraft = (api: PlanningApiV1, draft?: number): number =>
+  draft ?? api.defaults().draft ?? COARSE_DRAFT;
 
 /** A trip's identity for its corridor: the ends and the draft the corridor is found for. */
 const tripKey = (from: LonLat, to: LonLat, draft: number): string =>
@@ -474,14 +482,14 @@ export class Preparer {
     from: LonLat,
     to: LonLat,
     stop: AbortSignal,
-    draft = COARSE_DRAFT,
+    draft?: number,
     reach: Reach = "held"
   ): Promise<PlanningApiV1 | Reply> {
     if (!canPrepare(api)) {
       return api;
     }
     const held = reach === "held" ? await heldFor(api, tripRegion(from, to), stop) : undefined;
-    return held ?? this.built(api, [from, to], stop, draft, reach);
+    return held ?? this.built(api, [from, to], stop, tripDraft(api, draft), reach);
   }
 
   /** `forTrip` by a build: one that serves the trip, waited for `waitMs`. */

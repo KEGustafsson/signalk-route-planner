@@ -4,6 +4,7 @@ import fc from "fast-check";
 import { haversine } from "../../src/foundation/geo";
 import {
   BUILDING,
+  COARSE_DRAFT,
   leavingAtLeast,
   onPrepared,
   PREPARE_MARGIN,
@@ -11,6 +12,7 @@ import {
   searchRegion,
   snugRegion,
   tripLimits,
+  tripDraft,
   tripRegion
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
@@ -485,6 +487,19 @@ describe("/plan with prepare", () => {
     await api.plan({ from: at(0, 0), to: at(5000, 0), draft: 3.5 }, new AbortController().signal);
     await api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
     expect(drafts).toEqual([3.5, undefined]);
+  });
+});
+
+describe("the draft a trip's corridor is found for", () => {
+  test("the request's, else the vessel's the sessions take, else COARSE_DRAFT", () => {
+    const vessel = (draft?: number): PlanningApiV1 => {
+      const api = syntheticApi({ obstacles: [] });
+      const d = api.defaults();
+      return { ...api, defaults: () => ({ ...d, ...(draft !== undefined && { draft }) }) };
+    };
+    expect(tripDraft(vessel(0.9), 3.5)).toBe(3.5);
+    expect(tripDraft(vessel(0.9))).toBe(0.9);
+    expect(tripDraft(vessel())).toBe(COARSE_DRAFT);
   });
 });
 

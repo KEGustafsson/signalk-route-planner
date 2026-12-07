@@ -346,7 +346,15 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     shorter stands; with
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
-    strict route or only a fallback. A search stuck only at an end (step 12) keeps its refusal
+    strict route or only a fallback. An end, and a dead end bridged across a gap (§4.4), is joined
+    to the nearest point of each line within reach, the nearest four lines, no point twice
+    (decision, 2026-12-07): the four nearest legs fell on one line with points 30 m apart, and a
+    wall between the start and that line hid the line beyond it that the way passed along. A
+    way's every failing leg is closed each round, until a way passes, none is left or the work is
+    spent; closing the first failing leg a round, 40 rounds at most, found none beside a line that
+    passed whole once the other failed on more than 40 legs. A route the stage's way became
+    credits the FTIA's lines it keeps to (§5 `attributions`) without `preferLines`. A search stuck
+    only at an end (step 12) keeps its refusal
     beside the lines' way: the harbour stages run, the main search between their handovers bounded
     by the lines' way, and the harbour's way stands only when every part passes and it is no
     longer than the lines' way times its slack; else, and when a harbour stage refuses, the lines'
@@ -539,7 +547,9 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
 - A trip too long for even its least region is planned in a corridor (`src/plan/corridor.ts`,
   which holds its values), when underkeel serves `survey` and `corridor` (its plan §4.11). The
   planner asks for the depth survey of a region around the trip. On it, A\* finds the cheapest
-  coarse route over cells that take the draft (the request's, else `COARSE_DRAFT`), each end
+  coarse route over cells that take the draft (the request's, else the vessel's the sessions
+  take, else `COARSE_DRAFT`; the vessel's before 2 m since 2026-12-07: a 0.9 m boat's corridor
+  kept out of water 0.9–2 m deep that its sessions pass), each end
   joined to the nearest such cell. A cell whose least charted bound does not take the draft
   costs more, so the route keeps to water deep enough all over where it can: such a cell may
   hold a shoal or an island the cells blur, and on Turku to Utö a route through them missed the
@@ -737,7 +747,10 @@ or a wait the request asks for.
   derived fairway lines: Parainen–Nauvo passes round the south, 18.22 nm; the shorter route
   past Sattmark is 13.6 nm, 29 legs, one of them 98 m across Parainen harbour, charted only as a
   0–3 m depth area between two swept parts of the Haverö–Högen fairway.
-  It is an optional pass (§4.1 step 18, 2026-12-07): it runs on the work the plan left, none when
+  The way joins lines where they cross at no point of either only where they give no way
+  otherwise, as the fairway stage does (§4.1 step 15; decision, 2026-12-07): 0.7.0 joined them
+  there always, by `lineGraph`'s default, and a marked way could turn at a crossing where the
+  lines gave a way before. It is an optional pass (§4.1 step 18, 2026-12-07): it runs on the work the plan left, none when
   the plan spent it all, and its work counts in the reply's `work`. Before, it ran on a second
   full `maxWork` the reply did not count.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height

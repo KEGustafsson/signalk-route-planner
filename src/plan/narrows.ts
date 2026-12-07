@@ -30,7 +30,8 @@ import type { Part, Stage } from "./stages";
 
 /** A main search's outcome; a route through narrows carries its parts. */
 type Found = Extract<SearchOutcome, { ok: true }>;
-export type MainFound = Found & { parts?: Part[] };
+/** `alongLines`: the way is the fairway stage's, along the charted lines (`credited`). */
+export type MainFound = Found & { parts?: Part[]; alongLines?: true };
 /**
  * A refusal only stuck at an end (`stuck`) with the way along the lines in hand carries that way,
  * drawn as a found route is (`lines`): the harbour stage decides whether a way through the
@@ -177,12 +178,20 @@ function shorter(
   o: SearchOutcome,
   f: LonLat[] | undefined,
   c: { slack: number; work: number }
-): SearchOutcome & { lines?: LonLat[] } {
+): SearchOutcome & { lines?: LonLat[]; alongLines?: true } {
   const work = c.work;
   if (f === undefined) {
     return { ...o, work };
   }
-  const lines = { ok: true as const, coordinates: f, direct: o.direct, squares: o.squares, work };
+  const { direct, squares } = o;
+  const lines = {
+    ok: true as const,
+    coordinates: f,
+    direct,
+    squares,
+    work,
+    alongLines: true as const
+  };
   if (o.ok) {
     const longer = o.fallback !== undefined || lengthOf(o.coordinates) > c.slack * lengthOf(f);
     return longer ? lines : { ...o, work };
@@ -283,7 +292,13 @@ export async function mainSearch(
   }
   // Stuck at an end with the lines' way in hand: that way drawn as a found route is, beside the
   // refusal, for the harbour stage to beat.
-  const way = { ok: true as const, coordinates: lines, direct: n.direct, squares: n.squares };
+  const way = {
+    ok: true as const,
+    coordinates: lines,
+    direct: n.direct,
+    squares: n.squares,
+    alongLines: true as const
+  };
   const drawn = await finished(st, { ...way, work: n.work }, ends, xteLimit, budget);
   if (!drawn.ok || !drawn.value.ok) {
     return drawn;

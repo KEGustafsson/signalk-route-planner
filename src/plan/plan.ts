@@ -14,7 +14,7 @@ import { mayWait, nowStages } from "./now";
 import { gated, passesAsPlanned } from "./gated";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
-import { credited } from "./attribution";
+import { credited, keptToLines } from "./attribution";
 import { withShorter } from "./shorter";
 
 /**
@@ -208,7 +208,10 @@ async function proved(
     };
   }
   const body = offered(base, found.parts, proof, found);
-  return { status: 200, body: await credited(api, input, signal, body, p.opts) };
+  // A route along the fairway stage's lines may keep to the FTIA's though the request did not
+  // prefer lines: its lines are listed and credited where it does (`credited`).
+  const opts = found.alongLines ? keptToLines(p.opts) : p.opts;
+  return { status: 200, body: await credited(api, input, signal, body, opts) };
 }
 
 export async function plan(

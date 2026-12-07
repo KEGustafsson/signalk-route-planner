@@ -130,6 +130,38 @@ describe("a plan's attributions", () => {
     expect(await credits(bent("NAVLINE"), { preferLines: false })).toEqual([]);
   });
 
+  test("a route the fairway stage took along an FTIA line credits the FTIA without preferLines", async () => {
+    // Land across x = 3000, its one gap a sound 26 m wide on y = 0, along which the line runs:
+    // no square fits the sound, so the route is the fairway stage's way along the line.
+    const sound: Chart = {
+      obstacles: [
+        { x: 3000, y: 1513, r: 1500 },
+        { x: 3000, y: -1513, r: 1500 },
+        { x: 3000, y: 9000, r: 6600 },
+        { x: 3000, y: -9000, r: 6600 }
+      ],
+      lines: [
+        {
+          class: "NAVLINE",
+          points: [
+            [0, 0],
+            [6000, 0]
+          ],
+          designDraft: 2.1
+        }
+      ]
+    };
+    const r = await plan(
+      syntheticApi(sound, { features: ["objects"] }),
+      { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 },
+      NEVER,
+      NOW,
+      { ...DEFAULT_PLAN, maxWork: 5_000_000 }
+    );
+    expect(r.status).toBe(200);
+    expect((r.body as { attributions: unknown[] }).attributions).toEqual([FTIA]);
+  });
+
   test("lines the search did not weigh, or kept to past their reach, credit no one", async () => {
     const r = await plan(
       syntheticApi(bent("NAVLINE"), { features: ["objects"] }),

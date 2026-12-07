@@ -1,7 +1,10 @@
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
 import fc from "fast-check";
+import type { Session } from "../../src/oracle/contract";
 import { bridges, crossingOf, nearestOn } from "../../src/plan/line-bridges";
+import { markedFairway } from "../../src/plan/marked-lines";
+import { OK_ONLY } from "../../src/search/passes";
 
 /**
  * Where lines' dead ends are bridged to other lines (`line-bridges.ts`): within the bridge
@@ -100,5 +103,49 @@ describe("where two legs cross", () => {
       }),
       { numRuns: 500 }
     );
+  });
+});
+
+describe("the marked way at lines that cross (plan §4.4, decision 2026-12-07)", () => {
+  // A local plane at (21, 60), metres.
+  const mLon = 111_320 * Math.cos((60 * Math.PI) / 180);
+  const ll = (x: number, y: number): LonLat => [21 + x / mLon, 60 + y * M];
+  const open = (lines: LonLat[][]): Session => ({
+    halfWidth: 10,
+    box: () => ({ status: "ok", risk: 0, flags: [] }),
+    segment: () => ({ status: "ok", risk: 0, flags: [] }),
+    objects: () =>
+      lines.map((coordinates) => ({
+        class: "NAVLINE",
+        geometry: { type: "LineString" as const, coordinates }
+      })),
+    work: () => 0,
+    pause: () => Promise.resolve()
+  });
+  const marked = (lines: LonLat[][]) =>
+    markedFairway(open(lines), [ll(0, 0), ll(2000, 2000)], {
+      rule: OK_ONLY,
+      reach: 1,
+      bridge: 300,
+      weight: 20,
+      exhausted: () => false
+    });
+  const lengthOf = (c: LonLat[]): number =>
+    c.slice(1).reduce((sum, p, i) => sum + haversine(c[i] as LonLat, p), 0);
+  // B runs from (500, -500) to (2000, 2000) and crosses A's first leg at (800, 0), a point of
+  // neither line.
+  const b: LonLat[] = [ll(500, -500), ll(2000, 2000)];
+
+  test("does not turn where two lines cross while the lines give a way otherwise", () => {
+    // A runs east then north to B's end: 4000 m along A; 3132 m turning onto B at the X.
+    const a: LonLat[] = [ll(0, 0), ll(2000, 0), ll(2000, 2000)];
+    const way = marked([a, b]);
+    expect(lengthOf(way?.way ?? [])).toBeCloseTo(4000, -1);
+  });
+
+  test("turns where two lines cross where they give no way otherwise", () => {
+    const a: LonLat[] = [ll(0, 0), ll(2000, 0)];
+    const way = marked([a, b]);
+    expect(lengthOf(way?.way ?? [])).toBeCloseTo(3132, -1);
   });
 });
