@@ -65,7 +65,7 @@ export interface PlanDefaults {
   airHeight?: number;
   /**
    * m: the room signalk-underkeel keeps above the air height under a bridge or an overhead
-   * cable, from one that states it (after 0.14.0) and gives the planner its bridges. With it and
+   * cable, from one that states it (0.14.0 and later) and gives the planner its bridges. With it and
    * no `airHeight`, a plan whose request gives no air height is checked against no bridge or
    * cable.
    */

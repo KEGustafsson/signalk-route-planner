@@ -81,8 +81,8 @@ the planner relies on:
 
 - `unavailable()` says why planning cannot run now; `defaults()` gives the route check's speed,
   cross-track limit, probability and planning buffer (since signalk-underkeel 0.8.0 half the
-  vessel's beam, the corridor's reach past the cross-track limit). A signalk-underkeel after
-  0.14.0 adds `airMargin`, the room it keeps above the air height under a bridge or an overhead
+  vessel's beam, the corridor's reach past the cross-track limit). signalk-underkeel 0.14.0
+  adds `airMargin`, the room it keeps above the air height under a bridge or an overhead
   cable, and the vessel's `airHeight` while it knows one; with `airMargin` and no `airHeight` it
   checks no bridge or cable for a session that gives no air height.
 - `session(params, signal, job)` runs `job` in underkeel's request queue with a `Session` over a
@@ -758,7 +758,7 @@ or a wait the request asks for.
   `design.airHeight`; sent as the request's `airHeight`, not kept), with the clearance a bridge
   or an overhead cable must give under it: the air height plus `defaults()`'s `airMargin`. With
   `airMargin` stated and no air height, the row and the field say that bridges and overhead
-  cables are not checked (invariant 5); a signalk-underkeel that states neither, 0.14.0 or
+  cables are not checked (invariant 5); a signalk-underkeel that states neither, 0.13.0 or
   earlier, does not say what it plans with, and the panel says that. `GET /status` states
   neither for a provider without the feature `objects`, which gives the planner no bridges, so
   the panel never reads an air height as checked there. What the panel shows describes the plan

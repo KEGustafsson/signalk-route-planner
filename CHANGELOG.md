@@ -2,7 +2,7 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-07
 
 ### Added
 
@@ -14,8 +14,8 @@ All notable changes to signalk-route-planner are documented here.
   each plan and each re-plan of a dragged waypoint until the panel is closed, and is not kept
   in the browser; one outside 0.1 to 100 m is refused under the field, with no clearance named.
   `GET /status` `defaults` gives `airHeight` and `airMargin` where signalk-underkeel states
-  them and gives the planner its bridges (Planning API feature `objects`), which takes a
-  signalk-underkeel after 0.14.0. What the panel says with the field left blank follows them:
+  them and gives the planner its bridges (Planning API feature `objects`), which takes
+  signalk-underkeel 0.14.0 or later. What the panel says with the field left blank follows them:
   with the margin and no air height, the closed row and the field say that bridges and
   overhead cables are not checked; with neither (an earlier signalk-underkeel, or settings
   that did not load), the closed row and the field say that the air height a plan is held to
@@ -28,17 +28,6 @@ All notable changes to signalk-route-planner are documented here.
   stays as it was when the fields are changed afterwards. A value not typed is not sent, so the
   plan takes signalk-underkeel's own at that moment; the line shows it as read just before the
   plan and says so.
-
-### Fixed
-
-- Where the charted lines give no way otherwise, the way along them joins two lines where their
-  legs cross at no point of either, as it joins them at a shared point or where one ends on the
-  other. A route could not turn there from one leading line onto the next, so a sound only the
-  second line passes was left out: GK Port to Stenskär went round Grötö, 9.72 nm, where
-  Gullkrona to Stenskär took the Korsskär line; it now takes it too, 9.25 nm. A way the lines
-  gave before stays as it was.
-
-## [0.7.0] - 2026-12-06
 
 ### Changed
 
@@ -54,6 +43,15 @@ All notable changes to signalk-route-planner are documented here.
   server's thread, where a busy server still delays them. With an earlier signalk-underkeel,
   or its thread turned off, plans run as in 0.6.0. If the thread dies mid-plan the request
   answers 503 with `Retry-After`.
+
+### Fixed
+
+- Where the charted lines give no way otherwise, the way along them joins two lines where their
+  legs cross at no point of either, as it joins them at a shared point or where one ends on the
+  other. A route could not turn there from one leading line onto the next, so a sound only the
+  second line passes was left out: GK Port to Stenskär went round Grötö, 9.72 nm, where
+  Gullkrona to Stenskär took the Korsskär line; it now takes it too, 9.25 nm. A way the lines
+  gave before stays as it was.
 
 ## [0.6.0] - 2026-12-04
 

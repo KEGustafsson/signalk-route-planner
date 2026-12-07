@@ -162,7 +162,7 @@ builds its whole region, with a corridor's work budget either way.
 
 `defaults` gives the settings a plan takes unless the request sets them: `speed` (m/s),
 `xteLimit` (m) and `probability` from the route check, and the boat's `draft` (m) while
-signalk-underkeel states one. With a signalk-underkeel after 0.14.0 it also gives `airMargin`
+signalk-underkeel states one. With signalk-underkeel 0.14.0 or later it also gives `airMargin`
 (m), the room kept above the air height under a bridge or an overhead cable, and the boat's
 `airHeight` (m) while signalk-underkeel states one; `airMargin` without `airHeight` means a
 plan whose request gives no `airHeight` is checked against no bridge or cable. Neither is given
