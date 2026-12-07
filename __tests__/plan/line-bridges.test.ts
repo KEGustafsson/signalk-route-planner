@@ -1,6 +1,7 @@
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
-import { bridges, nearestOn } from "../../src/plan/line-bridges";
+import fc from "fast-check";
+import { bridges, crossingOf, nearestOn } from "../../src/plan/line-bridges";
 
 /**
  * Where lines' dead ends are bridged to other lines (`line-bridges.ts`): within the bridge
@@ -58,5 +59,46 @@ describe("line bridges", () => {
     const reached = bridges(across, 300).find((b) => b.e === end);
     expect(reached?.near.map((n) => n.i)).toContain(1);
     expect(haversine(end, reached?.near[0]?.at as LonLat)).toBeLessThan(150);
+  });
+});
+
+describe("where two legs cross", () => {
+  test("is the point inside both, and none for legs that touch at an end, run parallel or miss", () => {
+    const x = crossingOf([22, 60], [22.02, 60], [22.01, 59.99], [22.01, 60.01]);
+    expect(x?.[0]).toBeCloseTo(22.01, 9);
+    expect(x?.[1]).toBeCloseTo(60, 9);
+    // A T: one leg ends on the other.
+    expect(crossingOf([22, 60], [22.02, 60], [22.01, 60], [22.01, 60.01])).toBeUndefined();
+    expect(crossingOf([22, 60], [22.02, 60], [22, 60.001], [22.02, 60.001])).toBeUndefined();
+    expect(crossingOf([22, 60], [22.02, 60], [22.03, 59.99], [22.03, 60.01])).toBeUndefined();
+  });
+
+  test("across the antimeridian, as the legs lie", () => {
+    const x = crossingOf([179.999, 0], [-179.999, 0], [180, -0.001], [180, 0.001]);
+    expect(x).toBeDefined();
+    expect(Math.abs(Math.abs(x?.[0] as number) - 180)).toBeLessThan(1e-9);
+    expect(x?.[1]).toBeCloseTo(0, 9);
+  });
+
+  test("lies on both legs, whichever leg comes first", () => {
+    const point = fc.tuple(
+      fc.double({ min: 21.9, max: 22.1, noNaN: true }),
+      fc.double({ min: 59.95, max: 60.05, noNaN: true })
+    );
+    fc.assert(
+      fc.property(point, point, point, point, (a, b, c, d) => {
+        const x = crossingOf(a, b, c, d);
+        const y = crossingOf(c, d, a, b);
+        if (!x || !y) {
+          return x === undefined && y === undefined;
+        }
+        return (
+          haversine(x, nearestOn(x, a, b)) < 0.01 &&
+          haversine(x, nearestOn(x, c, d)) < 0.01 &&
+          haversine(x, y) < 0.01
+        );
+      }),
+      { numRuns: 500 }
+    );
   });
 });

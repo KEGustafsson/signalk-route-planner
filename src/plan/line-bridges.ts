@@ -30,6 +30,34 @@ export function nearestOn(p: LonLat, a: LonLat, b: LonLat): LonLat {
   return [wrapped(a0 + (b0 - a0) * t), a[1] + (b[1] - a[1]) * t];
 }
 
+/**
+ * Where segments a–b and c–d cross, strictly inside both, in a local plane at a (short
+ * distances); none when they do not cross or run parallel. Longitudes are taken as they lie,
+ * within half a turn of a's.
+ */
+export function crossingOf(a: LonLat, b: LonLat, c: LonLat, d: LonLat): LonLat | undefined {
+  const k = Math.cos((a[1] * Math.PI) / 180);
+  const b0 = unwrapped(b[0], a[0]);
+  const c0 = unwrapped(c[0], a[0]);
+  const d0 = unwrapped(d[0], c0);
+  const rx = (b0 - a[0]) * k;
+  const ry = b[1] - a[1];
+  const sx = (d0 - c0) * k;
+  const sy = d[1] - c[1];
+  const qx = (c0 - a[0]) * k;
+  const qy = c[1] - a[1];
+  const den = rx * sy - ry * sx;
+  if (den === 0) {
+    return undefined;
+  }
+  const t = (qx * sy - qy * sx) / den;
+  const u = (qx * ry - qy * rx) / den;
+  if (!(t > 0 && t < 1 && u > 0 && u < 1)) {
+    return undefined;
+  }
+  return [wrapped(a[0] + (b0 - a[0]) * t), a[1] + ry * t];
+}
+
 /** The nearest points of the legs `which` allows to `e`, within `reach`, JOINS at most. */
 export function nearest(
   legs: [LonLat, LonLat][],
