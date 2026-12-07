@@ -214,22 +214,26 @@ async function harbours(
 
 /**
  * When a harbour stage finds no way out, not for want of work, and the request asked for
- * `fallback`: the whole route in fallback, its risky legs marked, on the work that is left, by
- * the main search at the corridor the first search used, with no harbour stage; else the
- * harbour refusal.
+ * `fallback`: the whole route in fallback, its risky legs marked, on the work that is left, at
+ * the request's corridor with no harbour stage; else the harbour refusal.
  */
 async function lastResort(
   st: Stage,
   ends: [LonLat, LonLat],
   refused: Extract<Staged, { refusal: unknown }>,
-  run: Run,
   xteLimit?: number
 ): Promise<Staged> {
   const left = st.opts.maxWork - refused.work;
   if (left <= 0) {
     return { ...refused, refusal: { ...refused.refusal, reason: WORK_LIMIT } };
   }
-  const whole = await run(ends[0], ends[1], { harbourMetres: 0, maxWork: left });
+  // At the request's corridor, not the harbour corridor the first search used: a fallback search
+  // of the whole region at xte 0 queried every 10 m square, 35 M work against 6 M on the Miami
+  // Beach Marina trial (2026-12-07).
+  const opts = { ...st.opts, harbourMetres: 0, maxWork: left };
+  const whole = await st.api.session(st.params, st.signal, (s) =>
+    searchRoute(s, ends[0], ends[1], opts, st.rule, st.fallback)
+  );
   if (!whole.ok) {
     return whole;
   }
@@ -245,7 +249,6 @@ async function lastResort(
     ok: true,
     parts: mainParts(o, xteLimit),
     direct: refused.direct,
-    ...lined(o),
     work: refused.work + o.work,
     // Every stage's squares: the first search's, the harbour stages' and this one's.
     squares: refused.refusal.squares + o.squares
@@ -327,7 +330,7 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
     }
     // A harbour stage cut short may have missed a way out: the limit, never a fallback.
     const cut = h.refusal.reason === WORK_LIMIT;
-    return st.fallback && !cut ? lastResort(st, [from, to], h, run, xteLimit) : h;
+    return st.fallback && !cut ? lastResort(st, [from, to], h, xteLimit) : h;
   }
   const bound = lines && slack(st) * lengthOf(joined(mainParts(lines, xteLimit)));
   const b = await between(st, refused, h, [from, to], xteLimit, run, bound);

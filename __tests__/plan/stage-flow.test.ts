@@ -8,7 +8,7 @@ import { NO_WAY, WORK_LIMIT } from "../../src/plan/search";
 import type { Part, Stage, Staged } from "../../src/plan/stages";
 import { stages } from "../../src/plan/stages";
 import { OK_ONLY } from "../../src/search/passes";
-import type { Chart, Circle } from "../helpers/synthetic-oracle";
+import type { Chart, Circle, Synthetic } from "../helpers/synthetic-oracle";
 import { at, legStatus, syntheticApi } from "../helpers/synthetic-oracle";
 
 /**
@@ -120,19 +120,16 @@ describe("the last resort", () => {
     expect(main).toHaveBeenCalledTimes(1);
   });
 
-  test("after a harbour stage with no way out: the main search at the first search's corridor, no harbour stage", async () => {
-    const main = jest
-      .spyOn(narrows, "mainSearch")
-      .mockResolvedValueOnce(stuckAtEnd)
-      .mockResolvedValueOnce(whole);
+  test("after a harbour stage with no way out: the whole trip at the request's corridor, no harbour stage", async () => {
+    const main = jest.spyOn(narrows, "mainSearch").mockResolvedValueOnce(stuckAtEnd);
     // Land all round the handover: the harbour stage finds no way to it.
     const st = stage({ obstacles: [{ x: 300, y: 0, r: 200 }] }, true);
     const r = await stages(st, at(0, 0), at(1000, 0), 30);
     expect(r.ok).toBe(true);
-    expect(main).toHaveBeenCalledTimes(2);
-    const [, , opts, xteLimit] = main.mock.calls[1] ?? [];
-    expect(opts).toMatchObject({ harbourMetres: 0 });
-    expect(xteLimit).toBe(30);
+    expect(main).toHaveBeenCalledTimes(1);
+    // The last session the request's: the harbour corridor's (xte 0) cost the Miami Beach Marina
+    // trial 35 M work against 6 M.
+    expect((st.api as Synthetic).sessions.at(-1)).toEqual(st.params);
   });
 });
 
