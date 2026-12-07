@@ -339,14 +339,14 @@ describe("Preparer with a survey", () => {
   });
 
   test("a corridor build serves its own trip alone", async () => {
-    let settle: (r: PrepareResult) => void = () => undefined;
+    const settles: ((r: PrepareResult) => void)[] = [];
     const p = provider(g, 200);
     const prepare = p.api.prepare;
     p.api.prepare = (region, signal, corridor) =>
       corridor
         ? new Promise((resolve) => {
             p.asked.push({ region, corridor });
-            settle = resolve;
+            settles.push(resolve);
           })
         : (prepare as NonNullable<typeof prepare>)(region, signal);
     const prep = new Preparer(5);
@@ -361,10 +361,15 @@ describe("Preparer with a survey", () => {
     void prep.forTrip(p.api, centre(g, 100, 100), centre(g, 500, 400), stop);
     await new Promise((r) => setImmediate(r));
     expect(corridors()).toBe(2);
-    // The same trip at another draft: its own corridor.
+    // That build done, MAX_BUILDS (2) leave room for the same trip at another draft: its own
+    // corridor.
+    settles[1]?.({ ok: false, status: 503, error: "done" });
+    await new Promise((r) => setImmediate(r));
     void prep.forTrip(p.api, from, to, stop, 3.5);
     await new Promise((r) => setImmediate(r));
     expect(corridors()).toBe(3);
-    settle({ ok: false, status: 503, error: "done" });
+    for (const settle of settles) {
+      settle({ ok: false, status: 503, error: "done" });
+    }
   });
 });

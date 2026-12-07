@@ -565,6 +565,57 @@ describe("panel model", () => {
   });
 });
 
+describe("a dragged waypoint's legs, timed as the route was planned (plan §4.5)", () => {
+  const NOW = Date.parse("2026-12-07T07:00:00Z");
+  const body = {
+    timing: { departure: "2026-12-07T07:00:00.000Z", speed: 2 },
+    gate: {
+      departure: "2026-12-07T12:00:00.000Z",
+      waits: [{ at: [22.02, 60], minutes: 30 }]
+    }
+  };
+  // Points 0.01° of longitude apart at 60° N: 556 m each.
+  const pts = [0, 1, 2, 3].map((k) => ({ position: [22 + k * 0.01, 60] }));
+
+  test("a reply's timing: the gate's departure when it waits, its speed and its waits", () => {
+    expect(P.timingOf(body)).toEqual({
+      departure: Date.parse("2026-12-07T12:00:00.000Z"),
+      speed: 2,
+      waits: [{ at: [22.02, 60], minutes: 30 }]
+    });
+    expect(P.timingOf({ timing: { departure: "2026-12-07T07:00:00Z", speed: 2 } })).toEqual({
+      departure: NOW,
+      speed: 2,
+      waits: []
+    });
+    expect(P.timingOf({})).toBeNull();
+  });
+
+  test("a point is reached at the departure, the sailing to it and the waits up to it", () => {
+    const t = P.timingOf(body) as NonNullable<ReturnType<typeof P.timingOf>>;
+    const leave = Date.parse("2026-12-07T12:00:00.000Z");
+    const leg = (556.0 / 2) * 1000;
+    expect(P.reachedAt(t, pts, 0, NOW)).toBe(leave);
+    expect(P.reachedAt(t, pts, 1, NOW)).toBeCloseTo(leave + leg, -3);
+    // The wait at point 2 is waited before its leg on.
+    expect(P.reachedAt(t, pts, 2, NOW)).toBeCloseTo(leave + 2 * leg + 30 * 60_000, -3);
+    // A departure past: from now.
+    expect(P.reachedAt(t, pts, 0, leave + 1000)).toBe(leave + 1000);
+  });
+});
+
+describe("a route kept when a larger region's index failed", () => {
+  test("is said, with the failure", () => {
+    const text = P.summary(200, {
+      status: "ok",
+      length: 1852,
+      check: { legs: [{}] },
+      region: { widened: false, reason: "planning box build failed: offline" }
+    }).text;
+    expect(text).toMatch(/building a larger one failed \(planning box build failed: offline\)/);
+  });
+});
+
 describe("the shorter route's texts", () => {
   const s = { length: 24_076, saves: 9_002, failing: 101.6 };
 

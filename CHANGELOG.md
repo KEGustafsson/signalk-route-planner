@@ -51,6 +51,22 @@ All notable changes to signalk-route-planner are documented here.
   lines it keeps to in `attributions`.
 - The corridor of a long trip is found for the vessel's draft when the request gives none, as
   the plan's sessions are, not for 2 m.
+- A route already proved is offered when building a larger region's chart index fails, with
+  `region: { widened: false, reason }`, which the panel says; the failure replaced the route.
+- `/plan` builds two chart indexes at most at once; a trip that needs a third is answered 503
+  with `Retry-After: 30`. Requests for distinct trips queued a build each, run until the plugin
+  stopped. A trip whose own build runs waits for it, not planning again on the index it had.
+- A trip within a few kilometres of the 180° meridian is planned, its region clipped there; a
+  trip across the meridian is refused with that reason. Both were refused with
+  signalk-underkeel's region message.
+- The panel aborts a plan a later plan or a dragged waypoint took over, and its "building the
+  chart index" line no longer writes over the later result; a route shown or hidden no longer
+  turns the Plan button on mid-plan.
+- The legs beside a dragged waypoint are checked for when the boat sails them under the plan
+  written, its departure and waits, not for leaving now. A drag that the host or the planner
+  does not answer, or a route moved again meanwhile, says so instead of "Planning…".
+- The work rate in `GET /status` counts only plans that ran alone: a plan that waited behind
+  another in signalk-underkeel's queue made the machine look slower.
 - A search bounded by a route in hand no longer misses a shorter way that its cheapest
   arrivals hid under weights or a step: it searches again by length alone.
 - The band refinement no longer returns a route through a point its search had settled as

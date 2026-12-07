@@ -213,7 +213,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
 11. **Boxes the API takes.** A box's longitude span widens away from the frame's origin latitude,
     so each box is measured at its own latitude and split while it, with its buffer, is over
     the API's box limit (`MAX_BOX_KM2` in `src/search/quadtree.ts`), so no query is refused. A
-    region across the 180° meridian or over a pole is refused.
+    region across the 180° meridian or over a pole is refused. A request whose ends lie more than
+    180° of longitude apart is refused with that reason, and a trip's regions are clipped at
+    ±180° (2026-12-07): one within a few kilometres of the meridian was refused 400 with
+    underkeel's own region message.
 12. **Harbour stage.** A guest harbour, a river berth or a marina is often narrower than the
     request's corridor, so the search cannot join that end. It then names the free water near the
     end (`harbourMetres`), and a harbour stage plans the end out to it at the narrow harbour
@@ -525,6 +528,12 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
      region holds it, one in progress or a new one, never the held index or a corridor, and
      planned on only when it covers ground the last index did not. A 413 for a larger region
      leaves the smaller region's answer standing; a build still running answers 503 (below).
+     Decided, 2026-12-07: any other failure of a larger region's build (a download that fails
+     offline) leaves a route already proved on the smaller index standing too, with
+     `region: { widened: false, reason }` naming the failure, which the panel says. A 503
+     replaced a route whose legs had passed; the route offered is proved (invariant 1) and the
+     failure is said (5), though a shorter way past the smaller index was not looked for. A
+     refusal on the smaller index is still the failure's answer.
 
   Underkeel answers each `prepare` with the chart box when it covers the region, the whole index
   when there is no box, or a planning box built for it. The search and the proof run on that
@@ -539,7 +548,13 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   unfinished; it writes the plan only into a route unchanged since it was read. A trip whose
   least region lies inside a build's region waits for that build; others start their own, and
   every build is kept until it settles. A build a 413 turned to its own trip's least region is
-  no longer shared past it: a trip it no longer holds asks for its own.
+  no longer shared past it: a trip it no longer holds asks for its own. A trip whose own build
+  runs joins it when asked again, not the index held it was planned on: each retry planned the
+  whole trip on that index again before waiting. Two builds run at most (`MAX_BUILDS`, decided
+  2026-12-07): a trip that needs a third is answered 503 with `Retry-After: 30` and no
+  `preparing`, building nothing. Each build runs until the plugin stops whoever asked, and
+  unbounded, `/plan` requests for distinct trips queued a build each, every one releasing the box
+  a plan was using.
 - A trip `plan()` refuses (over `maxDistance`, or start and destination the same point) builds
   nothing; a region larger than underkeel builds on the machine, even the least, is 413 with its
   reason. How large that is is underkeel's policy.
@@ -868,7 +883,13 @@ or a wait the request asks for.
   from the host), the legs from the point before it to it and from it to the point after are
   planned again, each as a plan of its own, and spliced in; the dragged point stays where it was
   left. Each leg is checked at the time the boat sails it, without waiting for the tide: the leg
-  after the point from the first one's `arrival`. A leg that cannot be planned so, needing a wait
+  before the point from when the boat reaches its first point under the written plan's timing
+  (its departure, the gate's when it waits, or now when that has passed, its speed and its waits
+  on the way: `reachedAt` in `public/planner-shared.js`; 2026-12-07, it was checked leaving now),
+  the leg after the point from the first one's `arrival`. A later planning aborts the earlier
+  one's requests, which ran on the server to their end, and its retries while an index builds
+  stop and show nothing; a host or planner that does not answer leaves the drag with that
+  reason, never "Planning…". A leg that cannot be planned so, needing a wait
   among other reasons, leaves the drag as it is, with the reason, and a route changed again
   meanwhile is not written. The panel notes the whole route is then to be planned
   again for its check.
@@ -966,6 +987,8 @@ Reply 200:
     ]
   },
   "berths": [{ "end": "start", "leg": 0, "length": 12 }],
+  // When a larger region's index failed to build after this route was proved (§4.2):
+  "region": { "widened": false, "reason": "planning box build failed: …" },
   "direct": { "status": "fail", "worst": [22.21, 60.24] }, // the straight line's check
   // With alternatives: which was offered, and each with its length and risk or its reason.
   "chosen": "shortest",

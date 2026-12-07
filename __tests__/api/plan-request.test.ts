@@ -3,6 +3,14 @@ import { parsePlanRequest } from "../../src/api/plan-request";
 const NOW = Date.parse("2026-11-18T07:00:00Z");
 
 describe("plan request validation", () => {
+  test("refuses a trip across the 180° meridian, and takes one beside it", () => {
+    expect(parsePlanRequest({ from: [179.95, -16.8], to: [-179.95, -16.8] }, NOW)).toEqual({
+      ok: false,
+      errors: ["a trip across the 180° meridian is not supported"]
+    });
+    expect(parsePlanRequest({ from: [179.98, -16.8], to: [179.9, -16.85] }, NOW).ok).toBe(true);
+  });
+
   test("accepts start, destination and options", () => {
     expect(
       parsePlanRequest(

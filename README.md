@@ -183,7 +183,10 @@ While signalk-underkeel builds the chart index for a trip's region, `/plan` answ
 starts that build without planning and answers at once (`state`: `ready`, `preparing`, or `none`
 for a trip no index is built ahead for, as while another trip's is built); the panel asks it when you pick a route or a start, so
 the index is built while you choose the route's options. A region too large to build on the
-machine is 413 with underkeel's reason.
+machine is 413 with underkeel's reason. Two indexes are built at most at once: a trip that needs
+a third is answered 503 with `Retry-After` and no `preparing`. When a route is planned on the
+index at hand and building a larger region's fails, the route is offered with
+`region: { widened: false, reason }`.
 
 A fairway narrower than the search can resolve is followed along its charted navigation line.
 Under a bridge, where the fairway's swept areas leave a gap, a leg on the line is held to the

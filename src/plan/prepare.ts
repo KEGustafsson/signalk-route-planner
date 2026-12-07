@@ -42,7 +42,11 @@ export const RETRY_AFTER_S = 3;
 
 const DEG = Math.PI / 180;
 
-/** The box of `points` grown by `margin` metres on every side, within ±85°. */
+/**
+ * The box of `points` grown by `margin` metres on every side, within ±85° and ±180°: past 180°
+ * signalk-underkeel refuses a region, so a trip within the margin of the meridian was refused
+ * 400 (2026-12-07). Past the clamped edge the chart reads no coverage: no leg there is `ok`.
+ */
 function around(points: readonly LonLat[], margin: number): Bbox {
   const lons = points.map((p) => p[0]);
   const lats = points.map((p) => p[1]);
@@ -50,7 +54,7 @@ function around(points: readonly LonLat[], margin: number): Bbox {
   const s = Math.max(-85, Math.min(...lats) - dLat);
   const n = Math.min(85, Math.max(...lats) + dLat);
   const dLon = dLat / Math.cos(Math.max(Math.abs(s), Math.abs(n)) * DEG);
-  return [Math.min(...lons) - dLon, s, Math.max(...lons) + dLon, n];
+  return [Math.max(-180, Math.min(...lons) - dLon), s, Math.min(180, Math.max(...lons) + dLon), n];
 }
 
 const union = (a: Bbox, b: Bbox): Bbox => [
@@ -393,6 +397,24 @@ async function heldFor(
   return held.ok ? onPrepared(api, held.value) : undefined;
 }
 
+/**
+ * Index builds at once, at most: the one signalk-underkeel runs and one waiting its turn. Each
+ * runs until the plugin stops, whoever asked; unbounded, `/plan` requests for distinct trips
+ * queued a build each, every one releasing the box a plan was using (2026-12-07).
+ */
+export const MAX_BUILDS = 2;
+
+/** The answer to a trip whose index would be a build past MAX_BUILDS. */
+export const BUSY: Reply = {
+  status: 503,
+  headers: { "Retry-After": "30" },
+  body: {
+    errors: [
+      "signalk-underkeel is building the chart index for other trips; plan again when it is done"
+    ]
+  }
+};
+
 /** How much of a trip's search region an index is asked to cover (`Preparer.forTrip`). */
 export type Reach = "held" | "snug" | "whole";
 
@@ -414,9 +436,14 @@ export class Preparer {
     return [...this.builds].some((b) => serves(b, least, trip));
   }
 
+  /** Whether this trip's own build, not a corridor's, is in progress. */
+  private ownBuild(trip: string): boolean {
+    return [...this.builds].some((b) => b.trip === trip && b.region !== undefined);
+  }
+
   /**
    * A build that serves the trip, else a new one for it: for its snug region, or with `reach`
-   * "whole" for the whole search region.
+   * "whole" for the whole search region; none when MAX_BUILDS are running.
    */
   private buildFor(
     api: Preparing,
@@ -424,7 +451,7 @@ export class Preparer {
     draft: number,
     stop: AbortSignal,
     reach: Reach
-  ): Build {
+  ): Build | undefined {
     const least = tripRegion(from, to);
     const trip = tripKey(from, to, draft);
     const whole = searchRegion(from, to);
@@ -435,6 +462,9 @@ export class Preparer {
       if (serves(b, need, trip) && (reach === "held" || b.region !== undefined)) {
         return b;
       }
+    }
+    if (this.builds.size >= MAX_BUILDS) {
+      return undefined;
     }
     const first = holds(least, whole) ? least : reach === "whole" ? whole : snug;
     let settle: () => void = () => undefined;
@@ -488,8 +518,18 @@ export class Preparer {
     if (!canPrepare(api)) {
       return api;
     }
+    const d = tripDraft(api, draft);
+    // The trip's own build in progress is joined: the index held was planned on already, and
+    // each retry planned the whole trip on it again before waiting (2026-12-07). Refused or
+    // failed, the trip is planned on the index held, as before the build.
+    if (reach === "held" && this.ownBuild(tripKey(from, to, d))) {
+      const joined = await this.built(api, [from, to], stop, d, reach);
+      if ("version" in joined || joined === BUILDING) {
+        return joined;
+      }
+    }
     const held = reach === "held" ? await heldFor(api, tripRegion(from, to), stop) : undefined;
-    return held ?? this.built(api, [from, to], stop, tripDraft(api, draft), reach);
+    return held ?? this.built(api, [from, to], stop, d, reach);
   }
 
   /** `forTrip` by a build: one that serves the trip, waited for `waitMs`. */
@@ -505,6 +545,9 @@ export class Preparer {
     const waited = sleep(this.waitMs);
     for (;;) {
       const build = this.buildFor(api, [from, to], draft, stop, reach);
+      if (!build) {
+        return BUSY;
+      }
       let r = await Promise.race([build.result, build.narrowed, waited]);
       while (r === "narrowed" && serves(build, least, trip)) {
         r = await Promise.race([build.result, build.narrowed, waited]);
