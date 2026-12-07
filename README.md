@@ -185,8 +185,9 @@ starts that build without planning and answers at once (`state`: `ready`, `prepa
 for a trip no index is built ahead for, as while another trip's is built); the panel asks it when you pick a route or a start, so
 the index is built while you choose the route's options. A region too large to build on the
 machine is 413 with underkeel's reason. Two indexes are built at most at once: a trip that needs
-a third is answered 503 with `Retry-After` and no `preparing`. When a route is planned on the
-index at hand and building a larger region's fails, the route is offered with
+a third is answered 503 with `Retry-After` and no `preparing`. A build no request has waited on
+or asked for in 90 s is stopped, and starts again when the trip is asked for. When a route is
+planned on the index at hand and building a larger region's fails, the route is offered with
 `region: { widened: false, reason }`.
 
 A fairway narrower than the search can resolve is followed along its charted navigation line.

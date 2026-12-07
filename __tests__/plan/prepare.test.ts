@@ -264,6 +264,33 @@ describe("Preparer", () => {
     expect(p.calls).toHaveLength(MAX_BUILDS);
   });
 
+  test("a build no request has waited on or asked for in its idle time is aborted, and started again when asked", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    // Each request waits 150 ms for the build; one idle for 100 ms is given up.
+    const prep = new Preparer(150, 100);
+    const stop = new AbortController();
+    const trip = () => prep.forTrip(p.api, at(0, 0), at(5000, 0), stop.signal);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    expect(await trip()).toBe(BUILDING);
+    const built = p.calls[0]?.signal;
+    // Waited on past the idle time, then asked for again within it: it runs on.
+    for (let k = 0; k < 3; k++) {
+      await pause(40);
+      expect(await trip()).toBe(BUILDING);
+    }
+    expect({ calls: p.calls.length, aborted: built?.aborted }).toEqual({
+      calls: 1,
+      aborted: false
+    });
+    await pause(250);
+    expect(built?.aborted).toBe(true);
+    // Asked again: a build of its own, which the plugin stopping aborts.
+    expect(await trip()).toBe(BUILDING);
+    expect(p.calls).toHaveLength(2);
+    stop.abort();
+    expect(p.calls[1]?.signal.aborted).toBe(true);
+  });
+
   test("a trip whose own build is in progress joins it, not the index held it was planned on", async () => {
     const p = preparing(syntheticApi({ obstacles: [] }));
     const asked: boolean[] = [];
@@ -305,7 +332,7 @@ describe("Preparer", () => {
     expect(first).toBe(BUILDING);
     expect(p.calls).toHaveLength(1);
     // The build runs until the plugin stops, not the request.
-    expect(p.calls[0]?.signal).toBe(stop);
+    expect(p.calls[0]?.signal.aborted).toBe(false);
     // Asked again while it builds: the same build, not a second.
     const second = prep.forTrip(p.api, at(0, 0), at(5000, 0), stop);
     p.settle();

@@ -1,5 +1,4 @@
 import type { LonLat } from "../foundation/geo";
-import { EARTH_RADIUS, frameAt, haversine, midpoint } from "../foundation/geo";
 import type { PlanOptions } from "./options";
 import { DEFAULT_PLAN, limitsFor } from "./options";
 import type {
@@ -14,6 +13,16 @@ import type {
 import { canPeek, canPrepare, canSurvey } from "../oracle/contract";
 import { rasterOf } from "../search/field";
 import { boxOf, corridorsFor, mosaic, SURVEY_CELL, surveyRegion, surveyTiles } from "./corridor";
+import { holds, searchRegion, snugRegion, tripRegion } from "./regions";
+
+export {
+  leavingAtLeast,
+  PREPARE_MARGIN,
+  searchRegion,
+  SNUG_SHARE,
+  snugRegion,
+  tripRegion
+} from "./regions";
 
 /**
  * Charts for a trip past the chart box around the vessel (plan §4.2, R2): signalk-underkeel's
@@ -23,14 +32,6 @@ import { boxOf, corridorsFor, mosaic, SURVEY_CELL, surveyRegion, surveyTiles } f
  * while the build runs on; asked again, it plans on the built index.
  */
 
-/**
- * The least a trip's region reaches past start and destination, metres: the search's least
- * margin and a harbour stage around each end, with their corridors. Asked for when the whole
- * search region is too large to build.
- */
-export const PREPARE_MARGIN = 3500;
-/** A corridor's reach past the squares and legs the search asks about, metres. */
-const CORRIDOR_REACH = 200;
 /** A request waits this long for the index before it is answered 503, ms. */
 export const PREPARE_WAIT_MS = 20_000;
 /**
@@ -39,111 +40,6 @@ export const PREPARE_WAIT_MS = 20_000;
  * the index being built, where a long pause here was added to every build that outlasted one wait.
  */
 export const RETRY_AFTER_S = 3;
-
-const DEG = Math.PI / 180;
-
-/**
- * The box of `points` grown by `margin` metres on every side, within ±85° and ±180°: past 180°
- * signalk-underkeel refuses a region, so a trip within the margin of the meridian was refused
- * 400 (2026-12-07). Past the clamped edge the chart reads no coverage: no leg there is `ok`.
- */
-function around(points: readonly LonLat[], margin: number): Bbox {
-  const lons = points.map((p) => p[0]);
-  const lats = points.map((p) => p[1]);
-  const dLat = margin / (EARTH_RADIUS * DEG);
-  const s = Math.max(-85, Math.min(...lats) - dLat);
-  const n = Math.min(85, Math.max(...lats) + dLat);
-  const dLon = dLat / Math.cos(Math.max(Math.abs(s), Math.abs(n)) * DEG);
-  return [Math.max(-180, Math.min(...lons) - dLon), s, Math.min(180, Math.max(...lons) + dLon), n];
-}
-
-const union = (a: Bbox, b: Bbox): Bbox => [
-  Math.min(a[0], b[0]),
-  Math.min(a[1], b[1]),
-  Math.max(a[2], b[2]),
-  Math.max(a[3], b[3])
-];
-
-/** The box of `from` and `to` grown by `margin` metres on every side, within ±85°. */
-export function tripRegion(from: LonLat, to: LonLat, margin = PREPARE_MARGIN): Bbox {
-  return around([from, to], margin);
-}
-
-/** A snug region reaches past the trip's ends by this share of its length, or PREPARE_MARGIN. */
-export const SNUG_SHARE = 0.25;
-/** A snug region's edges lie on this grid, degrees of latitude and of longitude. */
-const SNAP_LAT = 0.025;
-const SNAP_LON = 0.05;
-
-/**
- * The region a trip is first prepared in: the box of its ends grown by a quarter of its length
- * (at least `tripRegion`'s margin), its edges moved out to a grid, and no part of it past the
- * whole search region's box. It is a third to a half of the whole region's area, so its index
- * is downloaded and built in that share of the time; on the grid, a trip whose ends moved a
- * little asks for the same region, which signalk-underkeel then holds already. A route found in
- * it stands when no route leaving it could be shorter (`leavingAtLeast`); otherwise the whole
- * region is prepared (`Preparer.forTrip`, `wide`).
- */
-export function snugRegion(from: LonLat, to: LonLat, opts: PlanOptions = DEFAULT_PLAN): Bbox {
-  const margin = Math.max(PREPARE_MARGIN, haversine(from, to) * SNUG_SHARE);
-  const [w, s, e, n] = around([from, to], margin);
-  const snapped: Bbox = [
-    Math.floor(w / SNAP_LON) * SNAP_LON,
-    Math.max(-85, Math.floor(s / SNAP_LAT) * SNAP_LAT),
-    Math.ceil(e / SNAP_LON) * SNAP_LON,
-    Math.min(85, Math.ceil(n / SNAP_LAT) * SNAP_LAT)
-  ];
-  // Never more than the whole region and the grid squares its edges lie in.
-  const whole = searchRegion(from, to, opts);
-  return holds(snapped, whole) ? whole : snapped;
-}
-
-/**
- * The least length, metres, of any way from `from` to `to` that leaves `region`: it touches an
- * edge, so it is at least the way from one end to that edge and on to the other, the shortest
- * of which reflects an end in the edge. Infinity when an end lies outside the region.
- */
-export function leavingAtLeast(from: LonLat, to: LonLat, region: Bbox): number {
-  const frame = frameAt(midpoint(from, to));
-  const [ax, ay] = frame.toXY(from);
-  const [bx, by] = frame.toXY(to);
-  const [x0, y0] = frame.toXY([region[0], region[1]]);
-  const [x1, y1] = frame.toXY([region[2], region[3]]);
-  // The frame's east–west scale is the midpoint's: the edges are taken a little nearer.
-  const west = x0 * EDGE_NEAR;
-  const east = x1 * EDGE_NEAR;
-  const south = y0 * EDGE_NEAR;
-  const north = y1 * EDGE_NEAR;
-  if (ax < west || ax > east || bx < west || bx > east) {
-    return Infinity;
-  }
-  if (ay < south || ay > north || by < south || by > north) {
-    return Infinity;
-  }
-  // Reflected in an edge's line; the foot may lie past the edge's ends, where the true least
-  // is longer still, so the line's is a lower bound.
-  const viaX = (x: number): number => Math.hypot(2 * x - ax - bx, ay - by);
-  const viaY = (y: number): number => Math.hypot(ax - bx, 2 * y - ay - by);
-  return Math.min(viaX(west), viaX(east), viaY(south), viaY(north));
-}
-
-/** The share of an edge's distance from the trip's middle counted, for the frame's scale. */
-const EDGE_NEAR = 0.98;
-
-/**
- * Every place the search may ask about: the square its region is cut from, half side
- * d/2 + max(d/2, minMargin) around the midpoint (`shapeFor`, `region.ts`), and a harbour stage's region around
- * each end, each with a corridor's reach.
- */
-export function searchRegion(from: LonLat, to: LonLat, opts: PlanOptions = DEFAULT_PLAN): Bbox {
-  const d = haversine(from, to);
-  const half = d / 2 + Math.max(d / 2, opts.minMargin) + CORRIDOR_REACH;
-  const harbour = opts.harbourMetres + opts.harbourMargin + CORRIDOR_REACH;
-  return union(around([midpoint(from, to)], half), around([from, to], harbour));
-}
-
-const holds = (o: Bbox, i: Bbox): boolean =>
-  o[0] <= i[0] && o[1] <= i[1] && o[2] >= i[2] && o[3] >= i[3];
 
 /**
  * Whether a trip `d` metres long is past `maxDistance` where `api`, the provider, can survey:
@@ -258,6 +154,10 @@ interface Build {
   readonly trip: string;
   result: Promise<Prepping>;
   narrowed: Promise<"narrowed">;
+  /** Requests waiting on it now, and when one last asked for it (`IDLE_BUILD_MS`). */
+  waiting: number;
+  asked: number;
+  readonly cancel: AbortController;
 }
 
 type Preparing = PlanningApiV1 & Required<Pick<PlanningApiV1, "prepare">>;
@@ -399,10 +299,17 @@ async function heldFor(
 
 /**
  * Index builds at once, at most: the one signalk-underkeel runs and one waiting its turn. Each
- * runs until the plugin stops, whoever asked; unbounded, `/plan` requests for distinct trips
+ * runs past the request that asked for it; unbounded, `/plan` requests for distinct trips
  * queued a build each, every one releasing the box a plan was using (2026-12-07).
  */
 export const MAX_BUILDS = 2;
+
+/**
+ * A build no request has waited on or asked for in this long is aborted, ms (2026-12-07): it ran
+ * until the plugin stopped, holding back every build after it. The panel asks again every 23 s
+ * or less while it plans; a build given up on starts again at the next request.
+ */
+export const IDLE_BUILD_MS = 90_000;
 
 /** The answer to a trip whose index would be a build past MAX_BUILDS. */
 export const BUSY: Reply = {
@@ -422,7 +329,10 @@ export type Reach = "held" | "snug" | "whole";
 export class Preparer {
   private readonly builds = new Set<Build>();
 
-  constructor(private readonly waitMs = PREPARE_WAIT_MS) {}
+  constructor(
+    private readonly waitMs = PREPARE_WAIT_MS,
+    private readonly idleMs = IDLE_BUILD_MS
+  ) {}
 
   /** Whether an index is being built for some trip. */
   get busy(): boolean {
@@ -459,7 +369,8 @@ export class Preparer {
     // A build for the region asked for: one in progress for a smaller one does not serve it.
     const need = reach === "whole" ? whole : reach === "snug" ? snug : least;
     for (const b of this.builds) {
-      if (serves(b, need, trip) && (reach === "held" || b.region !== undefined)) {
+      const given = b.cancel.signal.aborted;
+      if (!given && serves(b, need, trip) && (reach === "held" || b.region !== undefined)) {
         return b;
       }
     }
@@ -478,11 +389,16 @@ export class Preparer {
       build.narrowed = fresh();
       was();
     };
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([stop, cancel.signal]);
     const build: Build = {
       region: first,
       trip,
       narrowed: fresh(),
-      result: prepareTrip(api, { from, to, draft, first, least }, stop, narrow)
+      waiting: 0,
+      asked: Date.now(),
+      cancel,
+      result: prepareTrip(api, { from, to, draft, first, least }, signal, narrow)
         .catch((err: Error): Prepping => ({ ok: false, status: 503, error: err.message }))
         .then((r) => {
           this.builds.delete(build);
@@ -490,7 +406,46 @@ export class Preparer {
         })
     };
     this.builds.add(build);
+    this.watch(build);
     return build;
+  }
+
+  /** Aborts `build` once no request has waited on or asked for it in `idleMs`. */
+  private watch(build: Build): void {
+    const check = (): void => {
+      if (!this.builds.has(build)) {
+        return;
+      }
+      const quiet = Date.now() - build.asked;
+      if (build.waiting === 0 && quiet >= this.idleMs) {
+        const s = Math.round(this.idleMs / 1000);
+        build.cancel.abort(new Error(`no plan asked for the chart index build in ${s} s`));
+        return;
+      }
+      const next = build.waiting > 0 ? this.idleMs : this.idleMs - quiet;
+      setTimeout(check, next).unref?.();
+    };
+    setTimeout(check, this.idleMs).unref?.();
+  }
+
+  /** The build's result or its narrowing, or "waiting" past `waited`, counted as asked for. */
+  private async waitOn(
+    build: Build,
+    waited: Promise<"waiting">,
+    keeps: () => boolean
+  ): Promise<Prepping | "narrowed" | "waiting"> {
+    build.waiting++;
+    build.asked = Date.now();
+    try {
+      let r = await Promise.race([build.result, build.narrowed, waited]);
+      while (r === "narrowed" && keeps()) {
+        r = await Promise.race([build.result, build.narrowed, waited]);
+      }
+      return r;
+    } finally {
+      build.waiting--;
+      build.asked = Date.now();
+    }
   }
 
   /**
@@ -499,7 +454,8 @@ export class Preparer {
    * refusal as a reply. A build whose region holds the trip's least region is shared; one that
    * turned past the trip to a smaller region is not, and the trip gets its own, as it does when
    * another trip's region it shared is refused as too large (413). A corridor serves its own
-   * trip alone. The build runs until `stop` (the plugin stopping), not the request.
+   * trip alone. The build runs past the request, until `stop` (the plugin stopping) or no
+   * request has asked for it in `idleMs` (`IDLE_BUILD_MS`).
    *
    * By `reach`: "held", an index the provider holds already when it covers the trip's own
    * ends, else one built for the trip's snug region (`snugRegion`), a part of the search region
@@ -548,10 +504,7 @@ export class Preparer {
       if (!build) {
         return BUSY;
       }
-      let r = await Promise.race([build.result, build.narrowed, waited]);
-      while (r === "narrowed" && serves(build, least, trip)) {
-        r = await Promise.race([build.result, build.narrowed, waited]);
-      }
+      const r = await this.waitOn(build, waited, () => serves(build, least, trip));
       if (r === "narrowed" || (r !== "waiting" && !serves(build, least, trip))) {
         continue;
       }

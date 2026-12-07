@@ -545,7 +545,7 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   any way leaving it.
 
 - A build can take minutes on a Pi. `/plan` waits 20 s for it, then answers 503 with
-  `preparing: true` and `Retry-After: 3` while the build runs on until the plugin stops. The
+  `preparing: true` and `Retry-After: 3` while the build runs on past the request. The
   panel plans again while the build continues, then asks to plan again later if it is still
   unfinished; it writes the plan only into a route unchanged since it was read. A trip whose
   least region lies inside a build's region waits for that build; others start their own, and
@@ -554,9 +554,13 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   runs joins it when asked again, not the index held it was planned on: each retry planned the
   whole trip on that index again before waiting. Two builds run at most (`MAX_BUILDS`, decided
   2026-12-07): a trip that needs a third is answered 503 with `Retry-After: 30` and no
-  `preparing`, building nothing. Each build runs until the plugin stops whoever asked, and
+  `preparing`, building nothing. Each build ran until the plugin stopped, whoever asked, and
   unbounded, `/plan` requests for distinct trips queued a build each, every one releasing the box
-  a plan was using.
+  a plan was using. Decided (2026-12-07): a build no request has waited on or asked for in 90 s
+  (`IDLE_BUILD_MS`) is aborted, as the plugin stopping aborts every build; it held back every
+  build after it. The panel asks again every 23 s or less while it plans; a build given up on
+  starts again at the next request, and one a `/prepare` at a pick asked for is lost when no plan
+  follows within 90 s.
 - A trip `plan()` refuses (over `maxDistance`, or start and destination the same point) builds
   nothing; a region larger than underkeel builds on the machine, even the least, is 413 with its
   reason. How large that is is underkeel's policy.
