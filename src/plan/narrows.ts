@@ -129,12 +129,19 @@ async function fairwayCandidate(
   c: { st: Stage; maxWork: number }
 ): Promise<LonLat[] | undefined> {
   const exhausted = (): boolean => s.work() >= c.maxWork;
-  const f = fairwayRoute(s, ends, {
-    rule: c.st.rule,
-    draft: c.st.opts.preferDraft,
-    reach: Math.max(c.st.opts.accessMetres, LINE_REACH),
-    exhausted
-  });
+  const along = (crossed: boolean): LonLat[] | undefined =>
+    fairwayRoute(s, ends, {
+      rule: c.st.rule,
+      draft: c.st.opts.preferDraft,
+      reach: Math.max(c.st.opts.accessMetres, LINE_REACH),
+      exhausted,
+      crossed
+    });
+  // Lines meeting where they cross (`fairway.ts`) only where they give no way otherwise: the
+  // shortest way along the lines is not always the shortest once drawn, since the band the route
+  // is refined in later (`refined`) follows the way it is given, so a way the lines gave without
+  // a turn at a crossing stays as it was.
+  const f = along(false) ?? (exhausted() ? undefined : along(true));
   if (!f || exhausted()) {
     return undefined;
   }

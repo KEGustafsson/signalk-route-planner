@@ -6,7 +6,7 @@ import type { PassRule } from "../search/passes";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
 import { laidOutFor } from "./laid-out";
-import { bridges, nearest, nearestOn } from "./line-bridges";
+import { bridges, crossingOf, nearest, nearestOn } from "./line-bridges";
 
 /**
  * The fairway stage (plan §4.1 step 15): the way along the charted navigation lines. A swept
@@ -107,12 +107,22 @@ const GRID_SQUARES_AT_MOST = 64;
 const NO_LEGS: readonly number[] = [];
 
 /**
- * Where the lines meet: a line's point within SNAP of another line's leg, by leg. Lines meet at
- * shared points, but a branch often ends on another line's leg between its points (a T), and
- * without that point on the leg the graph falls apart into the lines that happen to share one.
+ * Where the lines meet: a line's point within SNAP of another line's leg, and two legs crossing
+ * (`crossings`), by leg. Lines meet at shared points, but a branch often ends on another line's
+ * leg between its points (a T), and one leading line often crosses the next at no point of
+ * either (an X); without those points on the legs the graph falls apart into the lines that
+ * happen to share one.
  */
-function junctions(legs: [LonLat, LonLat][]): Map<number, LonLat[]> {
+function junctions(legs: [LonLat, LonLat][], crossed = true): Map<number, LonLat[]> {
   const cuts = new Map<number, LonLat[]>();
+  const cut = (j: number, p: LonLat): void => {
+    const held = cuts.get(j);
+    if (held) {
+      held.push(p);
+    } else {
+      cuts.set(j, [p]);
+    }
+  };
   const pad = SNAP / 111_320;
   const boxes = legs.map(([a, b]) => {
     const k = pad / Math.max(Math.cos((a[1] * Math.PI) / 180), 1e-6);
@@ -165,12 +175,7 @@ function junctions(legs: [LonLat, LonLat][]): Map<number, LonLat[]> {
       return;
     }
     if (haversine(p, nearestOn(p, a, b)) <= SNAP) {
-      const held = cuts.get(j);
-      if (held) {
-        held.push(p);
-      } else {
-        cuts.set(j, [p]);
-      }
+      cut(j, p);
     }
   };
   legs.forEach((leg, i) => {
@@ -184,7 +189,81 @@ function junctions(legs: [LonLat, LonLat][]): Map<number, LonLat[]> {
       }
     }
   });
+  if (crossed) {
+    crossings(legs, boxes, { grid, long, square, at }, cut);
+  }
   return cuts;
+}
+
+/** The legs by grid square (`junctions`): each square's legs, and the legs too long to grid. */
+interface LegGrid {
+  grid: Map<number, number[]>;
+  long: number[];
+  square: (v: number) => number;
+  at: (x: number, y: number) => number;
+}
+
+/**
+ * Where two lines cross at no point of either (an X): both legs cut at the crossing, so a way
+ * may turn there from one line onto the other, as a boat turns from one leading line onto the
+ * next where they cross. A crossing within SNAP of a leg's end is a T, which `junctions` joins.
+ * Each pair of legs whose boxes meet is looked at once: a leg against the legs of the grid
+ * squares its box meets, and against the long ones; a long leg against every leg.
+ */
+function crossings(
+  legs: [LonLat, LonLat][],
+  boxes: number[][],
+  g: LegGrid,
+  cut: (j: number, p: LonLat) => void
+): void {
+  const seen = new Set<number>();
+  const n = legs.length;
+  const meet = (i: number, j: number): void => {
+    if (i === j) {
+      return;
+    }
+    const lo = Math.min(i, j);
+    const hi = Math.max(i, j);
+    const key = lo * n + hi;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    const p = boxes[lo] as number[];
+    const q = boxes[hi] as number[];
+    if (
+      (p[2] as number) < (q[0] as number) ||
+      (q[2] as number) < (p[0] as number) ||
+      (p[3] as number) < (q[1] as number) ||
+      (q[3] as number) < (p[1] as number)
+    ) {
+      return;
+    }
+    const [a, b] = legs[lo] as [LonLat, LonLat];
+    const [c, d] = legs[hi] as [LonLat, LonLat];
+    const x = crossingOf(a, b, c, d);
+    if (x && [a, b, c, d].every((e) => haversine(e, x) > SNAP)) {
+      cut(lo, x);
+      cut(hi, x);
+    }
+  };
+  const isLong = new Set(g.long);
+  boxes.forEach((box, i) => {
+    if (isLong.has(i)) {
+      for (let j = 0; j < n; j++) {
+        meet(i, j);
+      }
+      return;
+    }
+    const [w, s, e, north] = box as [number, number, number, number];
+    for (let x = g.square(w); x <= g.square(e); x++) {
+      for (let y = g.square(s); y <= g.square(north); y++) {
+        for (const j of g.grid.get(g.at(x, y)) ?? NO_LEGS) {
+          meet(i, j);
+        }
+      }
+    }
+  });
 }
 
 /** The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres. */
@@ -192,7 +271,8 @@ function graphOf(
   legs: [LonLat, LonLat][],
   ends: [LonLat, LonLat],
   reach: number,
-  bridge = 0
+  bridge = 0,
+  crossed = true
 ): Graph {
   const g = new Graph();
   const joins = [
@@ -200,7 +280,7 @@ function graphOf(
     ...(bridge > 0 ? bridges(legs, bridge) : [])
   ];
   // Each leg with the points an end joins it at, and the lines meeting it, in order along it.
-  const cuts = junctions(legs);
+  const cuts = junctions(legs, crossed);
   for (const { near } of joins) {
     for (const j of near) {
       cuts.set(j.i, [...(cuts.get(j.i) ?? []), j.at]);
@@ -273,14 +353,15 @@ export function lineGraph(
   [a, b]: [LonLat, LonLat],
   draft: number | undefined,
   reach: number,
-  bridge = 0
+  bridge = 0,
+  crossed = true
 ): Graph | undefined {
   const margin = Math.max(2000, haversine(a, b) / 2) / 111_320;
   const k = Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
   const sw: LonLat = [Math.min(a[0], b[0]) - margin / k, Math.min(a[1], b[1]) - margin];
   const ne: LonLat = [Math.max(a[0], b[0]) + margin / k, Math.max(a[1], b[1]) + margin];
   const legs = legsIn(session, sw, ne, draft);
-  return legs.length === 0 ? undefined : graphOf(legs, [a, b], reach, bridge);
+  return legs.length === 0 ? undefined : graphOf(legs, [a, b], reach, bridge, crossed);
 }
 
 /**
@@ -290,9 +371,16 @@ export function lineGraph(
 export function fairwayRoute(
   session: Session,
   [a, b]: [LonLat, LonLat],
-  c: { rule: PassRule; draft?: number; reach: number; exhausted: () => boolean }
+  c: {
+    rule: PassRule;
+    draft?: number;
+    reach: number;
+    exhausted: () => boolean;
+    /** false: lines meet only at shared points and Ts, not where they cross (`crossings`). */
+    crossed?: boolean;
+  }
 ): LonLat[] | undefined {
-  const g = lineGraph(session, [a, b], c.draft, c.reach);
+  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, c.crossed ?? true);
   if (!g) {
     return undefined;
   }

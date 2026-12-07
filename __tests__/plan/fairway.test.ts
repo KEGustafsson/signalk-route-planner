@@ -152,6 +152,112 @@ describe("lines meeting at a T", () => {
   });
 });
 
+describe("lines crossing at an X", () => {
+  /** A session whose every box and leg passes, listing `lines` as navigation lines. */
+  const open = (lines: LonLat[][]): Session => ({
+    halfWidth: 10,
+    box: () => ({ status: "ok", risk: 0, flags: [] }),
+    segment: () => ({ status: "ok", risk: 0, flags: [] }),
+    objects: () =>
+      lines.map((coordinates) => ({
+        class: "NAVLINE",
+        geometry: { type: "LineString" as const, coordinates }
+      })),
+    work: () => 0,
+    pause: () => Promise.resolve()
+  });
+
+  test("the stage's way turns where two lines cross at no point of either", () => {
+    // A runs east through (22.01, 60), B north through it; neither has a point there.
+    const a: LonLat[] = [
+      [22, 60],
+      [22.02, 60]
+    ];
+    const b: LonLat[] = [
+      [22.01, 59.99],
+      [22.01, 60.01]
+    ];
+    const way = fairwayRoute(open([a, b]), [a[0] as LonLat, b[1] as LonLat], {
+      rule: OK_ONLY,
+      reach: 1,
+      exhausted: () => false
+    });
+    expect(way).toBeDefined();
+    // Asked without crossings, as the main search first asks, the lines give no way.
+    const plain = fairwayRoute(open([a, b]), [a[0] as LonLat, b[1] as LonLat], {
+      rule: OK_ONLY,
+      reach: 1,
+      exhausted: () => false,
+      crossed: false
+    });
+    expect(plain).toBeUndefined();
+    const turn = (way as LonLat[])[1] as LonLat;
+    expect(way).toHaveLength(3);
+    expect(turn[0]).toBeCloseTo(22.01, 9);
+    expect(turn[1]).toBeCloseTo(60, 9);
+  });
+
+  test("a long leg is crossed too, and lines that only pass near each other stay apart", () => {
+    // A spans 0.6°, far more of the lookup's grid squares than a leg is gridded by.
+    const a: LonLat[] = [
+      [21.7, 60],
+      [22.3, 60]
+    ];
+    const b: LonLat[] = [
+      [22.01, 59.99],
+      [22.01, 60.01]
+    ];
+    const ask = (lines: LonLat[][], to: LonLat) =>
+      fairwayRoute(open(lines), [[21.7, 60], to], {
+        rule: OK_ONLY,
+        reach: 1,
+        exhausted: () => false
+      });
+    expect(ask([a, b], [22.01, 60.01])).toBeDefined();
+    // B moved 20 m north of A: no crossing, no T, so no way from A onto it.
+    const apart: LonLat[] = [
+      [22.01, 60.00018],
+      [22.01, 60.01]
+    ];
+    expect(ask([a, apart], [22.01, 60.01])).toBeUndefined();
+  });
+
+  test("a plan reaches a sound whose line only crosses the line the start joins", async () => {
+    // A runs north–south past the start; B crosses it at no point of either and runs east
+    // through the sound to the destination. Without the crossing no way along the lines joins
+    // them, and no square fits the sound.
+    const chart: Chart = {
+      ...sound(false),
+      lines: [
+        {
+          class: "NAVLINE",
+          points: [
+            [0, -3000],
+            [0, 3000]
+          ],
+          designDraft: 2.1
+        },
+        {
+          class: "NAVLINE",
+          points: [
+            [-1000, 0],
+            [6000, 0]
+          ],
+          designDraft: 2.1
+        }
+      ]
+    };
+    const r = await plan(
+      syntheticApi(chart),
+      { from: at(-300, 2500), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 },
+      NEVER,
+      NOW,
+      { ...DEFAULT_PLAN, maxWork: 5_000_000 }
+    );
+    expect(r.status).toBe(200);
+  });
+});
+
 describe("flags that describe the water", () => {
   test("do not keep an otherwise accepted unverified leg out", () => {
     const rule = { accept: ["NOT_FOR_NAVIGATION"], probability: 0.01 };

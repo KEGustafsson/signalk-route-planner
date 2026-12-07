@@ -29,6 +29,15 @@ All notable changes to signalk-route-planner are documented here.
   plan takes signalk-underkeel's own at that moment; the line shows it as read just before the
   plan and says so.
 
+### Fixed
+
+- Where the charted lines give no way otherwise, the way along them joins two lines where their
+  legs cross at no point of either, as it joins them at a shared point or where one ends on the
+  other. A route could not turn there from one leading line onto the next, so a sound only the
+  second line passes was left out: GK Port to Stenskär went round Grötö, 9.72 nm, where
+  Gullkrona to Stenskär took the Korsskär line; it now takes it too, 9.25 nm. A way the lines
+  gave before stays as it was.
+
 ## [0.7.0] - 2026-12-06
 
 ### Changed

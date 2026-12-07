@@ -330,7 +330,18 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
     strict route or only a fallback. An end is joined to the lines' points within 2 km
-    (`LINE_REACH`), each joining leg checked. Work, Pargas to Nagu: 1.5 M where the unbounded
+    (`LINE_REACH`), each joining leg checked. Lines join where they share a point, where a point
+    of one lies within 5 m of a leg of the other (a T), and, where the lines give no way
+    otherwise, where two legs cross at no point of either (an X), as a boat turns from one
+    leading line onto the next where they cross (decision, 2026-12-07). Without the X, GK Port to
+    Stenskär (Open Data Charts, planned in fallback) found no way from the east–west leading line
+    onto the Korsskär line, whose sound no 10 m square fits, and went round Grötö: 9.72 nm,
+    against 9.25 nm with it, the way Gullkrona to Stenskär takes. Only where no way is found
+    otherwise, because the shortest way along the lines is not always the shortest once drawn:
+    the band the route is refined in (step 4) follows the way it is given. With crossings
+    always, the Parainen–Nauvo trial's lines' way was 185 m shorter and its route 204 m longer
+    (13.25 nm against 13.14 nm); refining both ways and keeping the shorter tripled the work of
+    Parainen–Nauvo on Open Data Charts and still did not give back its route. Work, Pargas to Nagu: 1.5 M where the unbounded
     search spent 10 M proving nothing shorter; Turku to Nauvo 4.3 M against 11.9 M. A verdict's flags that only describe the water (`SWEPT`,
     `DREDGED`, `FAIRWAY_GAP`, …) no longer keep an accepted `unverified` leg out
     (`search/passes.ts`); `FAIRWAY_GAP` marks a leg held to a fairway's line through the gap its
