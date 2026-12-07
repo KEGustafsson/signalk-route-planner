@@ -201,7 +201,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
    squares never queried and any other flag, such as a hard rule's, stay closed. String
    pulling straightens such a stretch only within itself. The reply carries `fallback` with the
    reason no route passed, and the risky legs come back `fail`, `marginal` or `unverified` from
-   the route check, marked.
+   the route check, marked. A search cut short by the work limit, or bounded by a route in hand
+   (step 15) and finding none shorter, runs no fallback (decision, 2026-12-07): the first
+   refuses with the limit, the second leaves the route in hand standing (`BOUNDED` in
+   `src/plan/search.ts`).
 9. **Diagonal channels.** Squares that meet only at a corner are joined through that corner: a
    path through it lies in the two squares, so its corridor stays in their checked footprints.
 10. **Bounded work.** The search and string pulling count underkeel work units and stop at a
@@ -216,7 +219,13 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     end (`harbourMetres`), and a harbour stage plans the end out to it at the narrow harbour
     corridor (`harbourXte`), in a session of its own. Handovers about as near as the nearest are
     tried most-on-the-way first, so the route does not double back from the nearest free water
-    (`src/plan/handover.ts`). The main search then runs between the handover points, and every
+    (`src/plan/handover.ts`). With `fallback`, every handover is tried strictly before any is
+    tried with the fallback (decision, 2026-12-07): one at a time, a fallback way across a bar to
+    the nearest handover stood where the next was reached round the bar's end and passed. When
+    no handover is reached, not for want of work, a request with `fallback` gets the whole trip
+    from the main search, at the first search's corridor with narrows and the lines' way, no
+    harbour stage, on the work left; a harbour stage that reached its work limit refuses the plan
+    with it, as every search does (invariant 5). The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from
@@ -230,7 +239,9 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     the one part beside the handover was not enough: from Parainen to Stenskär a narrows part
     12 m long lay there, the route ran 350 m past the harbour's way in and back, and the trip
     was 18 940 m where it is 18 019 m eased across parts. A fallback's harbour part is drawn at the fallback's own price, no
-    leg into worse water than it replaced. Parainen's marina to Pargas Port: 15 872 m where it
+    leg into worse water than it replaced. A harbour part that takes over legs of a fallback part
+    is marked as the fallback's itself and drawn at its price (2026-12-07): unmarked, a failing
+    leg it took over was held to the strict rule and refused the plan the fallback was asked for. Parainen's marina to Pargas Port: 15 872 m where it
     was 16 094 m, the turn at the joint 27° where it was 90°. Invariants: the new legs are
     checked at the harbour corridor and proved there by the route check (1).
 13. **Berth legs.** Alongside a quay, even the harbour corridor touches the quay. The harbour
@@ -326,10 +337,22 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     It runs first, in the search's session at the harbour corridor, pulled and its corners cut
     (step 4), and the search then looks only for a way that could stand against it: A* queues
     no square whose length along its cheapest way in and straight line on to the goal reach the
-    lines' way's length (`SearchLimits.bound`; the order stays by cost). The shorter stands; with
+    lines' way's length (`SearchLimits.bound`; the order stays by cost). A square keeps only its
+    cheapest arrival, so under weights, a step or a weighted heuristic a dearer, shorter arrival
+    was dropped and a way under the bound missed (a door 26 squares long behind a dear zone, under
+    a bound of 52). When the bound refused an arrival and no path was found, A* runs once more by
+    length alone (weight 1 on every square the first pass may enter, no step, greed 1), where the
+    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). The
+    shorter stands; with
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
-    strict route or only a fallback. An end is joined to the lines' points within 2 km
+    strict route or only a fallback. A search stuck only at an end (step 12) keeps its refusal
+    beside the lines' way: the harbour stages run, the main search between their handovers bounded
+    by the lines' way, and the harbour's way stands only when every part passes and it is no
+    longer than the lines' way times its slack; else, and when a harbour stage refuses, the lines'
+    way (decision, 2026-12-07). Taking the lines' way at once had a trip that started within 2 km
+    of a line reach a quay up an inlet by one straight leg off the lines, never compared with the
+    harbour stage's way. An end is joined to the lines' points within 2 km
     (`LINE_REACH`), each joining leg checked. Lines join where they share a point, where a point
     of one lies within 5 m of a leg of the other (a T), and, where the lines give no way
     otherwise, where two legs cross at no point of either (an X), as a boat turns from one
@@ -431,10 +454,28 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     costs less at the search's own price (the reach, the detour ratio and the splice rule are in
     `src/plan/second-look.ts`). That trip: 17 190 m where it was 18 939 m. It is not a search for
     the shortest route: a detour away from both ends is not looked at again. Each look draws on
-    the plan's one budget, counted whether its way is taken or not; a look that reaches the work
-    limit refuses the plan with it, as the taut stage's does (step 4). Invariants: the route is
-    proved as every route is (1); a stretch only a fallback finds never replaces one that passes
-    (2); a look out of work answers with the reason, never the route it set out to improve (5).
+    the plan's one budget, counted whether its way is taken or not.
+
+    Decided, 2026-12-07 (this reverses "a look out of work answers with the reason, never the
+    route it set out to improve"): a plan's work is one `Budget` (`src/plan/stages.ts`), handed
+    down the stages. The searches may spend all of `maxWork` and refuse at it (invariant 5); the
+    passes that draw a found route tighter (step 4's taut string, the joints, the narrows'
+    straightening) stop `optionalShare` (15 %) of it short, which the optional passes after the
+    route is found keep: the second look and the shorter route (§4.4). An optional pass never
+    refuses: a look that runs out of work, or finds no way, is dropped and the route stands,
+    proved as every route is. On the review's 9 km trip with an islet and a wall the drawing took
+    half the work left several times over, and the look then refused every budget from 0.9 M to
+    2.0 M work where the route without it was found from 0.9 M. A look from a point that is the
+    trip's other end is not run: it would plan the whole trip again on less work. A look whose way
+    starts at the cut in a harbour part is dropped: its berth leg would lie mid-route. Every part
+    at the harbour corridor is priced alike, harbour parts as narrows, their berth legs at their
+    length. A route searched with `riskWeight` or `preferLines` is not looked at: its parts carry
+    length and narrow water, not the risk or line price both ways were searched by, so a look
+    compared them on terms neither was found by. After a splice the route is drawn tight across
+    the cut where the parts there are of one kind and corridor (`easedAcross`, `joint.ts`), as at
+    a handover. Invariants: the route is proved as every route is (1); a stretch only a fallback
+    finds never replaces one that passes (2); a search out of work still refuses the plan, only
+    the optional look is dropped (5).
 
 ### 4.2 R2: planning beyond the chart box
 
@@ -696,6 +737,9 @@ or a wait the request asks for.
   derived fairway lines: Parainen–Nauvo passes round the south, 18.22 nm; the shorter route
   past Sattmark is 13.6 nm, 29 legs, one of them 98 m across Parainen harbour, charted only as a
   0–3 m depth area between two swept parts of the Haverö–Högen fairway.
+  It is an optional pass (§4.1 step 18, 2026-12-07): it runs on the work the plan left, none when
+  the plan spent it all, and its work counts in the reply's `work`. Before, it ran on a second
+  full `maxWork` the reply did not count.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height
   setting or `design.airHeight`): blocked under a bridge or an overhead cable or pipe whose
   clearance minus the water level rise above its datum is below air height plus

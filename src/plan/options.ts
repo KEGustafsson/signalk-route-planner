@@ -18,6 +18,11 @@ export interface PlanOptions {
   /** The share of `maxWork` after which the search stops and the plan is refused. */
   searchShare: number;
   /**
+   * The share of `maxWork` the passes that draw a found route tighter leave for the optional
+   * passes after it, the second look and the shorter route (`Budget` in `stages.ts`).
+   */
+  optionalShare: number;
+  /**
    * A*'s heuristic weight (weighted A*), for far fewer squares classified. Unsteered, the
    * search's path costs at most this many times the cheapest before string pulling; a steered
    * search's guide may overestimate, so its path has no such bound. 1 is plain A*.
@@ -160,6 +165,7 @@ export const DEFAULT_PLAN: PlanOptions = {
   maxWork: 1_200_000,
   workPerKm: 100_000,
   searchShare: 0.8,
+  optionalShare: 0.15,
   greed: 1.25,
   steerCell: 200,
   steerGreed: 3,

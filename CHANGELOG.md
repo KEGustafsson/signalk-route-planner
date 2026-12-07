@@ -21,6 +21,29 @@ All notable changes to signalk-route-planner are documented here.
 - A request's `boatRoutes: false` keeps to every line laid out for the draft, as documented; it
   was validated and then dropped, so every plan kept to the boating routes. Every request field
   now reaches the plan by one typed list, a compile error when a field is left out.
+- With `fallback: true` (the panel's lowest-risk route), a harbour end is reached by a way
+  that passes before any way across a shoal: every handover is tried strictly before any with
+  the fallback. A fallback route's legs that a harbour part takes over are marked with it, so
+  the plan offers the fallback route asked for instead of refusing it for a failing leg.
+- A harbour stage that reaches the work limit refuses the plan with it; it was answered with a
+  whole-trip fallback route. The whole-trip fallback after a harbour stage with no way out runs
+  at the first search's corridor, with narrows and the lines' way.
+- A second look at a route's ends no longer refuses the plan: a look that runs out of work or
+  finds no way is dropped and the route stands. The passes that draw a route tighter keep 15 %
+  of the work (`optionalShare`) for the second look and the shorter route. A look from the
+  trip's other end, one cut in a harbour part, and one on a route priced by risk or lines are
+  not run; harbour and narrows parts are priced alike; a spliced route is drawn tight across
+  the splice.
+- The shorter route (`shorter: true`) runs on the work the plan left, and its work counts in
+  the reply's `work`; it ran on a second full budget the reply did not count.
+- A trip that starts near the charted lines and ends at a quay the search cannot join runs the
+  harbour stage: its way stands when it passes and is shorter than the way along the lines.
+  With the lines' way in hand no fallback search runs; a search bounded by a route in hand that
+  finds none shorter says so instead of searching for a fallback.
+- A search bounded by a route in hand no longer misses a shorter way that its cheapest
+  arrivals hid under weights or a step: it searches again by length alone.
+- The band refinement no longer returns a route through a point its search had settled as
+  unreachable (a stale heap entry).
 
 ## [0.7.0] - 2026-12-07
 

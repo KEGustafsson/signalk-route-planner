@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
-import { WORK_LIMIT } from "./search";
+import type { SessionResult } from "../oracle/contract";
+import { isBerth } from "./proof";
 import type { Part, Staged } from "./stages";
 
 /**
@@ -23,20 +24,34 @@ export const DETOUR = 1.25;
 const lengthOf = (c: readonly LonLat[]): number =>
   c.slice(1).reduce((s, b, i) => s + haversine(c[i] as LonLat, b), 0);
 
+/** Whether a part is planned at the harbour corridor: a narrows or a harbour part. */
+const atHarbourCorridor = (p: Part | undefined): boolean =>
+  p?.kind === "narrows" || p?.kind === "harbour";
+
+/** The length of a part's berth leg, metres; 0 when it has none. */
+const berthLength = (p: Part): number =>
+  p.coordinates
+    .slice(1)
+    .reduce((s, b, i) => s + (isBerth(p, i) ? haversine(p.coordinates[i] as LonLat, b) : 0), 0);
+
 /**
- * A route's price as the search prices it: its length, narrow water at `narrow` more per
- * metre, and `entry` metres for each passage entered: a narrows part after a part that is not
- * one. Two narrows parts meeting, as a route cut inside a passage and spliced leaves them, are
- * one passage.
+ * A route's price as the search prices it: its length, water at the harbour corridor at `narrow`
+ * more per metre, and `entry` metres for each stretch at the harbour corridor entered: a narrows
+ * or harbour part after a part that is neither. A harbour part is priced as a narrows part is
+ * (2026-12-07): whether an end is stuck depends on the grid, and the same last stretch was 300 m
+ * cheaper when the look's grid sent it to a harbour stage. A berth leg is priced at its length
+ * alone. Two such parts meeting, as a route cut inside a passage and spliced leaves them, are one
+ * passage.
  */
 export function priceOf(parts: readonly Part[], narrow: number, entry = 0): number {
-  return parts.reduce(
-    (s, p, k) =>
-      s +
-      lengthOf(p.coordinates) * (p.kind === "narrows" ? 1 + narrow : 1) +
-      (p.kind === "narrows" && parts[k - 1]?.kind !== "narrows" ? entry : 0),
-    0
-  );
+  return parts.reduce((s, p, k) => {
+    if (!atHarbourCorridor(p)) {
+      return s + lengthOf(p.coordinates);
+    }
+    const berth = berthLength(p);
+    const entered = atHarbourCorridor(parts[k - 1]) ? 0 : entry;
+    return s + (lengthOf(p.coordinates) - berth) * (1 + narrow) + berth + entered;
+  }, 0);
 }
 
 /** `parts` up to their point `at`, a vertex of theirs, and from it on. */
@@ -66,7 +81,7 @@ const fallen = (parts: readonly Part[]): boolean => parts.some((p) => p.fallback
  * that does not pass where the stretch it replaces crossed none.
  */
 function spliced(
-  found: readonly Part[],
+  found: Part[],
   again: readonly Part[],
   at: LonLat,
   end: "start" | "end",
@@ -76,12 +91,12 @@ function spliced(
   const [head, tail] = cutAt(found, at);
   const old = end === "end" ? tail : head;
   if (fallen(again) && !fallen(old)) {
-    return [...found];
+    return found;
   }
   // The whole routes compared: a cut inside a passage leaves its entry with the part that stays.
   const candidate = end === "end" ? [...head, ...again] : [...again, ...tail];
   if (priceOf(candidate, narrow, entry) >= priceOf(found, narrow, entry) - 1) {
-    return [...found];
+    return found;
   }
   return candidate;
 }
@@ -95,23 +110,39 @@ export function lookFrom(path: readonly LonLat[], end: "start" | "end"): LonLat 
   const pts = end === "end" ? [...path].reverse() : [...path];
   const tip = pts[0] as LonLat;
   const i = pts.findIndex((p) => haversine(p, tip) >= LOOK);
-  if (i <= 1) {
+  // The other end of the route is no stretch of it: looking from there plans the trip again.
+  if (i <= 1 || i === pts.length - 1) {
     return undefined;
   }
   const at = pts[i] as LonLat;
   return lengthOf(pts.slice(0, i + 1)) > DETOUR * haversine(at, tip) ? at : undefined;
 }
 
+/** Whether the look's parts start (`end` "end") or end ("start") in a harbour part at the cut. */
+const harbourAtCut = (again: readonly Part[], end: "start" | "end"): boolean =>
+  (end === "end" ? again[0] : again[again.length - 1])?.kind === "harbour";
+
 /**
  * `found` after a second look at each end: `plan` plans a stretch of the route as a trip of its
- * own on the work left; the cheaper of the two ways stands. Every look's work counts, the ones
- * whose way is not taken included, and a look that runs out of work refuses the plan with the
- * work limit, as a plan that reaches its limit is (invariant 5).
+ * own on the work left; the cheaper of the two ways stands, drawn tight across the joint by
+ * `ease`. Every look's work counts, the ones whose way is not taken included. A look is optional
+ * (`Budget` in `stages.ts`, decided 2026-12-07): one refused, out of work or not, is dropped and
+ * the route stands; it refused the plan with the work limit before. A look whose way starts its
+ * cut end in a harbour part is dropped too: its berth leg would lie mid-route.
  */
 export async function secondLook(
   found: Staged,
   plan: (a: LonLat, b: LonLat, maxWork: number) => Promise<Staged>,
-  c: { maxWork: number; narrow: number; entry?: number }
+  c: {
+    maxWork: number;
+    narrow: number;
+    entry?: number;
+    ease?: (
+      parts: Part[],
+      at: LonLat,
+      maxWork: number
+    ) => Promise<SessionResult<{ parts: Part[]; work: number }>>;
+  }
 ): Promise<Staged> {
   if (!found.ok) {
     return found;
@@ -133,16 +164,20 @@ export async function secondLook(
     }
     work += again.work;
     squares += again.ok ? again.squares : again.refusal.squares;
-    // A look found its way and the work past the limit with it, as the checks after a search
-    // may take it, or ran out: the plan reached its limit either way.
-    if (work >= c.maxWork || (!again.ok && again.refusal.reason === WORK_LIMIT)) {
-      const unverified = again.ok ? 0 : again.refusal.unverified;
-      const refusal = { ok: false as const, reason: WORK_LIMIT, direct: found.direct, squares };
-      return { ok: false, refusal: { ...refusal, unverified, work }, direct: found.direct, work };
+    if (!again.ok || harbourAtCut(again.parts, end)) {
+      continue;
     }
-    if (again.ok) {
-      parts = spliced(parts, again.parts, at, end, c.narrow, c.entry);
+    const candidate = spliced(parts, again.parts, at, end, c.narrow, c.entry);
+    if (candidate === parts || !c.ease) {
+      parts = candidate;
+      continue;
     }
+    const drawn = await c.ease(candidate, at, Math.max(0, c.maxWork - work));
+    if (!drawn.ok) {
+      return drawn;
+    }
+    work += drawn.value.work;
+    parts = drawn.value.parts;
   }
   return { ...found, parts, work, squares };
 }

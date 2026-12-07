@@ -2,7 +2,14 @@ import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
 import type { Verdict } from "../../src/oracle/contract";
-import { aroundTurns, bandAroundTurns, bandShortest, pieces } from "../../src/search/band";
+import type { ThetaGraph } from "../../src/search/band";
+import {
+  aroundTurns,
+  bandAroundTurns,
+  bandShortest,
+  pieces,
+  thetaStar
+} from "../../src/search/band";
 import { OK_ONLY, passes } from "../../src/search/passes";
 import type { TautRule } from "../../src/search/taut";
 import { taut } from "../../src/search/taut";
@@ -179,6 +186,98 @@ describe("band refinement", () => {
           );
         }
       )
+    );
+  });
+});
+
+describe("lazy Theta* on the band", () => {
+  /** A graph of `pos` with neighbours `nb`, the legs listed in `pass` passing, the last node the goal. */
+  const graph = (pos: [number, number][], nb: number[][], pass: [number, number][]): ThetaGraph => {
+    const ok = new Set(pass.map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`));
+    return {
+      size: pos.length,
+      samples: pos,
+      pos: (i) => pos[i] as [number, number],
+      neighbours: (i) => nb[i] as number[],
+      leg: (u, v) => ok.has(`${Math.min(u, v)}-${Math.max(u, v)}`)
+    };
+  };
+  /** Whether `path` starts at the start and every leg of it passes. */
+  const sound = (g: ThetaGraph, path: number[] | "work" | undefined): boolean =>
+    path === undefined ||
+    (path !== "work" &&
+      path[0] === 0 &&
+      path.slice(1).every((v, k) => g.leg(path[k] as number, v)));
+
+  test("a point reset for want of a passing leg is not closed by its stale heap entry", async () => {
+    // Found by search over small graphs (review planner-search, 2026-12-07): the goal is reached
+    // twice, reset when no leg to it passes, then taken by its older entry with no parent.
+    const g = graph(
+      [
+        [0, 0],
+        [1, -1],
+        [1, 1],
+        [4, 1],
+        [0, 2],
+        [5, 0]
+      ],
+      [
+        [1, 2, 4, 5],
+        [0, 2, 3, 4, 5],
+        [0, 1, 3],
+        [1, 2, 5],
+        [0, 1],
+        [0, 1, 3]
+      ],
+      [
+        [0, 2],
+        [0, 3],
+        [0, 4],
+        [1, 2],
+        [1, 3],
+        [2, 4]
+      ]
+    );
+    expect(await thetaStar(g, open)).toBeUndefined();
+  });
+
+  test("property: every path starts at the start and every leg of it passes", async () => {
+    const graphs = fc
+      .integer({ min: 5, max: 7 })
+      .chain((n) =>
+        fc.record({
+          inner: fc.array(
+            fc.tuple(fc.integer({ min: 0, max: 4 }), fc.integer({ min: -2, max: 2 })),
+            {
+              minLength: n - 2,
+              maxLength: n - 2
+            }
+          ),
+          edges: fc.array(fc.boolean(), { minLength: n * n, maxLength: n * n }),
+          legs: fc.array(fc.boolean(), { minLength: n * n, maxLength: n * n })
+        })
+      )
+      .map(({ inner, edges, legs }) => {
+        const pos: [number, number][] = [[0, 0], ...inner, [5, 0]];
+        const n = pos.length;
+        const nb: number[][] = pos.map(() => []);
+        const pass: [number, number][] = [];
+        for (let a = 0; a < n; a++) {
+          for (let b = a + 1; b < n; b++) {
+            if (edges[a * n + b] === true) {
+              (nb[a] as number[]).push(b);
+              (nb[b] as number[]).push(a);
+            }
+            if (legs[a * n + b] === true) {
+              pass.push([a, b]);
+            }
+          }
+        }
+        return graph(pos, nb, pass);
+      });
+    await fc.assert(
+      fc.asyncProperty(graphs, async (g) => sound(g, await thetaStar(g, open))),
+      { numRuns: 2000 }
     );
   });
 });

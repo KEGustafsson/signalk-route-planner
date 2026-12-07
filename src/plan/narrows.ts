@@ -30,7 +30,13 @@ import type { Part, Stage } from "./stages";
 
 /** A main search's outcome; a route through narrows carries its parts. */
 type Found = Extract<SearchOutcome, { ok: true }>;
-export type Main = SearchOutcome & { parts?: Part[] };
+export type MainFound = Found & { parts?: Part[] };
+/**
+ * A refusal only stuck at an end (`stuck`) with the way along the lines in hand carries that way,
+ * drawn as a found route is (`lines`): the harbour stage decides whether a way through the
+ * harbour is shorter (`stages.ts`).
+ */
+export type Main = MainFound | (Extract<SearchOutcome, { ok: false }> & { lines?: MainFound });
 
 /** The request's corridor less the harbour corridor, metres. */
 const wideMargin = (st: Stage, xteLimit: number | undefined): number =>
@@ -158,27 +164,33 @@ async function fairwayCandidate(
  * shorter stands, but with preference lines FAIRWAY_GAIN, so a route kept to starboard of a
  * two-way line stays where the lines' own way runs on it.
  */
-const slack = (st: Stage): number => (st.opts.preferLines ? 1 / (1 - FAIRWAY_GAIN) : 1);
+export const slack = (st: Stage): number => (st.opts.preferLines ? 1 / (1 - FAIRWAY_GAIN) : 1);
 
 /**
  * The search's outcome, or the way along the lines when that is in hand and the search found
  * none for a reason other than its work limit, only a fallback, or a way longer than the lines'
  * by more than its `slack`. A search cut short by the work limit refuses the plan (invariant 5).
+ * A search stuck only at an end keeps its refusal with the lines' way beside it (`lines`): a
+ * harbour stage may find a shorter way, and `stagesOnce` keeps the cheaper.
  */
 function shorter(
   o: SearchOutcome,
   f: LonLat[] | undefined,
   c: { slack: number; work: number }
-): SearchOutcome {
+): SearchOutcome & { lines?: LonLat[] } {
   const work = c.work;
-  const better =
-    f !== undefined &&
-    (o.ok
-      ? o.fallback !== undefined || lengthOf(o.coordinates) > c.slack * lengthOf(f)
-      : o.reason !== WORK_LIMIT);
-  return better && f
-    ? { ok: true, coordinates: f, direct: o.direct, squares: o.squares, work }
-    : { ...o, work };
+  if (f === undefined) {
+    return { ...o, work };
+  }
+  const lines = { ok: true as const, coordinates: f, direct: o.direct, squares: o.squares, work };
+  if (o.ok) {
+    const longer = o.fallback !== undefined || lengthOf(o.coordinates) > c.slack * lengthOf(f);
+    return longer ? lines : { ...o, work };
+  }
+  if (o.reason === WORK_LIMIT) {
+    return { ...o, work };
+  }
+  return o.stuck ? { ...o, work, lines: f } : lines;
 }
 
 /**
@@ -245,18 +257,52 @@ export async function mainSearch(
   const search = { ...st.opts, ...opts, wideMargin: wideMargin(st, xteLimit) };
   const params = { ...st.params, xteLimit: st.opts.harbourXte };
   // The way along the lines first, then the search, in one session at the harbour corridor:
-  // with the lines' way in hand the search looks only for a way that could stand against it,
-  // no longer than its length times its slack.
+  // with the lines' way in hand, or a stage's bound, the search looks only for a way that could
+  // stand against it, no longer than its length times its slack, and for no fallback, which the
+  // lines' way, strict, would stand against.
   const narrow = await st.api.session(params, st.signal, async (s) => {
     const f = await fairwayCandidate(s, ends, { st, maxWork: budget });
-    const bound = f && { lengthBound: slack(st) * lengthOf(f) };
-    const o = await searchRoute(s, ends[0], ends[1], { ...search, ...bound }, st.rule, st.fallback);
+    const bound = Math.min(search.lengthBound ?? Infinity, f ? slack(st) * lengthOf(f) : Infinity);
+    const bounded = Number.isFinite(bound);
+    const o = await searchRoute(
+      s,
+      ends[0],
+      ends[1],
+      { ...search, ...(bounded && { lengthBound: bound }) },
+      st.rule,
+      st.fallback && !bounded
+    );
     return shorter(o, f, { slack: slack(st), work: s.work() });
   });
   if (!narrow.ok) {
     return narrow;
   }
-  const n = narrow.value;
+  const { lines, ...n } = narrow.value;
+  if (n.ok || !lines) {
+    return finished(st, n, ends, xteLimit, budget);
+  }
+  // Stuck at an end with the lines' way in hand: that way drawn as a found route is, beside the
+  // refusal, for the harbour stage to beat.
+  const way = { ok: true as const, coordinates: lines, direct: n.direct, squares: n.squares };
+  const drawn = await finished(st, { ...way, work: n.work }, ends, xteLimit, budget);
+  if (!drawn.ok || !drawn.value.ok) {
+    return drawn;
+  }
+  const d = drawn.value;
+  return { ok: true, value: { ...n, direct: d.direct, work: d.work, lines: d } };
+}
+
+/**
+ * The search's outcome at the request's corridor: a route split into its parts there
+ * (`withParts`), a refusal with the request corridor's direct line.
+ */
+async function finished(
+  st: Stage,
+  n: SearchOutcome,
+  ends: [LonLat, LonLat],
+  xteLimit: number | undefined,
+  budget: number
+): Promise<SessionResult<Main>> {
   const route = n.ok ? n.coordinates : ends;
   const split = await atRequestCorridor(st, route, ends, n.ok && n.fallback !== undefined);
   if (!split.ok) {
@@ -285,10 +331,12 @@ async function withParts(
   const parts = narrowParts(n.coordinates, wide, xteLimit, st.opts.harbourXte, n.fallback);
   let final = parts;
   let work = n.work;
+  // Drawing never takes the work kept for the optional passes after the route (`Budget`).
+  const drawing = budget - (st.reserve ?? 0);
   // A fallback route keeps its own pulling, and a route kept to lines its price for them.
   const drawn = n.fallback === undefined && !st.opts.preferLines;
   if (drawn && parts.some((p) => p.coordinates.length > 2)) {
-    const straight = await straightened(st, parts, budget - work);
+    const straight = await straightened(st, parts, Math.max(0, drawing - work));
     if (!straight.ok) {
       return straight;
     }
@@ -297,7 +345,7 @@ async function withParts(
   }
   // Each passage then earns its place on the route drawn, or gives way to the way round it.
   if (drawn && final.some((p) => p.kind === "narrows")) {
-    const earned = await earnedParts(st, final, xteLimit, budget - work);
+    const earned = await earnedParts(st, final, xteLimit, Math.max(0, drawing - work));
     if (!earned.ok) {
       return earned;
     }

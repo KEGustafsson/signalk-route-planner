@@ -1,12 +1,13 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanningApiV1, SessionParams, SessionResult, Verdict } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
-import { eased } from "./joint";
+import { eased, easedAcross } from "./joint";
 import { secondLook } from "./second-look";
-import type { Main } from "./narrows";
-import { mainSearch } from "./narrows";
+import type { Main, MainFound } from "./narrows";
+import { mainSearch, slack } from "./narrows";
 import type { PlanOptions } from "./options";
-import { same } from "./proof";
+import { joined, same } from "./proof";
+import { haversine } from "../foundation/geo";
 import type { SearchOutcome } from "./search";
 import { searchRoute, WORK_LIMIT } from "./search";
 
@@ -49,11 +50,30 @@ export interface Stage {
   opts: PlanOptions;
   rule: PassRule;
   fallback: boolean;
+  /** Work kept from the passes that draw a found route tighter (`Budget.reserve`); absent, none. */
+  reserve?: number;
 }
 
+/**
+ * The work of one plan's stages (plan §4.1 step 18, decided 2026-12-07). The searches may spend
+ * all of `maxWork` and refuse at it; the passes that draw a found route tighter stop `reserve`
+ * short of it, which the optional passes after the route is found keep: the second look and the
+ * shorter route (`shorter.ts`). An optional pass never refuses: one that runs out of work is
+ * dropped, and the route it set out to improve stands, proved as every route is.
+ */
+export interface Budget {
+  maxWork: number;
+  reserve: number;
+}
+
+/** The plan's budget: `maxWork`, `optionalShare` of it kept for the optional passes. */
+export const budgetOf = (opts: PlanOptions): Budget => ({
+  maxWork: opts.maxWork,
+  reserve: Math.max(0, Math.min(1, opts.optionalShare)) * opts.maxWork
+});
+
 /** The parts of a main search's route: its narrows and the rest, or one route part. */
-const mainParts = (o: Extract<Main, { ok: true }>, xteLimit?: number): Part[] =>
-  o.parts ?? [routePart(o, xteLimit)];
+const mainParts = (o: MainFound, xteLimit?: number): Part[] => o.parts ?? [routePart(o, xteLimit)];
 
 const routePart = (o: Extract<SearchOutcome, { ok: true }>, xteLimit?: number): Part => ({
   kind: "route",
@@ -74,7 +94,11 @@ type HarbourFound =
     }
   | { refused: string; work: number; squares: number };
 
-/** The harbour stage at one end: a route from `point` to the first handover it reaches. */
+/**
+ * The harbour stage at one end: a route from `point` to the first handover it reaches, every
+ * handover tried strictly before any with the fallback, so a fallback way to the first never
+ * stands where a passing way to the next exists.
+ */
 function harbourStage(
   st: Stage,
   end: "start" | "end",
@@ -89,19 +113,26 @@ function harbourStage(
     async (s) => {
       // Each handover in a small region of its own: it bounds what a fallback search crosses.
       const search = { ...opts, minMargin: opts.harbourMargin, harbourMetres: 0 };
+      const tried = candidates.slice(0, MAX_HANDOVERS);
+      // Why each handover's strict search found none: the fallback pass starts from it.
+      const strict: string[] = [];
       let reason = "no handover";
       // Every handover tried counts its squares, the ones that found no way included.
       let squares = 0;
-      for (const h of candidates.slice(0, MAX_HANDOVERS)) {
-        const [a, b]: [LonLat, LonLat] = end === "start" ? [point, h] : [h, point];
-        const o = await searchRoute(s, a, b, search, st.rule, st.fallback, opts.berthMetres);
-        squares += o.squares;
-        if (o.ok) {
-          return { found: o, handover: h, work: s.work(), squares };
-        }
-        reason = o.reason;
-        if (/work limit/.test(o.reason)) {
-          break;
+      for (const pass of st.fallback ? [false, true] : [false]) {
+        for (const [k, h] of tried.entries()) {
+          const [a, b]: [LonLat, LonLat] = end === "start" ? [point, h] : [h, point];
+          const how = pass ? { after: strict[k] ?? reason } : false;
+          const o = await searchRoute(s, a, b, search, st.rule, how, opts.berthMetres);
+          squares += o.squares;
+          if (o.ok) {
+            return { found: o, handover: h, work: s.work(), squares };
+          }
+          strict[k] = pass ? (strict[k] ?? o.reason) : o.reason;
+          reason = o.reason;
+          if (o.reason === WORK_LIMIT) {
+            return { refused: reason, work: s.work(), squares };
+          }
         }
       }
       return { refused: reason, work: s.work(), squares };
@@ -170,40 +201,41 @@ async function harbours(
 }
 
 /**
- * When a harbour stage finds no way out and the request asked for `fallback`: the whole route
- * in fallback, its risky legs marked, on the work that is left; else the harbour refusal.
+ * When a harbour stage finds no way out, not for want of work, and the request asked for
+ * `fallback`: the whole route in fallback, its risky legs marked, on the work that is left, by
+ * the main search at the corridor the first search used, with no harbour stage; else the
+ * harbour refusal.
  */
 async function lastResort(
   st: Stage,
   ends: [LonLat, LonLat],
   refused: Extract<Staged, { refusal: unknown }>,
+  run: Run,
   xteLimit?: number
 ): Promise<Staged> {
   const left = st.opts.maxWork - refused.work;
   if (left <= 0) {
     return { ...refused, refusal: { ...refused.refusal, reason: WORK_LIMIT } };
   }
-  const opts = { ...st.opts, harbourMetres: 0, maxWork: left };
-  const whole = await st.api.session(st.params, st.signal, (s) =>
-    searchRoute(s, ends[0], ends[1], opts, st.rule, st.fallback)
-  );
+  const whole = await run(ends[0], ends[1], { harbourMetres: 0, maxWork: left });
   if (!whole.ok) {
     return whole;
   }
-  if (!whole.value.ok) {
+  const o = whole.value;
+  if (!o.ok) {
     // Its work counts, and so does its running out of it: the harbour refusal otherwise.
-    const work = refused.work + whole.value.work;
-    const reason = whole.value.reason === WORK_LIMIT ? WORK_LIMIT : refused.refusal.reason;
-    const squares = refused.refusal.squares + whole.value.squares;
+    const work = refused.work + o.work;
+    const reason = o.reason === WORK_LIMIT ? WORK_LIMIT : refused.refusal.reason;
+    const squares = refused.refusal.squares + o.squares;
     return { ...refused, refusal: { ...refused.refusal, reason, work, squares }, work };
   }
   return {
     ok: true,
-    parts: [routePart(whole.value, xteLimit)],
+    parts: mainParts(o, xteLimit),
     direct: refused.direct,
-    work: refused.work + whole.value.work,
+    work: refused.work + o.work,
     // Every stage's squares: the first search's, the harbour stages' and this one's.
-    squares: refused.refusal.squares + whole.value.squares
+    squares: refused.refusal.squares + o.squares
   };
 }
 
@@ -217,19 +249,32 @@ export async function stages(
   to: LonLat,
   xteLimit?: number
 ): Promise<Staged> {
-  const found = await stagesOnce(st, from, to, xteLimit);
+  const budget = budgetOf(st.opts);
+  const found = await stagesOnce({ ...st, reserve: budget.reserve }, from, to, xteLimit);
+  // The look compares by length and narrow water: a route priced by risk or by lines has a price
+  // the parts do not carry, so it is not looked at again.
+  if (st.opts.riskWeight > 0 || st.opts.preferLines) {
+    return found;
+  }
   return secondLook(
     found,
-    (a, b, maxWork) => stagesOnce({ ...st, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
+    // A look is itself optional: it keeps nothing back.
+    (a, b, maxWork) =>
+      stagesOnce({ ...st, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
     {
-      maxWork: st.opts.maxWork,
+      maxWork: budget.maxWork,
       narrow: st.opts.narrows ? Math.max(st.opts.narrowWeight, 0) : 0,
-      entry: st.opts.narrows ? Math.max(st.opts.narrowEntry, 0) : 0
+      entry: st.opts.narrows ? Math.max(st.opts.narrowEntry, 0) : 0,
+      ease: (parts, at, maxWork) => easedAcross(st, parts, at, maxWork)
     }
   );
 }
 
-/** The main search, then harbour stages for the ends it could not join, then the main again. */
+/**
+ * The main search, then harbour stages for the ends it could not join, then the main again.
+ * Where the main search had the lines' way in hand (`Main.lines`), the stages look only for a
+ * shorter way, and the lines' way stands when they find none or refuse.
+ */
 async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number): Promise<Staged> {
   const run: Run = (a, b, opts) => mainSearch(st, [a, b], opts, xteLimit);
   const first = await run(from, to, {});
@@ -249,14 +294,43 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
   if (!o.stuck) {
     return { ok: false, refusal: o, direct: o.direct, work: o.work };
   }
-  const h = await harbours(st, o, o.stuck, [from, to]);
-  if (!("ends" in h)) {
-    return "refusal" in h && st.fallback ? lastResort(st, [from, to], h, xteLimit) : h;
+  const { lines, ...refused } = o;
+  const h = await harbours(st, refused, o.stuck, [from, to]);
+  if ("error" in h) {
+    return h;
   }
-  return between(st, o, h, [from, to], xteLimit, run);
+  const along = (work: number): Staged => ({
+    ok: true,
+    parts: mainParts(lines as MainFound, xteLimit),
+    direct: o.direct,
+    work,
+    squares: (lines as MainFound).squares
+  });
+  if (!("ends" in h)) {
+    if (lines) {
+      return along(h.work);
+    }
+    // A harbour stage cut short may have missed a way out: the limit, never a fallback.
+    const cut = h.refusal.reason === WORK_LIMIT;
+    return st.fallback && !cut ? lastResort(st, [from, to], h, run, xteLimit) : h;
+  }
+  const bound = lines && slack(st) * lengthOf(joined(mainParts(lines, xteLimit)));
+  const b = await between(st, refused, h, [from, to], xteLimit, run, bound);
+  if (!lines || "error" in b) {
+    return b;
+  }
+  if (!b.ok) {
+    return along(b.work);
+  }
+  // The harbour's way stands only when it passes and is no longer than the lines' way allows.
+  const passing = b.parts.every((p) => p.fallback === undefined);
+  return passing && lengthOf(joined(b.parts)) <= (bound as number) ? b : along(b.work);
 }
 
 type Run = (a: LonLat, b: LonLat, opts: Partial<PlanOptions>) => Promise<SessionResult<Main>>;
+
+const lengthOf = (c: readonly LonLat[]): number =>
+  c.slice(1).reduce((sum, p, i) => sum + haversine(c[i] as LonLat, p), 0);
 
 /** After the harbour stages: the main search between their handovers, within the one budget. */
 async function between(
@@ -265,7 +339,8 @@ async function between(
   h: { ends: Ends; work: number; squares: number },
   points: [LonLat, LonLat],
   xteLimit: number | undefined,
-  run: Run
+  run: Run,
+  lengthBound?: number
 ): Promise<Staged> {
   const [from, to] = points;
   let work = h.work;
@@ -289,7 +364,10 @@ async function between(
   if (h.ends.start && h.ends.end && same(a, b)) {
     return { ok: true, parts: harbourParts([]), direct: o.direct, work, squares: h.squares };
   }
-  const inner = await run(a, b, { maxWork: st.opts.maxWork - work });
+  const inner = await run(a, b, {
+    maxWork: st.opts.maxWork - work,
+    ...(lengthBound !== undefined && { lengthBound })
+  });
   if (!inner.ok) {
     return inner;
   }
@@ -301,19 +379,14 @@ async function between(
   if (work >= st.opts.maxWork) {
     return limit();
   }
-  // The harbour parts and the route between them meet at the handovers: eased there.
-  const joined = await eased(
-    st,
-    harbourParts(mainParts(inner.value, xteLimit)),
-    st.opts.maxWork - work
-  );
-  if (!joined.ok) {
-    return joined;
+  // The harbour parts and the route between them meet at the handovers: eased there, a drawing
+  // pass, on the work short of the reserve (`Budget`), refusing nothing.
+  const drawing = Math.max(0, st.opts.maxWork - (st.reserve ?? 0) - work);
+  const easedParts = await eased(st, harbourParts(mainParts(inner.value, xteLimit)), drawing);
+  if (!easedParts.ok) {
+    return easedParts;
   }
-  work += joined.value.work;
-  if (work >= st.opts.maxWork) {
-    return limit();
-  }
-  const { parts } = joined.value;
+  work += easedParts.value.work;
+  const { parts } = easedParts.value;
   return { ok: true, parts, direct: o.direct, work, squares: h.squares + inner.value.squares };
 }

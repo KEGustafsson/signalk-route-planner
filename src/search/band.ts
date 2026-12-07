@@ -211,6 +211,16 @@ class Band {
   }
 }
 
+/** What Theta* reads of a band (`Band`): its nodes, the route's samples first and last the goal. */
+export interface ThetaGraph {
+  readonly size: number;
+  readonly samples: readonly unknown[];
+  pos(id: number): XY;
+  /** Whether the leg between two nodes passes. */
+  leg(u: number, v: number): boolean;
+  neighbours(id: number): number[];
+}
+
 /** The eight grid points around one. */
 const KING = DIRS.slice(0, 8);
 
@@ -224,7 +234,10 @@ const AROUND: readonly [number, number][] = [[0, 0], ...KING];
  * the point joins the nearest-to-start point around it whose leg to it passes. A leg is checked
  * once a point taken.
  */
-async function thetaStar(band: Band, limits: PullLimits): Promise<number[] | "work" | undefined> {
+export async function thetaStar(
+  band: ThetaGraph,
+  limits: PullLimits
+): Promise<number[] | "work" | undefined> {
   const goal = band.samples.length - 1;
   const end = band.pos(goal);
   const { g, back, done, heap } = begun(band, end);
@@ -242,7 +255,9 @@ async function thetaStar(band: Band, limits: PullLimits): Promise<number[] | "wo
       return "work";
     }
     const u = heap.pop();
-    if (done[u] === 1) {
+    // A point reset for want of a passing leg waits to be reached again: an entry queued before
+    // the reset is stale, and taking it would close the point with no parent and no cost.
+    if (done[u] === 1 || (u !== 0 && (back[u] as number) < 0)) {
       continue;
     }
     if (!settle(u)) {
@@ -269,7 +284,7 @@ async function thetaStar(band: Band, limits: PullLimits): Promise<number[] | "wo
 }
 
 /** A search's state with the route's first sample queued: costs, parents, the points taken. */
-function begun(band: Band, end: XY) {
+function begun(band: ThetaGraph, end: XY) {
   const g = new Float64Array(band.size).fill(Infinity);
   const heap = new Heap<number>();
   g[0] = 0;
@@ -282,7 +297,7 @@ function begun(band: Band, end: XY) {
  * else with the best taken neighbour whose leg passes as its parent; false when none does.
  */
 function settler(
-  band: Band,
+  band: ThetaGraph,
   s: { g: Float64Array; back: Int32Array; done: Uint8Array },
   via: (from: number, v: number) => number
 ): (u: number) => boolean {

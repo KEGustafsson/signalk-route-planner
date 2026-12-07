@@ -61,7 +61,7 @@ async function tightened(
 function head(
   parts: readonly Part[],
   reach: number
-): { points: LonLat[]; cut: LonLat; rest: Part[] } | undefined {
+): { points: LonLat[]; cut: LonLat; rest: Part[]; touched: Part[] } | undefined {
   const points: LonLat[] = [];
   let left = reach;
   for (let k = 0; k < parts.length; k++) {
@@ -77,7 +77,12 @@ function head(
         const tail = same(cut, b) ? c.slice(i + 1) : c.slice(i);
         // Cut at this part's last point: the next part starts there already.
         const own = tail.length > 0 ? [{ ...(parts[k] as Part), coordinates: [cut, ...tail] }] : [];
-        return { points, cut, rest: [...own, ...parts.slice(k + 1)] };
+        return {
+          points,
+          cut,
+          rest: [...own, ...parts.slice(k + 1)],
+          touched: parts.slice(0, k + 1)
+        };
       }
       left -= len;
       points.push(b);
@@ -85,7 +90,7 @@ function head(
   }
   // The parts end within the reach: the stretch is all of them, cut at their last point.
   const cut = points.pop();
-  return cut ? { points, cut, rest: [] } : undefined;
+  return cut ? { points, cut, rest: [], touched: [...parts] } : undefined;
 }
 
 /** `part` with its coordinates in the reverse order. */
@@ -112,11 +117,15 @@ async function easedStart(
   // The berth leg, from the quay to the berth point, stays as it is.
   const lead = harbour.berth ? 1 : 0;
   const points = [...h.slice(lead), ...stretch.points.slice(1), stretch.cut];
-  const tight = await tightened(s, st, harbour, points, maxWork);
+  // The harbour part takes over legs of the parts the stretch reaches: one of them found only by
+  // the fallback marks it so, its failing legs and all, and draws it at the fallback's price.
+  const fallback = harbour.fallback ?? stretch.touched.find((p) => p.fallback)?.fallback;
+  const merged: Part = fallback === undefined ? harbour : { ...harbour, fallback };
+  const tight = await tightened(s, st, merged, points, maxWork);
   if (!tight) {
     return [harbour, after];
   }
-  return [{ ...harbour, coordinates: [...h.slice(0, lead), ...tight] }, stretch.rest];
+  return [{ ...merged, coordinates: [...h.slice(0, lead), ...tight] }, stretch.rest];
 }
 
 /** As `easedStart`, for the parts before the destination's harbour part and that part. */
@@ -167,5 +176,62 @@ export function eased(
       out = [...out.slice(0, lead), ...rest, h];
     }
     return { parts: out.filter((p) => p.coordinates.length > 1), work: s.work() };
+  });
+}
+
+/** The points of `c` within `reach` metres along it of its point `i`, either side: their indexes. */
+function around(c: readonly LonLat[], i: number, reach: number): [number, number] {
+  let lo = i;
+  for (let d = 0; lo > 0 && d < reach; lo--) {
+    d += haversine(c[lo - 1] as LonLat, c[lo] as LonLat);
+  }
+  let hi = i;
+  for (let d = 0; hi < c.length - 1 && d < reach; hi++) {
+    d += haversine(c[hi] as LonLat, c[hi + 1] as LonLat);
+  }
+  return [lo, hi];
+}
+
+/**
+ * `parts` drawn tight across their point `at`, where a second look spliced a stretch in
+ * (`second-look.ts`): the turn there was placed for the old way and no pass draws across it.
+ * Where the parts meeting at `at` are of one kind, corridor and fallback, they become one part
+ * and its points within JOINT_REACH of `at` either side are drawn tight (`search/taut.ts`) in a
+ * session at its corridor, on at most `budget` work. Parts of different corridors stay as they
+ * are: a leg drawn across them would be held to neither.
+ */
+export function easedAcross(
+  st: Stage,
+  parts: Part[],
+  at: LonLat,
+  budget: number
+): Promise<SessionResult<{ parts: Part[]; work: number }>> {
+  const k = parts.findIndex((p, j) => j > 0 && same(p.coordinates[0], at));
+  const a = parts[k - 1];
+  const b = parts[k];
+  const alike =
+    a !== undefined &&
+    b !== undefined &&
+    a.kind === b.kind &&
+    a.kind !== "harbour" &&
+    a.xteLimit === b.xteLimit &&
+    a.fallback === b.fallback &&
+    a.wait === undefined &&
+    b.wait === undefined;
+  if (!alike || budget <= 0) {
+    return Promise.resolve({ ok: true, value: { parts, work: 0 } });
+  }
+  const c = [...a.coordinates, ...b.coordinates.slice(1)];
+  const [lo, hi] = around(c, a.coordinates.length - 1, JOINT_REACH);
+  const params = { ...st.params, ...(a.xteLimit !== undefined && { xteLimit: a.xteLimit }) };
+  return st.api.session(params, st.signal, async (s) => {
+    const check = (p: LonLat, q: LonLat): Verdict => checkLeg(s, p, q);
+    const rule = a.fallback === undefined ? strictRule(st.rule) : crossingRule(st.rule);
+    const maxWork = Math.min(JOINT_WORK, budget);
+    const window = c.slice(lo, hi + 1);
+    const tight = await tautWithin(window, check, { session: s, maxWork }, rule);
+    const drawn = lengthOf(tight) < lengthOf(window) - 1 ? tight : window;
+    const one: Part = { ...a, coordinates: [...c.slice(0, lo), ...drawn, ...c.slice(hi + 1)] };
+    return { parts: [...parts.slice(0, k - 1), one, ...parts.slice(k + 1)], work: s.work() };
   });
 }

@@ -213,7 +213,7 @@ describe("a second look at a route's ends", () => {
     expect(out.squares).toBe(30);
   });
 
-  test("a look that runs out of work refuses the plan with the work limit", async () => {
+  test("a look that runs out of work is dropped: the route it set out to improve stands", async () => {
     const out = await secondLook(
       found(detour, 1_000),
       () =>
@@ -232,28 +232,80 @@ describe("a second look at a route's ends", () => {
         }),
       { maxWork: 1_500, narrow: 1 }
     );
-    expect(out).toMatchObject({
-      ok: false,
-      refusal: { reason: WORK_LIMIT, work: 1_500, squares: 14 },
-      work: 1_500
-    });
+    // The route as found, the look's work and squares counted.
+    expect(out).toEqual({ ...found(detour, 1_500), squares: 14 });
   });
 
-  test("a look that finds its way with the work past the limit refuses the plan", async () => {
+  test("a look that finds its way with the work past the limit is taken: the limit bounds its search", async () => {
     // The checks after a search may take its work past what it was given.
     const out = await secondLook(
       found(detour, 1_000),
       () => Promise.resolve(found(straightIn, 600)),
-      {
-        maxWork: 1_500,
-        narrow: 1
-      }
+      { maxWork: 1_500, narrow: 1 }
     );
-    expect(out).toMatchObject({
-      ok: false,
-      refusal: { reason: WORK_LIMIT, work: 1_600, squares: 20 },
-      work: 1_600
+    expect(out).toMatchObject({ ok: true, work: 1_600, squares: 20 });
+    expect(out.ok && out.parts.map((p) => p.kind)).toEqual(["route", "route", "narrows"]);
+  });
+
+  test("never looks from the route's other end: that would plan the whole trip again", () => {
+    // The review's path (planner-flow, 2026-12-07): every inner vertex is under LOOK from an end.
+    const path = [at(0, 0), at(800, 1_500), at(2_400, 1_500), at(3_200, 0)];
+    expect(lookFrom(path, "end")).toBeUndefined();
+    expect(lookFrom(path, "start")).toBeUndefined();
+  });
+
+  test("drops a look whose way starts at the cut in a harbour part: no berth leg mid-route", async () => {
+    const harboured: Part[] = [
+      {
+        kind: "harbour",
+        end: "start",
+        xteLimit: 0,
+        berth: at(3_970, 0),
+        coordinates: [at(4_000, 0), at(3_970, 0), at(3_000, 0)]
+      },
+      { kind: "route", xteLimit: 30, coordinates: [at(3_000, 0), at(0, 0)] }
+    ];
+    const out = await secondLook(found(detour), () => Promise.resolve(found(harboured, 10)), {
+      maxWork: 1_000_000,
+      narrow: 0
     });
+    expect(out.ok && out.parts).toEqual(detour);
+  });
+
+  test("prices a harbour part as a narrows part, its berth leg at its length", () => {
+    const narrows: Part[] = [
+      { kind: "narrows", xteLimit: 0, coordinates: [at(0, 0), at(1_000, 0)] }
+    ];
+    const harbour: Part[] = [
+      { kind: "harbour", end: "start", xteLimit: 0, coordinates: [at(0, 0), at(1_000, 0)] }
+    ];
+    expect(priceOf(harbour, 0.05, 300)).toBeCloseTo(priceOf(narrows, 0.05, 300), 6);
+    const berthed: Part[] = [
+      {
+        kind: "harbour",
+        end: "start",
+        xteLimit: 0,
+        berth: at(40, 0),
+        coordinates: [at(0, 0), at(40, 0), at(1_000, 0)]
+      }
+    ];
+    expect(priceOf(berthed, 0.05, 300)).toBeCloseTo(40 + 960 * 1.05 + 300, 0);
+  });
+
+  test("draws the route tight across the point a stretch was spliced in at", async () => {
+    const eased: LonLat[] = [];
+    const out = await secondLook(found(detour), () => Promise.resolve(found(straightIn, 500)), {
+      maxWork: 1_000_000,
+      narrow: 1,
+      ease: (parts, at, maxWork) => {
+        eased.push(at);
+        expect(maxWork).toBe(1_000_000 - 1_500);
+        return Promise.resolve({ ok: true, value: { parts: parts.slice(1), work: 7 } });
+      }
+    });
+    expect(eased).toEqual([at(4_000, 0)]);
+    expect(out).toMatchObject({ ok: true, work: 1_507 });
+    expect(out.ok && out.parts.map((p) => p.kind)).toEqual(["route", "narrows"]);
   });
 
   test("cuts parts at a vertex of theirs", () => {
