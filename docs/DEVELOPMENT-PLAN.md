@@ -382,7 +382,16 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     the band the route is refined in (step 4) follows the way it is given. With crossings
     always, the Parainen–Nauvo trial's lines' way was 185 m shorter and its route 204 m longer
     (13.25 nm against 13.14 nm); refining both ways and keeping the shorter tripled the work of
-    Parainen–Nauvo on Open Data Charts and still did not give back its route. Work, Pargas to Nagu: 1.5 M where the unbounded
+    Parainen–Nauvo on Open Data Charts and still did not give back its route. Decided
+    (2026-12-07): a plan builds each box's line graph once (`LineMemo`, carried on the plan's
+    stages and dropped with the plan): its legs, their T and X cuts and its bridges serve every
+    graph and every end the plan asks of that box. Legs are looked up by a grid of 0.01°
+    squares, not each against all; nodes are numbered and the way found on typed arrays. The
+    numbering, the order of cuts and joins and so the ties Dijkstra breaks are 0.7.0's: a
+    property test holds the graph to a copy of 0.7.0's. Exact duplicate line features, which Open Data Charts indexes
+    repeat, are kept: a twin takes one of an end's four joins and makes a dead end no dead
+    end, so dropping them can change the way (on the five stored routes the routes stayed and
+    the work rose 0.06 %); signalk-underkeel drops them at the source. Work, Pargas to Nagu: 1.5 M where the unbounded
     search spent 10 M proving nothing shorter; Turku to Nauvo 4.3 M against 11.9 M. A verdict's flags that only describe the water (`SWEPT`,
     `DREDGED`, `FAIRWAY_GAP`, …) no longer keep an accepted `unverified` leg out
     (`search/passes.ts`); `FAIRWAY_GAP` marks a leg held to a fairway's line through the gap its
@@ -540,7 +549,11 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
      `region: { widened: false, reason }` naming the failure, which the panel says. A 503
      replaced a route whose legs had passed; the route offered is proved (invariant 1) and the
      failure is said (5), though a shorter way past the smaller index was not looked for. A
-     refusal on the smaller index is still the failure's answer.
+     refusal on the smaller index is still the failure's answer. A plan in a corridor is not
+     planned again (2026-12-07): the corridor was built because the snug and least regions
+     were refused as too large, and asking for the snug and whole regions surveyed the trip
+     and found the same corridor twice more, or replaced the route with a 503 when a build was
+     busy.
 
   Underkeel answers each `prepare` with the chart box when it covers the region, the whole index
   when there is no box, or a planning box built for it. The search and the proof run on that
@@ -589,7 +602,12 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   so the coarse route only says where to look: the search and the route check on the corridor's
   index decide, and past the corridor the chart reads no coverage. A corridor build serves its
   own trip alone, at its own draft. A survey that fails, or joins the ends by none, leaves the
-  least region's 413 as the reply.
+  least region's 413 as the reply. Decided (2026-12-07): the planner remembers the corridor
+  each of the last 8 trips was given (`KEPT_CORRIDORS`) and, when the trip is asked for again
+  and no index held covers its least region, asks underkeel for that corridor as held before
+  building anything. Each request went through the refused regions and the survey again, as a
+  held corridor never covers the least region whole; a tiled survey downloaded every tile
+  again. A peek refused (the corridor released) forgets it, and the trip is prepared as before.
 - The search on a corridor's index knows its boxes (`Session.within`). It asks about no square
   whose box reaches past them: past them the chart reads no coverage, which no request accepts
   and the fallback never crosses, so such a square is unverified without a query and one across
@@ -664,6 +682,15 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
   `src/plan/options.ts`).
 - **When:** each leg is gated as in R3a. Waiting is FIFO, so the schedule that arrives earliest
   is exact, and of those the one that waits least at sea is kept.
+- **Cost** (decided, 2026-12-07): the table of leave times grows with the square of the
+  route's places, a place every `waitSpacing` with room to swing: a day's waiting on a straight
+  185 km route held 6.5 million times, 865 MB and 5.8 s in one hold of the event loop. It is
+  built a leg at a time with a turn of the event loop between legs, and past 3 million times
+  (`MAX_LEAVES`, about 400 MB) the timing stops with "the wait schedule reached its size
+  limit", a 422 with the gate's reason, never a route (invariant 5). Waiting only at the last
+  place before a gated leg, as the review proposed, is not done: a detour's return at an
+  earlier place can bring a gated leg onto an open slot that no later place can wait for, and
+  the arrival came later (`wait-table.property.test.ts`).
 - **Proof:** the route is offered split where the boat waits, each piece proved by the route
   check from when the boat leaves for it, and offered only if every piece passes, with
   `gate.waits`. Timing that does not finish (its work limit, or the planning API's error)
@@ -788,6 +815,12 @@ or a wait the request asks for.
   derived fairway lines: Parainen–Nauvo passes round the south, 18.22 nm; the shorter route
   past Sattmark is 13.6 nm, 29 legs, one of them 98 m across Parainen harbour, charted only as a
   0–3 m depth area between two swept parts of the Haverö–Högen fairway.
+  The way is not looked for beside a route no way can beat by enough (decision, 2026-12-07):
+  where the route less the gain needed is shorter than the straight line between its ends less
+  1 % and 300 m (`mayBeShorter`: a provider on the ellipsoid measures under 0.5 % less than the
+  sphere, and signalk-underkeel rounds each leg to the metre). Parainen–Nauvo's 23.9 km route
+  lies within 1.2 km of its 22.7 km line; the search for a way took 2.7 s of a 7.6 s plan and
+  166 000 work, and the reply's `work` falls by as much.
   The way joins lines where they cross at no point of either only where they give no way
   otherwise, as the fairway stage does (§4.1 step 15; decision, 2026-12-07): 0.7.0 joined them
   there always, by `lineGraph`'s default, and a marked way could turn at a crossing where the
@@ -1100,6 +1133,20 @@ the shores the search meets. R2 cuts those by asking about fewer of them:
 
 With these the field trials' work fell on every case but the Bayside fallback, most where a
 harbour end had sent the whole route to the fallback; `docs/trials.md` records each case's work.
+
+**The planner's own time** (decided, 2026-12-07), which work does not count and which on the
+stored routes was about as much as the chart's: A\* keeps a square's neighbours in arrays it
+holds, not a record each, and finds a split square's children's neighbours in one walk round
+it; its costs and lengths by square are typed arrays. The guide's heuristic is kept per square
+and takes its square roots once, for the nearest segment. A leg's narrow water and line distance are priced
+without an array a square, a leaf's distance from the lines once a plan. A raster block's free
+runs take a byte a cell. None of these changes a route, its length or its work: the stored
+routes in both modes and the field trials give the same, and each change's property test
+holds it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict
+closes, nor a leg it measured before, and stops pricing narrow water at the plan's work limit;
+the reply's `work` falls by up to 2 % where it did. With all of them and the line graph built
+once a plan (§4.1), on this machine (a Jetson, median of 3, other load present): GK
+Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
 
 **Steering** (`src/plan/steer.ts`, `src/search/guide.ts`). Before the main search between the
 joined ends, a coarse pass searches the same region at squares no finer than `steerCell`: a

@@ -4,7 +4,7 @@ import { SLOT_MS, slotsOver } from "../../src/plan/gate";
 import type { PassPlace } from "../../src/plan/wait-places";
 
 /**
- * The wait schedule's table as signalk-route-planner kept it before the 2026-12-08 rewrite
+ * The wait schedule's table as signalk-route-planner kept it before the 2026-12-07 rewrite
  * (`waits.ts`, `leave-times.ts` at PR #48): every place adds its wait leaves, every leg keeps
  * its list. The property test holds the present table to it: the same departure and arrival.
  */

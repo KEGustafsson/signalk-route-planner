@@ -46,7 +46,7 @@ describe("guide", () => {
 });
 
 /**
- * The way to the goal by each segment as the guide worked it out before 2026-12-08, two roots
+ * The way to the goal by each segment as the guide worked it out before 2026-12-07, two roots
  * per segment: how near the segment is, and the way on from its nearest point.
  */
 function waysBefore(

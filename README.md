@@ -75,7 +75,9 @@ reads no coverage. With signalk-underkeel 0.12.0 or later the survey carries the
 network, and the coarse route keeps to the fairways laid out for the boat's draft where they are
 not much longer. The survey and the band are downloaded first, which takes minutes. A trip
 planned in a corridor may be up to 100 nm long, and its search may take longer, in proportion to
-the trip: about half a minute on a Raspberry Pi 4 for 50 nm.
+the trip: about half a minute on a Raspberry Pi 4 for 50 nm. The planner remembers the corridor
+of each of the last eight trips, and plans the trip asked for again on it while
+signalk-underkeel still holds it, without surveying again.
 
 ## Use
 
@@ -203,7 +205,8 @@ between two swept parts of a fairway: the reply lists it as `shorter` (its route
 `saves`, `failing` metres and legs, the failing ones `fail`) when it saves at least 1 km and 10 %
 and fails over at most 300 m of water the fallback may cross. The panel offers it with a button
 and writes it only when you pick it. It is never the plan's route. It is looked for on the work
-the plan left, and its work counts in the reply's `work`.
+the plan left, and its work counts in the reply's `work`; it is not looked for beside a route
+that lies so near the straight line between its ends that no way could save enough.
 
 `narrows: false` keeps every leg but a harbour stage's to the request's corridor; by default a
 passage narrower than it is planned at the harbour corridor (above), in parts the reply marks
@@ -229,7 +232,9 @@ boat may wait on the way, in water with room to swing at anchor, as long in all 
 leave (`gate.waits`): for two bars too far apart to cross in one high water. It waits at a charted
 anchorage, or at one of up to ten `waitPoints` of your own, when one of them serves: on the route,
 or within a nautical mile of it by a detour out and back, which counts as waiting. Each wait names
-its `place` (`user`, `anchorage` or `route`).
+its `place` (`user`, `anchorage` or `route`). A long route with a long wait can hold too many
+times to weigh on a small computer: past 3 million the plan is refused with "the wait schedule
+reached its size limit" (a day's waiting on 120 km of open water holds 2.7 million).
 
 `airHeight` (m above the waterline; unset, signalk-underkeel's Air height or Signal K
 `design.airHeight`) keeps the route off bridges and overhead cables the mast does not clear by

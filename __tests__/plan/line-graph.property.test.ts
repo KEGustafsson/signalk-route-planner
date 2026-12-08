@@ -9,7 +9,7 @@ import * as old from "../helpers/line-graph-0.7";
 
 /**
  * The line graph made once a box and looked up by grid (`fairway.ts`, `line-grid.ts`,
- * `line-bridges.ts`, 2026-12-08) gives what the planner's graph gave before it, held up to that
+ * `line-bridges.ts`, 2026-12-07) gives what the planner's graph gave before it, held up to that
  * code (`helpers/line-graph-0.7.ts`): the same bridges, nodes in the same order, edges in the
  * same order with the same lengths, a leg check shared by the same links, and so the same way.
  */

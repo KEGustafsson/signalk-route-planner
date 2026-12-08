@@ -334,7 +334,7 @@ export class Preparer {
   /**
    * Per trip (`tripKey`), the corridor its last build gave. The next request for the trip asks
    * the provider for it as held before building: refused a region again, the build would only
-   * survey the trip and find the same corridor, which the provider holds (2026-12-08).
+   * survey the trip and find the same corridor, which the provider holds (2026-12-07).
    */
   private readonly corridors = new Map<string, readonly Bbox[]>();
 

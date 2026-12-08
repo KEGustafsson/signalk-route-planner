@@ -4,7 +4,7 @@ import { Heap } from "../../src/search/heap";
 import { crossingOf, nearestOn } from "../../src/plan/line-bridges";
 
 /**
- * The line graph as signalk-route-planner made it before the 2026-12-08 rewrite (`fairway.ts`,
+ * The line graph as signalk-route-planner made it before the 2026-12-07 rewrite (`fairway.ts`,
  * `line-bridges.ts` at PR #48): every lookup over every leg, text keys, a set of the pairs met.
  * The property tests hold the present code to it: the same joins, cuts, nodes, edges and ways.
  */
