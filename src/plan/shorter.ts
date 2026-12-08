@@ -7,7 +7,6 @@ import type { PassRule } from "../search/passes";
 import type { MarkedWay } from "./marked-lines";
 import { markedFairway } from "./marked-lines";
 import type { LineMemo } from "./line-base";
-import type { WorkTally } from "./aborted";
 import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
@@ -122,8 +121,6 @@ export async function shorterRoute(
     riskBudget?: number;
     /** The plan's line bases (`LineMemo`). */
     lines?: LineMemo;
-    /** The request's work (`WorkTally`): the search adds its own before its proof. */
-    tally?: WorkTally;
   },
   signal: AbortSignal
 ): Promise<{ shorter?: Shorter; work: number }> {
@@ -137,7 +134,6 @@ export async function shorterRoute(
       work = s.work();
     }
   });
-  c.tally?.add(work);
   if (!found.ok || !found.value || found.value.failing === 0) {
     return { work };
   }
@@ -223,8 +219,7 @@ export async function withShorter(
   input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
   signal: AbortSignal,
   first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number },
-  lines?: LineMemo,
-  tally?: WorkTally
+  lines?: LineMemo
 ): Promise<Reply> {
   const body = first.reply.body as { length: number; fallback?: string; work?: number };
   // Only beside a route that passes as planned: a fallback's or a refusal has none. It runs on
@@ -248,8 +243,7 @@ export async function withShorter(
       rule: first.rule,
       opts: { ...first.opts, maxWork: left },
       ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget }),
-      ...(lines && { lines }),
-      ...(tally && { tally })
+      ...(lines && { lines })
     },
     signal
   );
