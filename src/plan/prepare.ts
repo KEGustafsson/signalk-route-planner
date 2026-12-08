@@ -338,6 +338,12 @@ export class Preparer {
         .catch((err: Error): Prepping => ({ ok: false, status: 503, error: err.message }))
         .then((r) => {
           this.builds.delete(build);
+          // Kept where the build ends, waited on or not: a request answered BUILDING before
+          // it ended left none for the trip asked again, which surveyed again (CodeRabbit on
+          // PR #49, 2026-12-08).
+          if (r.ok && r.corridor) {
+            this.keep(trip, r.corridor);
+          }
           return r;
         })
     };
@@ -491,9 +497,6 @@ export class Preparer {
       }
       if (!r.ok) {
         return { status: r.status, body: { errors: [r.error] } };
-      }
-      if (r.corridor) {
-        this.keep(trip, r.corridor);
       }
       return onPrepared(api, r.value, r.corridor);
     }

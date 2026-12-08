@@ -18,7 +18,8 @@ All notable changes to signalk-route-planner are documented here.
   pricing narrow water at the plan's work limit. The reply's `work` falls by up to 2 % where it
   did; the routes are the same.
 - A trip planned in a corridor is not prepared again after its plan, and a request for the same
-  trip asks signalk-underkeel for the corridor it holds before surveying and building again.
+  trip asks signalk-underkeel for the corridor it holds before surveying and building again,
+  also when the corridor's build ended after the request that started it was answered 503.
 - Waiting en route builds its schedule between turns of the event loop, and past 3 million
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
   server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.

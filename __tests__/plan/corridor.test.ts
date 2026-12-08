@@ -360,6 +360,44 @@ describe("Preparer with a survey", () => {
     expect(p.surveys).toHaveLength(2);
   });
 
+  test("a corridor built after its request was answered BUILDING is held for the next: no survey again", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): only a build waited on to its end kept its corridor.
+    const p = provider(g, 1000);
+    const build = p.api.prepare as NonNullable<PlanningApiV1["prepare"]>;
+    const api: PlanningApiV1 = { ...p.api, features: [...(p.api.features ?? []), "held"] };
+    let holding: readonly Bbox[] | undefined;
+    let finish: () => void = () => undefined;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.prepare = async (region, signal, corridor, how) => {
+      if (how?.held === true) {
+        const same = JSON.stringify(corridor) === JSON.stringify(holding);
+        return corridor && same
+          ? build(region, signal, corridor)
+          : { ok: false, status: 404, error: "none held" };
+      }
+      // The corridor's build outlasts the request's wait.
+      if (corridor) {
+        await finished;
+      }
+      const r = await build(region, signal, corridor);
+      holding = r.ok ? corridor : holding;
+      return r;
+    };
+    const prep = new Preparer(5);
+    const stop = new AbortController().signal;
+    expect(await prep.forTrip(api, from, to, stop)).toBe(BUILDING);
+    finish();
+    while (prep.busy) {
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(holding).toBeDefined();
+    const again = await prep.forTrip(api, from, to, stop);
+    expect("version" in again && inCorridor(again)).toBe(true);
+    expect(p.surveys).toHaveLength(1);
+  });
+
   test("without a survey, the least region's refusal is the reply", async () => {
     const p = provider(undefined, 200);
     const r = await new Preparer(1000).forTrip(p.api, from, to, new AbortController().signal);
