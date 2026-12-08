@@ -275,6 +275,40 @@ describe("waiting en route", () => {
     });
   });
 
+  test("a plan aborted in a session that answers an error of its own names the abort", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): the waiting places' session is aborted, "plugin
+    // stopped", and answers "the index is rebuilding"; the plan says why it stopped.
+    const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;
+    const stop = new AbortController();
+    const aborting = (a: PlanningApiV1): PlanningApiV1 => {
+      let timing = 0;
+      return {
+        ...a,
+        session: (params, signal, job) => {
+          if (params.until > horizonEnd && params.until <= horizonEnd + 30 * 60_000) {
+            timing++;
+            if (timing === 2) {
+              stop.abort(new Error("plugin stopped"));
+              return Promise.resolve({ ok: false, status: 503, error: "the index is rebuilding" });
+            }
+          }
+          return a.session(params, signal, job);
+        }
+      };
+    };
+    const { r, body } = await planned({
+      latest: NOW + 24 * HOUR,
+      waitEnRoute: true,
+      api: aborting,
+      signal: stop.signal
+    });
+    expect({ status: r.status, reason: body.reason, route: body.route }).toEqual({
+      status: 422,
+      reason: "plugin stopped",
+      route: undefined
+    });
+  });
+
   test("timing that stops on the planning API's error answers with the reason, never a route", async () => {
     // The wait's own session fails: the second over the timing's horizon, after the gate's.
     const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;

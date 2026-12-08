@@ -241,7 +241,9 @@ export async function scheduleWithWaits(
   ctx: { rule: PassRule; signal: AbortSignal; budget: number }
 ): Promise<Scheduled> {
   const s = await scheduled(api, g, parts, ctx);
-  return ctx.signal.aborted && !(!s.ok && s.stopped === true)
+  // Aborted, the abort's reason, whatever the schedule stopped for: a session the abort ended
+  // may answer with a reason of its own (CodeRabbit on PR #49, 2026-12-08).
+  return ctx.signal.aborted
     ? { ok: false, reason: abortedBy(ctx.signal.reason), work: s.work, stopped: true }
     : s;
 }
