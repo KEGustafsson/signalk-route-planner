@@ -51,6 +51,8 @@ All notable changes to signalk-route-planner are documented here.
   the reply's `work`; it ran on a second full budget the reply did not count.
 - A trip that starts near the charted lines and ends at a quay the search cannot join runs the
   harbour stage: its way stands when it passes and is shorter than the way along the lines.
+  The search between the harbour stages keeps to the bound less the harbour parts, so at a
+  tide-timed reach it finds the way that fits with them, not one that fits only alone.
   With the lines' way in hand no fallback search runs; a search bounded by a route in hand that
   finds none shorter says so instead of searching for a fallback.
 - The shorter route's way joins two lines where they cross only where the lines give no way
