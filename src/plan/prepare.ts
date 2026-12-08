@@ -325,9 +325,18 @@ export const BUSY: Reply = {
 /** How much of a trip's search region an index is asked to cover (`Preparer.forTrip`). */
 export type Reach = "held" | "snug" | "whole";
 
+/** Trips whose corridor a `Preparer` remembers, at most: the latest asked for. */
+export const KEPT_CORRIDORS = 8;
+
 /** The trips' indexes being built, each carried on past the request that asked for it. */
 export class Preparer {
   private readonly builds = new Set<Build>();
+  /**
+   * Per trip (`tripKey`), the corridor its last build gave. The next request for the trip asks
+   * the provider for it as held before building: refused a region again, the build would only
+   * survey the trip and find the same corridor, which the provider holds (2026-12-08).
+   */
+  private readonly corridors = new Map<string, readonly Bbox[]>();
 
   constructor(
     private readonly waitMs = PREPARE_WAIT_MS,
@@ -484,8 +493,42 @@ export class Preparer {
         return joined;
       }
     }
-    const held = reach === "held" ? await heldFor(api, tripRegion(from, to), stop) : undefined;
+    const held =
+      reach === "held"
+        ? ((await heldFor(api, tripRegion(from, to), stop)) ??
+          (await this.heldCorridor(api, tripKey(from, to, d), stop)))
+        : undefined;
     return held ?? this.built(api, [from, to], stop, d, reach);
+  }
+
+  /** The planning API over the corridor the trip's last build gave, if the provider holds it. */
+  private async heldCorridor(
+    api: Preparing,
+    trip: string,
+    stop: AbortSignal
+  ): Promise<PlanningApiV1 | undefined> {
+    const parts = this.corridors.get(trip);
+    if (!parts || !canPeek(api)) {
+      return undefined;
+    }
+    const r = await api.prepare(boxOf(parts), stop, parts, { held: true });
+    if (!r.ok) {
+      this.corridors.delete(trip);
+      return undefined;
+    }
+    return onPrepared(api, r.value, parts);
+  }
+
+  /** Remembers the corridor `parts` the trip's build gave, the oldest trip's dropped past KEPT_CORRIDORS. */
+  private keep(trip: string, parts: readonly Bbox[]): void {
+    this.corridors.delete(trip);
+    this.corridors.set(trip, parts);
+    for (const old of this.corridors.keys()) {
+      if (this.corridors.size <= KEPT_CORRIDORS) {
+        break;
+      }
+      this.corridors.delete(old);
+    }
   }
 
   /** `forTrip` by a build: one that serves the trip, waited for `waitMs`. */
@@ -517,6 +560,9 @@ export class Preparer {
       }
       if (!r.ok) {
         return { status: r.status, body: { errors: [r.error] } };
+      }
+      if (r.corridor) {
+        this.keep(trip, r.corridor);
       }
       return onPrepared(api, r.value, r.corridor);
     }

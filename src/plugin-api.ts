@@ -10,7 +10,14 @@ import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
 import { planOffThread } from "./plan/offloaded";
 import type { PlanInput } from "./plan/plan";
 import type { Reach } from "./plan/prepare";
-import { leavingAtLeast, longTrip, Preparer, searchRegion, tripLimits } from "./plan/prepare";
+import {
+  inCorridor,
+  leavingAtLeast,
+  longTrip,
+  Preparer,
+  searchRegion,
+  tripLimits
+} from "./plan/prepare";
 import { warmed } from "./plan/warm";
 import { WorkRate } from "./plan/work-rate";
 
@@ -277,7 +284,10 @@ async function widened(
   let on = api;
   let reply = await planOn(on);
   for (const reach of ["snug", "whole"] as const) {
+    // A corridor is built once the snug and least regions were refused as too large: a wider
+    // region would be refused too, and its preparation gives the same corridor again.
     if (
+      inCorridor(on) ||
       !beatable(
         reply,
         req,

@@ -1,4 +1,10 @@
-import type { PlanningApiV1, Prepared, PrepareResult } from "../../src/oracle/contract";
+import type {
+  Bbox,
+  PlanningApiV1,
+  Prepared,
+  PrepareResult,
+  Survey
+} from "../../src/oracle/contract";
 import { canPrepare, PLANNING_API } from "../../src/oracle/contract";
 import fc from "fast-check";
 import { haversine } from "../../src/foundation/geo";
@@ -19,6 +25,7 @@ import {
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
 import { DEFAULT_PLAN } from "../../src/plan/options";
+import { boxOf, surveyRegion } from "../../src/plan/corridor";
 import type { Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -792,6 +799,60 @@ describe("/plan in a part of the search region", () => {
     expect(r.body).toMatchObject({
       region: { widened: false, reason: "planning box build failed: offline" }
     });
+  });
+
+  test("a route in a corridor is not planned again: a wider region would only give the corridor again", async () => {
+    const inner = syntheticApi({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    // Every region refused as too large; the corridor on a survey of deep water built.
+    const asked: { region: Bbox; corridor?: readonly Bbox[] }[] = [];
+    let surveys = 0;
+    const bbox = surveyRegion(from, to);
+    const cols = Math.ceil(haversine([bbox[0], bbox[1]], [bbox[2], bbox[1]]) / 100);
+    const rows = Math.ceil(haversine([bbox[0], bbox[1]], [bbox[0], bbox[3]]) / 100);
+    const survey: Survey = {
+      bbox,
+      cols,
+      rows,
+      cellMetres: 100,
+      depth: new Float32Array(cols * rows).fill(8)
+    };
+    const api: PlanningApiV1 = {
+      ...inner,
+      features: ["prepare", "corridor", "survey"],
+      prepare: (region, _signal, corridor) => {
+        asked.push({ region, ...(corridor && { corridor }) });
+        return Promise.resolve<PrepareResult>(
+          corridor
+            ? {
+                ok: true,
+                value: {
+                  coverage: boxOf(corridor),
+                  session: (q, sig, job) => inner.session(q, sig, job),
+                  routeCheck: (b, sig) => inner.routeCheck(b, sig),
+                  release: () => undefined
+                }
+              }
+            : { ok: false, status: 413, error: "too large" }
+        );
+      },
+      survey: () => {
+        surveys++;
+        return Promise.resolve({ ok: true as const, value: survey });
+      }
+    };
+    g[PLANNING_API] = api;
+    const plans = apiFor(
+      { now: () => NOW },
+      () => new AbortController().signal,
+      new Preparer(1000)
+    );
+    // Priced by its risk, the route could be beaten past an index short of the search region.
+    const r = await plans.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
+    expect(r.status).toBe(200);
+    expect(asked.map((a) => a.corridor !== undefined)).toEqual([false, false, true]);
+    expect(surveys).toBe(1);
   });
 
   test("a route one leaving the snug region could beat is planned again in the whole region", async () => {
