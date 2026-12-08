@@ -243,6 +243,28 @@ describe("a box on the raster", () => {
     expect(f.box(at(40, 60), at(60, 40))).toBe(false);
   });
 
+  test("property: a row of open water longer than a byte counts is passed, a closed cell past it found", () => {
+    // Boxes 12 cells tall and up to 900 wide: rows run across up to five blocks of 256 cells.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 900 }),
+        fc.option(fc.integer({ min: 0, max: 900 }), { nil: undefined }),
+        fc.integer({ min: 4, max: 9 }),
+        (width, x, y) => {
+          const bad = x === undefined ? {} : { [`${x},${y}`]: land };
+          const f = field(session(but(bad), { halfWidth: 0 }));
+          const v = f.box(at(2, 12), at(2 + width, 2));
+          if (x === undefined || x <= 0 || x >= width + 4) {
+            return v === true;
+          }
+          // A cell wholly inside the box fails it; one at its edge is left as it falls.
+          return x < 2 || x > width ? true : v === false;
+        }
+      ),
+      { numRuns: 300 }
+    );
+  });
+
   test("is not known with a closed cell in the ring its verdict reads past it", () => {
     // 40 m of corridor: the ring reaches √2 · 40 m, three cells, past the box.
     const f = field(session(but({ "62,50": land }), { halfWidth: 40 }));
