@@ -4,9 +4,15 @@ import { Heap } from "../../src/search/heap";
 import { crossingOf, nearestOn } from "../../src/plan/line-bridges";
 
 /**
- * The line graph as signalk-route-planner made it before the 2026-12-07 rewrite (`fairway.ts`,
- * `line-bridges.ts` at PR #48): every lookup over every leg, text keys, a set of the pairs met.
- * The property tests hold the present code to it: the same joins, cuts, nodes, edges and ways.
+ * The line graph's construction and traversal as signalk-route-planner made them before the
+ * 2026-12-07 rewrite (`fairway.ts`, `line-bridges.ts` at PR #48): endpoint joins and bridges
+ * over every leg, junctions by a grid as then, text keys, a set of the pairs met, nodes and edges
+ * in the order they were made, and Dijkstra's ties broken as they were. The property tests hold
+ * the present code to it: the same joins, cuts, nodes, edges and ways.
+ *
+ * It is a reference for that construction and order, not a frozen copy of 0.7.0: it imports the
+ * production primitives `nearestOn`, `crossingOf` and `Heap`, so a change to one of those
+ * changes both sides alike and passes here; such a change is held by its own tests.
  */
 
 interface Legs {
