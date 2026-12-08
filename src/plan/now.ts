@@ -5,7 +5,8 @@ import { stages } from "./stages";
 import { WORK_LIMIT } from "./search";
 import { joined } from "./proof";
 import type { Met } from "./timing";
-import { newMet, timedApi } from "./timing";
+import { newMet, passesAtOwnTiming, timedApi } from "./timing";
+import type { SessionResult } from "../oracle/contract";
 
 type Stage = Parameters<typeof stages>[0];
 
@@ -87,6 +88,20 @@ export async function nowStages(
   };
   const strictRun: Run = (reach, maxWork, bounded) =>
     search(newMet(), true, reach, maxWork, bounded);
+  const own: Own = (route, maxWork) =>
+    passesAtOwnTiming(
+      st.api,
+      st.params,
+      route.parts,
+      {
+        departure: input.departure,
+        speed: input.speed,
+        slack: st.opts.timingSlack,
+        rule: st.rule,
+        signal: st.signal
+      },
+      maxWork
+    );
   const met = newMet();
   const first = await search(met, false, tripReach, st.opts.maxWork);
   const ladder = async (p: Promise<{ found: Staged; holds: Holds }>) => ({ ...(await p), met });
@@ -110,7 +125,7 @@ export async function nowStages(
   }
   const d = haversine(input.from, input.to);
   const reach = Math.max(st.opts.nowReach * d, d + 2 * st.opts.accessMetres);
-  const r = { reach, tripReach, maxWork: st.opts.maxWork };
+  const r = { reach, tripReach, maxWork: st.opts.maxWork, own };
   if (!first.ok) {
     return ladder(tighter(strictRun, first, r));
   }
@@ -129,7 +144,7 @@ export const mayWait = (t: { departure: number; latestDeparture?: number }): boo
 async function afterFallback(
   run: Run,
   first: Extract<Staged, { ok: true }>,
-  r: { reach: number; tripReach: number; maxWork: number }
+  r: Ladder
 ): Promise<{ found: Staged; holds: Holds }> {
   const strict = await tighter(run, asRefused(first), r);
   const unfinished =
@@ -174,12 +189,12 @@ function asRefused(found: Extract<Staged, { ok: true }>): Refused {
 async function tighter(
   run: Run,
   first: Refused,
-  r: { reach: number; tripReach: number; maxWork: number }
+  r: Ladder
 ): Promise<{ found: Staged; holds: Holds }> {
   let reach = r.reach;
   const t: Tally = { work: first.work, squares: first.refusal.squares, first };
   while (reach < r.tripReach) {
-    const rung = await rungAt(run, reach, r.maxWork, t);
+    const rung = await rungAt(run, reach, r, t);
     if ("done" in rung) {
       return rung.done;
     }
@@ -201,20 +216,58 @@ interface Tally {
   first: Refused;
 }
 
+/**
+ * Adds a step's work to the ladder's, every search's and every check's alike; the ladder's answer
+ * once that reaches `maxWork`: the work limit, never a route (invariant 5). A check the limit cut
+ * short reads as a leg that does not pass, and a route found on the last of the work was found by
+ * a search that may have stopped short of a better one: neither is an answer (CodeRabbit on PR
+ * #50, 2026-12-08).
+ */
+function spend(t: Tally, work: number, maxWork: number): Done | undefined {
+  t.work += work;
+  return t.work >= maxWork ? exhausted(t) : undefined;
+}
+
+/** The ladder's answer when its work is spent. */
+const exhausted = (t: Tally): Done => ({
+  done: { found: limited(t.first, t.work, t.squares), holds: "trip" }
+});
+
 type Done = { done: { found: Staged; holds: Holds } };
 type Found = Extract<Staged, { ok: true }>;
 
-/** One reach: the ladder's answer, or the next reach to ask. */
+/**
+ * Whether a route passes at its own timing (`passesAtOwnTiming`), on at most `maxWork`; the
+ * planning API's error as it came.
+ */
+type Own = (
+  route: Found,
+  maxWork: number
+) => Promise<SessionResult<{ passes: boolean; parts: Found["parts"]; work: number }>>;
+
+/** The ladder's reaches, its budget, and the check of a route at its own timing. */
+interface Ladder {
+  reach: number;
+  tripReach: number;
+  maxWork: number;
+  own: Own;
+}
+
+/**
+ * One reach: the ladder's answer, or the next reach to ask. A route longer than the reach is
+ * offered when every leg passes at its own timing, the shortest found at this reach first
+ * (decision, 2026-12-08): no later reach finds a shorter one.
+ */
 async function rungAt(
   run: Run,
   reach: number,
-  maxWork: number,
+  r: Ladder,
   t: Tally
 ): Promise<Done | { next: number }> {
   const fits = (route: Found): Done => ({
     done: { found: { ...route, work: t.work, squares: t.squares }, holds: "now" }
   });
-  const a = await asked(run, reach, maxWork, false, t);
+  const a = await asked(run, reach, r.maxWork, false, t);
   if ("done" in a) {
     return a;
   }
@@ -224,15 +277,40 @@ async function rungAt(
   if (a.length <= reach) {
     return fits(a.route);
   }
-  const b = await asked(run, reach, maxWork, true, t);
+  const b = await asked(run, reach, r.maxWork, true, t);
   if ("done" in b) {
     return b;
   }
-  // Refused bounded, not for want of work: the unbounded search's route stands as the step.
-  if ("refused" in b) {
-    return { next: a.length };
+  // Refused bounded, not for want of work: the unbounded search's route is the shortest here.
+  const shortest = "refused" in b || a.length <= b.length ? a : b;
+  if (shortest.length <= reach) {
+    return fits(shortest.route);
   }
-  return b.length <= reach ? fits(b.route) : { next: Math.min(a.length, b.length) };
+  const own = await ownTiming(r, shortest.route, t);
+  if (own === undefined) {
+    return { next: shortest.length };
+  }
+  return "done" in own ? own : fits(own);
+}
+
+/**
+ * `route` checked at its own timing: as the proof is to check it when it passes, undefined when
+ * it does not, or the ladder's answer for an error.
+ */
+async function ownTiming(r: Ladder, route: Found, t: Tally): Promise<Found | Done | undefined> {
+  const left = r.maxWork - t.work;
+  if (left <= 0) {
+    return exhausted(t);
+  }
+  const checked = await r.own(route, left);
+  if (!checked.ok) {
+    return { done: { found: checked, holds: "trip" } };
+  }
+  const over = spend(t, checked.value.work, r.maxWork);
+  if (over) {
+    return over;
+  }
+  return checked.value.passes ? { ...route, parts: checked.value.parts } : undefined;
 }
 
 /**
@@ -248,19 +326,22 @@ async function asked(
 ): Promise<Done | { route: Found; length: number } | { refused: Refused }> {
   const left = maxWork - t.work;
   if (left <= 0) {
-    return { done: { found: limited(t.first, t.work, t.squares), holds: "trip" } };
+    return exhausted(t);
   }
   const again = await run(reach, left, bounded);
   if ("error" in again) {
     return { done: { found: again, holds: "trip" } };
   }
-  t.work += again.work;
-  if (again.ok) {
-    t.squares += again.squares;
-    return { route: again, length: lengthOf(joined(again.parts)) };
+  t.squares += again.ok ? again.squares : again.refusal.squares;
+  const over = spend(t, again.work, maxWork);
+  // A search's own work-limit refusal says it with its own refusal.
+  if (!again.ok && again.refusal.reason === WORK_LIMIT) {
+    return refusal(again, t);
   }
-  t.squares += again.refusal.squares;
-  return again.refusal.reason === WORK_LIMIT ? refusal(again, t) : { refused: again };
+  if (over) {
+    return over;
+  }
+  return again.ok ? { route: again, length: lengthOf(joined(again.parts)) } : { refused: again };
 }
 
 /** A strict search's refusal as the ladder's answer: the work limit, or why, at its timing. */

@@ -4,19 +4,17 @@ import { crossable } from "../search/fallback";
 import { strictMode } from "./modes";
 import type { PlanOptions } from "./options";
 import type { SearchOutcome } from "./search";
-import { haversine } from "../foundation/geo";
 import type { Session } from "../oracle/contract";
 import { pull } from "../search/pull";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import { bandAroundTurns, bandShortest } from "../search/band";
-import { settledCheck } from "../search/field";
 import { strictRule, tautWithin } from "../search/taut";
-import { fairwayRoute, LINE_GRAPHS } from "./fairway";
-import { LineMemo } from "./line-base";
+import { BY_LENGTH, CHOICE_MARGIN, replaces, termsOf } from "./choice";
 import { earnedNarrows } from "./narrow-gain";
 import { joined } from "./proof";
-import { checkLeg, searchRoute, tooLongForOneLeg, WORK_LIMIT } from "./search";
+import { checkLeg, searchRoute, WORK_LIMIT } from "./search";
+import { fairwayCandidate, lengthOf, settled, slack } from "./lines-way";
 import type { Part, Stage } from "./stages";
 
 /**
@@ -77,106 +75,46 @@ export function narrowParts(
   return parts;
 }
 
+/** Each leg's check at the request's corridor (`wide`), and the direct line's there. */
+interface AtRequest {
+  wide: boolean[];
+  direct: Verdict;
+}
+
 /**
  * Each leg of `route` checked at the request's corridor, and the direct line there. A leg of a
  * fallback route that crosses water the fallback may cross holds there too: only what closes it
- * (land, no chart, a hard rule) keeps it to the harbour corridor.
+ * (land, no chart, a hard rule) keeps it to the harbour corridor. With a `cap`, no check starts
+ * once the session's work reaches it, and the checks cut short are none (`checked` absent): the
+ * work they did is still `work`.
  */
 function atRequestCorridor(
   st: Stage,
   route: readonly LonLat[],
   ends: [LonLat, LonLat],
-  fallback: boolean
-): Promise<SessionResult<{ wide: boolean[]; direct: Verdict; work: number }>> {
+  fallback: boolean,
+  cap = Infinity
+): Promise<SessionResult<{ checked?: AtRequest; work: number }>> {
   const joins = strictMode(st.rule).joins;
   const holds = (v: Verdict): boolean => joins(v) || (fallback && crossable(v));
   return st.api.session(st.params, st.signal, (s) => {
-    const wide = route.slice(1).map((b, i) => holds(checkLeg(s, route[i] as LonLat, b)));
-    return Promise.resolve({ wide, direct: checkLeg(s, ends[0], ends[1]), work: s.work() });
+    const spent = (): boolean => s.work() >= cap;
+    const wide: boolean[] = [];
+    for (let i = 1; i < route.length && !spent(); i++) {
+      wide.push(holds(checkLeg(s, route[i - 1] as LonLat, route[i] as LonLat)));
+    }
+    if (wide.length < route.length - 1 || spent()) {
+      return Promise.resolve({ work: s.work() });
+    }
+    const direct = checkLeg(s, ends[0], ends[1]);
+    return Promise.resolve({ checked: { wide, direct }, work: s.work() });
   });
 }
 
 /**
- * With preference lines, the way along the lines replaces a strict route the search found only
- * when it is shorter by more than this share: within it the search's route stands, kept to
- * starboard of a two-way line as preference lines keep it, where the lines' own way runs on them.
- * Without them the shorter stands.
- */
-const FAIRWAY_GAIN = 0.1;
-
-/**
- * How far from the lines an end of the way along them may lie, metres: an end out of a harbour
- * or off a fairway is joined to the nearest points of the lines within it, each joining leg
- * checked as every other leg is, so one crossing land is not taken.
- */
-const LINE_REACH = 2000;
-
-/**
- * A leg's check for the strict passes here, which read no more of a verdict than whether
- * `rule` passes it: settled on the session's raster where that says (`search/field.ts`), else
- * the route check's. A leg too long to check as one is `checkLeg`'s, never the raster's.
- */
-export function settled(s: Session, rule: PassRule): (p: LonLat, q: LonLat) => Verdict {
-  const exact = (p: LonLat, q: LonLat): Verdict => checkLeg(s, p, q);
-  const field = settledCheck(s, rule, exact);
-  return (p, q) => (tooLongForOneLeg(s, p, q) ? exact(p, q) : field(p, q));
-}
-
-const lengthOf = (c: readonly LonLat[]): number =>
-  c.slice(1).reduce((sum, p, i) => sum + haversine(c[i] as LonLat, p), 0);
-
-/**
- * The way along the charted lines (`fairway.ts`), every leg passing, pulled straight and its
- * corners cut as far as the water lets it (`search/taut.ts`): a swept fairway narrower than the
- * search's squares. None when no lines join the ends, no way along them passes, or the work ran
- * out.
- */
-async function fairwayCandidate(
-  s: Session,
-  ends: [LonLat, LonLat],
-  c: { st: Stage; maxWork: number }
-): Promise<LonLat[] | undefined> {
-  const exhausted = (): boolean => s.work() >= c.maxWork;
-  const lines = c.st.lines ?? new LineMemo();
-  // Each graph of the lines in turn (`LINE_GRAPHS`): the shortest way along the lines is not
-  // always the shortest once drawn, since the band the route is refined in later (`refined`)
-  // follows the way it is given, so a way an earlier graph gives stays as it was.
-  let f: LonLat[] | undefined;
-  for (const how of LINE_GRAPHS) {
-    f = fairwayRoute(s, ends, {
-      rule: c.st.rule,
-      draft: c.st.opts.preferDraft,
-      reach: Math.max(c.st.opts.accessMetres, LINE_REACH),
-      exhausted,
-      ...how,
-      lines
-    });
-    if (f || exhausted()) {
-      break;
-    }
-  }
-  if (!f || exhausted()) {
-    return undefined;
-  }
-  const check = settled(s, c.st.rule);
-  const pulled = await pull(f, check, { exhausted, pause: () => s.pause() }, c.st.rule);
-  // The lines turn where they meet: their corners cut, as far as the water lets the route.
-  return pulled === "work"
-    ? f
-    : tautWithin(pulled, check, { session: s, maxWork: c.maxWork }, strictRule(c.st.rule));
-}
-
-/**
- * How much longer than the lines' way the search's may be and still stand: not at all, the
- * shorter stands, but with preference lines FAIRWAY_GAIN, so a route kept to starboard of a
- * two-way line stays where the lines' own way runs on it.
- */
-export const slack = (st: Stage): number => (st.opts.preferLines ? 1 / (1 - FAIRWAY_GAIN) : 1);
-
-/**
  * The search's outcome, or the way along the lines when that is in hand and the search found
- * none for a reason other than its work limit, only a fallback, or a way longer than the lines'
- * by more than its `slack`. A search cut short by the work limit refuses the plan (invariant 5).
+ * none for a reason other than its work limit, only a fallback, or a way the lines' way replaces
+ * (`choice.ts`: longer than it, over its `slack`, by more than CHOICE_MARGIN). A search cut short by the work limit refuses the plan (invariant 5).
  * A search stuck only at an end keeps its refusal with the lines' way beside it (`lines`): a
  * harbour stage may find a shorter way, and `stagesOnce` keeps the cheaper.
  */
@@ -199,8 +137,14 @@ function shorter(
     alongLines: true as const
   };
   if (o.ok) {
-    const longer = o.fallback !== undefined || lengthOf(o.coordinates) > c.slack * lengthOf(f);
-    return longer ? lines : { ...o, work };
+    // Both raw: one part at the harbour corridor each, priced by length alone.
+    const search = {
+      parts: [{ kind: "route" as const, coordinates: o.coordinates }],
+      slack: c.slack,
+      fallback: o.fallback !== undefined
+    };
+    const along = { parts: [{ kind: "route" as const, coordinates: f }] };
+    return replaces(along, search, BY_LENGTH, CHOICE_MARGIN) ? lines : { ...o, work };
   }
   if (o.reason === WORK_LIMIT) {
     return { ...o, work };
@@ -293,14 +237,18 @@ export async function mainSearch(
       st.rule,
       st.fallback && !bounded
     );
-    return shorter(o, f, { slack: slack(st), work: s.work() });
+    const chosen = shorter(o, f, { slack: slack(st), work: s.work() });
+    return { ...chosen, rival: rivalOf(st, o, f, chosen, search.lengthBound) };
   });
   if (!narrow.ok) {
     return narrow;
   }
-  const { lines, ...n } = narrow.value;
+  const { lines, rival, ...n } = narrow.value;
   if (n.ok || !lines) {
-    return finished(st, n, ends, xteLimit, budget);
+    const first = await finished(st, n, ends, xteLimit, budget);
+    return rival && first.ok && first.value.ok
+      ? finishedRival(st, first.value, rival, { ends, xteLimit, budget })
+      : first;
   }
   // Stuck at an end with the lines' way in hand: that way drawn as a found route is, beside the
   // refusal, for the harbour stage to beat.
@@ -320,6 +268,83 @@ export async function mainSearch(
 }
 
 /**
+ * How much shorter drawing makes a way, at most, as a share of its raw length: the 100 m band
+ * and the fine band took Parainen–Nauvo's 21.8 km narrows part 1.3 % shorter, Helsinki's 8.6 km
+ * route 1.3 %. A raw way longer than the other by more than this is not drawn to compare.
+ */
+export const DRAW_GAIN = 0.02;
+
+/**
+ * The raw way `shorter` did not choose, when both are strict, the route is drawn (no preference
+ * lines), and it is no longer than the chosen by DRAW_GAIN, nor than the stage's bound: drawn,
+ * it may be the shorter (`finishedRival`).
+ */
+export function rivalOf(
+  st: Stage,
+  o: SearchOutcome,
+  f: LonLat[] | undefined,
+  chosen: SearchOutcome & { alongLines?: true },
+  bound: number | undefined
+): Found | undefined {
+  if (!o.ok || o.fallback !== undefined || !f || !chosen.ok || st.opts.preferLines) {
+    return undefined;
+  }
+  const lineWay = { ...o, coordinates: f, alongLines: true as const };
+  const rival = chosen.alongLines ? o : lineWay;
+  const length = lengthOf(rival.coordinates);
+  const near = length <= (1 + DRAW_GAIN) * lengthOf(chosen.coordinates);
+  return near && length < (bound ?? Infinity) ? rival : undefined;
+}
+
+/** A drawn way's parts: its own, or one route part. */
+const partsOf = (m: MainFound): Part[] =>
+  m.parts ?? [{ kind: "route", coordinates: m.coordinates }];
+
+/**
+ * The drawn way `first` against `rival` drawn on the work left: the rival only when it takes the
+ * first's place (`choice.ts`, the plan's price, by CHOICE_MARGIN). Both drawings' work counts.
+ * The comparison is optional, a drawing pass, so it draws only on the work short of the reserve
+ * (`Budget`) the first left, its checks at the request's corridor included: with none left, or
+ * the checks cut short there, the first stands with the work done, and a found route is never
+ * taken to the work limit by its rival (invariant 5 answers a search, not a pass that improves
+ * its route). A provider's error still answers.
+ */
+export async function finishedRival(
+  st: Stage,
+  first: MainFound,
+  rival: Found,
+  c: { ends: [LonLat, LonLat]; xteLimit: number | undefined; budget: number }
+): Promise<SessionResult<Main>> {
+  const left = c.budget - (st.reserve ?? 0) - first.work;
+  if (left <= 0) {
+    return { ok: true, value: first };
+  }
+  const split = await atRequestCorridor(st, rival.coordinates, c.ends, false, left);
+  if (!split.ok) {
+    return split;
+  }
+  const work = first.work + split.value.work;
+  const at = split.value.checked;
+  if (!at) {
+    return { ok: true, value: { ...first, work } };
+  }
+  const other = await withParts(
+    st,
+    { ...rival, direct: at.direct, work },
+    at.wide,
+    c.xteLimit,
+    c.budget
+  );
+  if (!other.ok || !other.value.ok) {
+    return other.ok ? { ok: true, value: { ...first, work: other.value.work } } : other;
+  }
+  const drawn = other.value;
+  const t = termsOf(st.opts);
+  const takes = replaces({ parts: partsOf(drawn) }, { parts: partsOf(first) }, t, CHOICE_MARGIN);
+  return { ok: true, value: takes ? drawn : { ...first, work: drawn.work } };
+}
+
+/**
  * The search's outcome at the request's corridor: a route split into its parts there
  * (`withParts`), a refusal with the request corridor's direct line.
  */
@@ -335,12 +360,13 @@ async function finished(
   if (!split.ok) {
     return split;
   }
-  const { direct } = split.value;
+  // Uncapped, every check is made.
+  const { wide, direct } = split.value.checked as AtRequest;
   const work = n.work + split.value.work;
   if (!n.ok) {
     return { ok: true, value: { ...n, direct, work } };
   }
-  return withParts(st, { ...n, direct, work }, split.value.wide, xteLimit, budget);
+  return withParts(st, { ...n, direct, work }, wide, xteLimit, budget);
 }
 
 /**

@@ -342,6 +342,18 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
       the route's, so the search alone could keep a passage the drawn route does not earn, or
       drop one it does by the squares' surplus round an island. Parainen–GK Port's shortest
       route on Open Data Charts then came 73 m at most from the WFS route's, from 161 m.
+    - Measured, not adopted (2026-12-08): two changes the review proposed, each against the
+      owner's rule that a change may not make a stored route longer (`perf-debug/gs2.js`, same
+      indexes, level and clock). Re-tightening only the route parts a way round joined, not every
+      route part, saved 59 788 work on Parainen–GK Port and 280 565 on GK Port–Stenskär, and made
+      them 5.8 m and 0.8 m longer: drawing an unchanged part again still shortens it. Cutting a
+      passage to its narrow core before the way round is searched (each end's legs the request's
+      corridor passes, the first that fails cut where the longest piece of it that passes ends,
+      by bisection to 50 m) let the way round give way where the whole passage's bounded search
+      found none: GK Port–Stenskär 9.3 m longer, Parainen–GK Port 0.7 m longer for 316 000 work
+      less, the trials' routes unchanged and Parainen–Nauvo's work 6.6 % less. Cutting the legs
+      before the route is drawn instead fixes the cut points, which drawing then cannot move:
+      Parainen–Nauvo 39 m longer. The passage stays as found in both.
     - Decided (2026-12-02): a passage is entered where the route crosses from wide water into
       narrow water, once, whatever a metre of it costs (`isNarrow`, apart from `narrowCost`).
       Inside a leg, `narrowRuns` counts each narrow stretch that starts past the leg's start;
@@ -452,7 +464,8 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     those changes both alike and is held by its own tests, not this one. Exact duplicate line features, which Open Data Charts indexes
     repeat, are kept: a twin takes one of an end's four joins and makes a dead end no dead
     end, so dropping them can change the way (on the five stored routes the routes stayed and
-    the work rose 0.06 %); signalk-underkeel drops them at the source. Work, Pargas to Nagu: 1.5 M where the unbounded
+    the work rose 0.06 %; measured again 2026-12-08: the same routes, 1 776 work more on
+    Parainen–GK Port and 634 on Helsinki); signalk-underkeel drops them at the source. Work, Pargas to Nagu: 1.5 M where the unbounded
     search spent 10 M proving nothing shorter; Turku to Nauvo 4.3 M against 11.9 M. A verdict's flags that only describe the water (`SWEPT`,
     `DREDGED`, `FAIRWAY_GAP`, …) no longer keep an accepted `unverified` leg out
     (`search/passes.ts`); `FAIRWAY_GAP` marks a leg held to a fairway's line through the gap its
@@ -495,6 +508,13 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     reaches the same for 6 M. A part's ends stay where it meets the next,
     so a route split into narrows parts gains less (Turku to Nauvo 17.354 nm, against 17.318 on a
     30 m grid over the whole route at the harbour corridor).
+    Measured, not adopted (2026-12-08): running the fine pass only on a part the first pass
+    shortened by more than a threshold, and keeping it only when it saves 1 m. The pass's gain
+    does not follow the first's: on Parainen–GK Port a part the first pass did not shorten lost
+    16 m to the fine one. At a threshold of 0 m Parainen–GK Port was 21.9 m longer (96 000 work
+    less); at 1 m and at 5 m Parainen–Nauvo 2.9 m, Parainen–GK Port 23.1 m and GK Port–Stenskär
+    1.2 m longer (6 000, 193 000 and 211 000 work less); the 1 m keep rule alone made GK
+    Port–Stenskär 0.3 m longer for 64 work more.
     Invariants: every leg it offers is still the route check's (1); it only changes which passing
     legs make the route, never a verdict (2–6).
 
@@ -564,6 +584,32 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     a handover. Invariants: the route is proved as every route is (1); a stretch only a fallback
     finds never replaces one that passes (2); a search out of work still refuses the plan, only
     the optional look is dropped (5).
+
+    Decided, 2026-12-08: one rule chooses between two ways in hand (`src/plan/choice.ts`,
+    `replaces`): a way that passes before any fallback, then the lower price by more than 1 m,
+    a way off the lines within its slack. The price is the look's (`priceOf`): length, and at the
+    shortest route's terms (`termsOf`) narrow water's `narrowWeight` and `narrowEntry`, a harbour
+    part as a narrows part, berth legs at their length; length alone with preference lines or a
+    risk cost. It decides the search's way against the lines' way (raw, both one part at the
+    harbour corridor: by length, as before, the lines' way now only when shorter by more than
+    1 m), the harbour stages' way against the lines' way (drawn: before by length, now by price,
+    so a harbour way pays its entry as the lines' passage does), and a look's stretch against
+    the route's (a stretch that passes now replaces one only a fallback found though it is
+    longer; before it had to be cheaper). Where the search's raw way and the lines' differ by no
+    more than `DRAW_GAIN` (2 %, about the most drawing has shortened a part) and the other lies
+    under the stage's bound, the other is drawn too and the two compared drawn
+    (`finishedRival`, `src/plan/narrows.ts`), with both drawings' work counted; refining both
+    ways always tripled Parainen–Nauvo's work (step 15). The comparison is a drawing pass, so
+    the rival draws only on the work short of the reserve the first left, its checks at the
+    request's corridor included (2026-12-08, CodeRabbit on #50: those checks ran unbounded, and
+    a first route found near the work limit was refused at it for a comparison it did not need).
+    With no work left, or those checks cut short, the first stands with the work done; a
+    provider's error still answers. Handovers are still taken in order,
+    the first a way reaches, and the narrows' way round keeps its own rule (step 14). Measured
+    on the stored routes and the trials: the same routes and the same work, the rival drawn on
+    none of them. The rest of the review's pipeline (one `finish` for every generator, the last
+    resort and harbour stages through the same choice) is not built: it would compare
+    candidates that today are not both found, at the cost the bound above is there to avoid.
 
 ### 4.2 R2: planning beyond the chart box
 
@@ -759,7 +805,10 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
   limit", a 422 with the gate's reason, never a route (invariant 5). Waiting only at the last
   place before a gated leg, as the review proposed, is not done: a detour's return at an
   earlier place can bring a gated leg onto an open slot that no later place can wait for, and
-  the arrival came later (`wait-table.property.test.ts`).
+  the arrival came later (`wait-table.property.test.ts`). No other exact pruning holds
+  (2026-12-08): a place offers its arrival and the slot-aligned times after it, so an earlier
+  arrival cannot leave at a later one's unaligned arrival, and neither dominates the other. The
+  table is kept as it is.
 - **Proof:** the route is offered split where the boat waits, each piece proved by the route
   check from when the boat leaves for it, and offered only if every piece passes, with
   `gate.waits`. Timing that does not finish (its work limit, or the planning API's error)
@@ -796,7 +845,9 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   the start to it takes, and no later than the latest departure plus the reach less the straight
   line from the point to the destination. String pulling only shortens a route, so every point of
   the pulled route keeps to the same bounds. A square or leg is asked about that window alone,
-  widened for a boat somewhat faster or slower (`timingSlack`), within the session's. Where that
+  widened for a boat from 16.7 % slower to 20 % faster (`timingSlack`, 0.2: the speed / 1.2 to
+  the speed × 1.2, `speedRange`; 2026-12-08, CodeRabbit on #50: the README said "give or take
+  20 %", which the code never checked), within the session's. Where that
   clamp leaves no window (a short trip at a low speed, a box reached only after the session's
   window ends), the session's whole window is asked: a reversed one, which signalk-underkeel
   refuses, was asked (2026-12-07).
@@ -828,6 +879,40 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   length, along its squares; a route is measured as drawn, which is no longer, and where the
   harbour stages or the lines' way supply the route, it is the shortest among the ways they
   offer.
+- Decided (2026-12-08): a route at its own timing. A reach's shortest route that is longer than
+  the reach is checked leg by leg over the window the boat sails each leg in along that route,
+  leaving at the departure: from the distance to the leg's start at `speed × (1 + timingSlack)`
+  to the distance to its end at `speed / (1 + timingSlack)`, to the minute, each leg strictly, a
+  berth leg to `berthable`, as the proof holds them (`passesAtOwnTiming` in `src/plan/timing.ts`).
+  A leg that fails over its whole window is asked again in pieces of at most 500 m
+  (`OWN_PIECE`), each over its own window, and passes when every piece does; the route is then
+  offered with those pieces as its legs, so the proof asks each over a window within the one it
+  passed at. The pieces are of one length along the leg as drawn (`cutEvenly`), and each is timed
+  by the distance along them to its ends (2026-12-08): cut and timed at equal fractions of
+  longitude and latitude, a diagonal leg's pieces differ in length, as a degree east shrinks
+  toward the pole, and CodeRabbit found piece 92 of 111 of a 55 km leg at 60° N sailed 6.5 s past
+  its window (`__tests__/plan/own-timing.test.ts` holds every piece's window over its sailing
+  time at any latitude). The pieces are a little longer than the leg, so each leg's window also
+  ends as late as every leg before it, were it cut, makes the boat. The check's work is the
+  ladder's, and the ladder ends with the work limit once its work reaches `maxWork`, by a search
+  or by this check alike (`spend` in `src/plan/now.ts`, 2026-12-08): a route found on the last
+  of the work is not offered, and a check the limit cut short does not read as a leg that fails,
+  which after a fallback route had the fallback offered (invariant 5). When every leg passes the route is offered, `timing.holds: "now"`. That window lies
+  within the window of a reach of the route's own length, which holds for any route that long,
+  so the check passes what the next reach would and more where the route runs round from the
+  straight line: a wall with a tidal gap and the only way on 7 km north of it, where the reach
+  of the route's length kept the gap to 6 550 s, was refused "also at the water the boat meets
+  on the way" with the gap drying at 6 200 s, and the boat leaves it by 3 300 s
+  (`__tests__/plan/own-timing.test.ts`). `holds: "now"` so means: the route passes leaving at the
+  departure at any speed from 16.7 % slower to 20 % faster than the boat's (`timingSlack`), along this route; before, it meant the
+  windows of any route within a reach. Pieces, because a whole leg's window runs from a bar at
+  its start to the time the boat ends the leg: checked whole, a property test found 0.31 m more
+  water refused where less was offered, its route having a 6.4 km leg from the gap where the
+  lower water's turned 600 m past it (invariant 3). With pieces that property holds over 200
+  runs; it rests on the search finding routes through the same water at both levels, not on a
+  proof. The check costs one query a leg, and one a piece of a leg that fails whole. The
+  stored routes and trials plan as before: their water level is constant, or their first
+  search passes.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).

@@ -185,16 +185,29 @@ describe("a search stuck at an end with the way along the lines in hand", () => 
     value: { ok: true as const, coordinates: c, direct, squares: 4, work: 100 }
   });
 
-  test("the harbour stage runs, bounded by the lines' way, and its shorter way stands", async () => {
+  test("the harbour stage runs, bounded by the lines' way, and its cheaper way stands", async () => {
+    // Lines bending 1500 m north: 3162 m, dearer than the harbour way with its entry.
+    const far = { ...lines, coordinates: [at(0, 0), at(500, 1500), at(1000, 0)] };
     const main = jest
       .spyOn(narrows, "mainSearch")
-      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce({ ...stuck, value: { ...stuck.value, lines: far } })
       .mockResolvedValueOnce(route([at(0, 0), at(900, 0)]));
     const parts = partsOf(await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0)));
     expect(parts.some((p) => p.kind === "harbour")).toBe(true);
     const [, , opts] = main.mock.calls[1] ?? [];
-    // The lines' way's 1166 m less the harbour part's 100 m: the bound is on the whole route.
-    expect(opts?.lengthBound).toBeCloseTo(1066, -1);
+    // The lines' way's 3162 m less the harbour part's 100 m: the bound is on the whole route.
+    expect(opts?.lengthBound).toBeCloseTo(3062, -1);
+  });
+
+  test("a harbour way shorter but dearer by its entry into narrow water leaves the lines' way", async () => {
+    // 1000 m with a harbour part entered at narrowEntry 300 m, against the lines' 1166 m in the
+    // open (`choice.ts`, 2026-12-08); by length alone the harbour way stood.
+    jest
+      .spyOn(narrows, "mainSearch")
+      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce(route([at(0, 0), at(900, 0)]));
+    const parts = partsOf(await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0)));
+    expect(parts.map((p) => p.coordinates)).toEqual([lines.coordinates]);
   });
 
   test("the lines' way stands when the harbour stage's way is longer", async () => {

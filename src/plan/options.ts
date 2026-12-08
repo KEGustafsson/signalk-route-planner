@@ -81,7 +81,10 @@ export interface PlanOptions {
    * distance plus `accessMetres` at each end).
    */
   nowReach: number;
-  /** ...for a boat this share faster or slower than the request's speed. */
+  /**
+   * ...for a boat from the request's speed × (1 + this) down to its speed / (1 + this)
+   * (`speedRange`, `src/plan/timing.ts`): TIMING_SLACK.
+   */
   timingSlack: number;
   /**
    * An end the corridor cannot reach is planned out to open water in a harbour stage, at
@@ -169,6 +172,13 @@ export interface PlanOptions {
   safestRisk: number;
 }
 
+/**
+ * The boat's own timing allows it this share faster than the request's speed, and as much
+ * slower as takes it this share longer: speed × 1.2 to speed / 1.2, from about 16.7 % slower to
+ * 20 % faster (`speedRangeText`, which the README's and the plan's words are tested against).
+ */
+export const TIMING_SLACK = 0.2;
+
 export const DEFAULT_PLAN: PlanOptions = {
   maxWork: 1_200_000,
   workPerKm: 100_000,
@@ -191,7 +201,7 @@ export const DEFAULT_PLAN: PlanOptions = {
   windowFactor: 3,
   minWindow: 3_600_000,
   nowReach: 1.3,
-  timingSlack: 0.2,
+  timingSlack: TIMING_SLACK,
   harbourXte: 0,
   narrows: true,
   narrowWeight: 0.05,

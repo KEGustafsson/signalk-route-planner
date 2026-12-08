@@ -133,6 +133,25 @@ describe("a second look at a route's ends", () => {
     expect(out).toEqual({ ...found(detour, 2_000), squares: 20 });
   });
 
+  test("takes a stretch that passes for one only a fallback found, though it is longer", async () => {
+    // One rule for every choice (`choice.ts`, 2026-12-08): a way that passes before a fallback.
+    const fell: Part[] = [{ ...(detour[0] as Part), fallback: "no way" }];
+    const longer: Part[] = [
+      { kind: "route", xteLimit: 30, coordinates: [at(4_000, 0), at(2_000, -4_000), at(0, 0)] }
+    ];
+    const out = await secondLook(found(fell), () => Promise.resolve(found(longer)), {
+      maxWork: 1_000_000,
+      narrow: 1
+    });
+    if (!out.ok) {
+      throw new Error("refused");
+    }
+    // The head keeps its mark; the stretch looked at is the look's, which passes.
+    expect(out.parts.map((p) => p.fallback)).toEqual(["no way", undefined]);
+    expect(out.parts[1]?.coordinates).toEqual(longer[0]?.coordinates);
+    expect(priceOf(out.parts, 1)).toBeGreaterThan(priceOf(fell, 1));
+  });
+
   test("a refusal keeps the route; a provider's failure is the answer; no work left, no look", async () => {
     const refused = await secondLook(
       found(detour),

@@ -10,11 +10,17 @@ import { nowStages } from "../../src/plan/now";
  */
 
 jest.mock("../../src/plan/stages", () => ({ stages: jest.fn() }));
+// The check of a route at its own timing, as each test answers it.
+const mockOwn = jest.fn();
 // Some water the first search met could pass at another time.
 jest.mock("../../src/plan/timing", () => {
   const actual =
     jest.requireActual<typeof import("../../src/plan/timing")>("../../src/plan/timing");
-  return { ...actual, newMet: () => ({ ...actual.newMet(), waterBound: 1 }) };
+  return {
+    ...actual,
+    newMet: () => ({ ...actual.newMet(), waterBound: 1 }),
+    passesAtOwnTiming: (...args: unknown[]): unknown => mockOwn(...args)
+  };
 });
 
 const staged = stages as jest.MockedFunction<typeof stages>;
@@ -102,5 +108,63 @@ describe("after a fallback route, the searches at the boat's timing", () => {
     const r = await nowStages(st, trip, HOUR);
     expect(r.holds).toBe("now");
     expect("parts" in r.found && r.found.parts[0]?.fallback).toBeDefined();
+  });
+});
+
+describe("a route longer than its reach, checked at its own timing", () => {
+  beforeEach(() => {
+    staged.mockReset();
+    mockOwn.mockReset();
+  });
+
+  // 22 km round, longer than the reach and the trip's (10.8 km at 3 m/s over the hour).
+  const roundabout: Staged = {
+    ...strictRoute,
+    parts: [
+      {
+        kind: "route",
+        coordinates: [
+          [22, 60],
+          [22.1, 60.1],
+          [22.05, 60]
+        ]
+      }
+    ]
+  };
+  const MAX = st.opts.maxWork;
+  /** After the fallback, the round route unbounded and none bounded: 1 900 of the work. */
+  const ladder = (): void => {
+    staged
+      .mockResolvedValueOnce(fallbackRoute)
+      .mockResolvedValueOnce(roundabout)
+      .mockResolvedValue(refused("no route passes the check"));
+  };
+  const checked = (passes: boolean, work: number) => ({
+    ok: true,
+    value: { passes, parts: roundabout.ok ? roundabout.parts : [], work }
+  });
+  const reasonOf = (found: Staged): string | undefined =>
+    "refusal" in found ? found.refusal.reason : undefined;
+
+  test.each([
+    // Below the limit, the check's answer stands: a route that passes, or the fallback.
+    ["passes within the work", checked(true, 1000), "route"],
+    ["fails within the work", checked(false, 1000), "fallback"],
+    // At the limit, the work limit: neither a route found on its last work nor the fallback.
+    ["passes past the work", checked(true, MAX - 1900 + 10), WORK_LIMIT],
+    ["is cut short by the work", checked(false, MAX - 1900), WORK_LIMIT]
+  ])("that %s", async (_name, answer, outcome) => {
+    ladder();
+    mockOwn.mockResolvedValueOnce(answer);
+    const r = await nowStages(st, trip, HOUR);
+    expect(mockOwn).toHaveBeenCalledTimes(1);
+    const found = r.found;
+    const got =
+      "parts" in found
+        ? found.parts.some((p) => p.fallback !== undefined)
+          ? "fallback"
+          : "route"
+        : reasonOf(found);
+    expect(got).toBe(outcome);
   });
 });

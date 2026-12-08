@@ -2,10 +2,12 @@ import type { LonLat } from "../foundation/geo";
 import type { PlanningApiV1, SessionParams, SessionResult, Verdict } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
 import type { LineMemo } from "./line-base";
+import { CHOICE_MARGIN, replaces, termsOf } from "./choice";
 import { eased, easedAcross } from "./joint";
 import { secondLook } from "./second-look";
 import type { Main, MainFound } from "./narrows";
-import { mainSearch, slack } from "./narrows";
+import { mainSearch } from "./narrows";
+import { slack } from "./lines-way";
 import type { PlanOptions } from "./options";
 import { joined, same } from "./proof";
 import { haversine } from "../foundation/geo";
@@ -298,8 +300,7 @@ export async function stages(
       stagesOnce({ ...st, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
     {
       maxWork: budget.maxWork,
-      narrow: st.opts.narrows ? Math.max(st.opts.narrowWeight, 0) : 0,
-      entry: st.opts.narrows ? Math.max(st.opts.narrowEntry, 0) : 0,
+      ...termsOf(st.opts),
       ease: (parts, at, maxWork) => easedAcross(st, parts, at, maxWork)
     }
   );
@@ -362,9 +363,11 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
   if (!b.ok) {
     return orAlong(b);
   }
-  // The harbour's way stands only when it passes and is no longer than the lines' way allows.
-  const passing = b.parts.every((p) => p.fallback === undefined);
-  return passing && lengthOf(joined(b.parts)) <= (bounds as Bounds).length ? b : along(b.work);
+  // The harbour's way takes the lines' way's place only when it passes and costs less, within
+  // the slack the lines' way leaves a way off them (`choice.ts`).
+  const harbour = { parts: b.parts, slack: slack(st) };
+  const held = { parts: mainParts(lines, xteLimit) };
+  return replaces(harbour, held, termsOf(st.opts), CHOICE_MARGIN) ? b : along(b.work);
 }
 
 /**

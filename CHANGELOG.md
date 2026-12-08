@@ -24,8 +24,25 @@ All notable changes to signalk-route-planner are documented here.
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
   server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.
 
+- One rule chooses between two ways a plan has in hand: a way that passes before a fallback,
+  then the lower price by more than 1 m. A second look's stretch that passes now replaces one
+  only a fallback found, though it is longer; the harbour stages' way is set against the lines'
+  way by the price of its narrow water, not its length alone; the lines' way and the search's,
+  when within 2 % of each other, are both drawn and compared drawn. The stored routes and trials
+  plan as before.
+
 ### Fixed
 
+- A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
+  was refused "also at the water the boat meets on the way": a route found longer than the
+  reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
+  before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
+  in pieces of one length along it, at most 500 m, each over the time the boat sails it.
+- The README states the speeds a route offered at the boat's own timing holds for as the check
+  allows them: from 16.7 % slower to 20 % faster than the boat's speed, not "give or take 20 %".
+- A route found near the work limit is no longer refused at the limit for comparing it with
+  the lines' way: the comparison draws only on the work the route left short of the reserve,
+  and without enough the route stands.
 - A trip planned again in a wider region states the work of both its plans in `work`, not the
   last plan's alone.
 - Two charted lines that run along one another are no longer joined at a point rounding chose,
