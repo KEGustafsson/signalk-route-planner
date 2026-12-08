@@ -3,8 +3,10 @@ import { haversine } from "../../src/foundation/geo";
 import type { Verdict } from "../../src/oracle/contract";
 import { plan } from "../../src/plan/plan";
 import { OK_ONLY, passes } from "../../src/search/passes";
+import type { Narrow } from "../../src/search/narrow";
+import type { QuadNode, QuadTree } from "../../src/search/quadtree";
 import type { TautRule } from "../../src/search/taut";
-import { taut } from "../../src/search/taut";
+import { taut, tautRule } from "../../src/search/taut";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, legVerdict, segDist, syntheticApi, xy } from "../helpers/synthetic-oracle";
 
@@ -190,5 +192,66 @@ describe("taut-string refinement", () => {
     // Pulled alone it turned on the search's square centres: 5186 m in 6 legs.
     expect(body.length).toBeLessThan(5175);
     expect(body.route.coordinates.length).toBeLessThan(7);
+  });
+});
+
+describe("the search's price of a leg (`tautRule`)", () => {
+  // One narrow square under every leg; the tree counts the squares it is asked to walk.
+  const narrowSquare: QuadNode = { id: 1, x: -1e6, y: -1e6, size: 2e6, state: "free" };
+  const walked = { leaves: 0, stopped: 0 };
+  const tree = {
+    units: (p: LonLat): [number, number] => xy(p),
+    leaves: (_touches: unknown, _classify: unknown, stop: () => boolean = () => false) => {
+      walked.leaves++;
+      if (stop()) {
+        walked.stopped++;
+        return [];
+      }
+      return [narrowSquare];
+    },
+    leafAt: () => narrowSquare
+  } as unknown as QuadTree;
+  const narrow: Narrow = {
+    weight: 0.05,
+    entry: 0,
+    entryUnits: 0,
+    margin: 20,
+    wide: () => false,
+    fairway: () => false
+  } as unknown as Narrow;
+  const how = { fallback: false, cost: undefined, pref: undefined, narrow };
+  const ok: Verdict = { status: "ok", risk: 0, flags: [] };
+  const land: Verdict = { status: "fail", risk: 1, flags: ["LAND"] };
+
+  test("leaves a leg its verdict closes unpriced: no square under it is walked", () => {
+    walked.leaves = 0;
+    expect(tautRule(tree, OK_ONLY, how).cost(land, at(0, 0), at(1000, 0))).toBe(Infinity);
+    expect(walked.leaves).toBe(0);
+    // A passing leg is priced, narrow water included.
+    expect(tautRule(tree, OK_ONLY, how).cost(ok, at(0, 0), at(1000, 0))).toBeCloseTo(1.05, 9);
+    expect(walked.leaves).toBe(1);
+  });
+
+  test("stops walking narrow water at the search's work limit", () => {
+    walked.stopped = 0;
+    const spent = tautRule(tree, OK_ONLY, { ...how, stop: () => true });
+    spent.cost(ok, at(0, 0), at(1000, 0));
+    expect(walked.stopped).toBe(1);
+  });
+
+  test("taut prices each leg once, however often it measures the route", async () => {
+    const priced = new Map<string, number>();
+    const counting: TautRule = {
+      ...strict,
+      cost: (v, a, b) => {
+        const key = JSON.stringify([a, b]);
+        priced.set(key, (priced.get(key) ?? 0) + 1);
+        return strict.cost(v, a, b);
+      }
+    };
+    const check = (a: LonLat, b: LonLat): Verdict => legVerdict(ISLAND, a, b, R);
+    await taut(zigzag, check, open, counting);
+    expect(priced.size).toBeGreaterThan(zigzag.length);
+    expect(Math.max(...priced.values())).toBe(1);
   });
 });
