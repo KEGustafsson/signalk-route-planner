@@ -83,25 +83,74 @@ describe("where two legs cross", () => {
     expect(x?.[1]).toBeCloseTo(0, 9);
   });
 
-  test("lies on both legs, whichever leg comes first", () => {
-    const point = fc.tuple(
-      fc.double({ min: 21.9, max: 22.1, noNaN: true }),
-      fc.double({ min: 59.95, max: 60.05, noNaN: true })
+  /**
+   * Whichever leg comes first, a crossing found lies on both legs and either way round finds
+   * the same one, within 1 cm. Only where the legs touch at an end, within rounding, may one way
+   * round find a crossing there and the other none: what it finds then lies within 1 mm of the
+   * end, which `crossings` takes for a T (CI, macOS, 2026-12-08).
+   */
+  const agree = (a: LonLat, b: LonLat, c: LonLat, d: LonLat): boolean => {
+    const x = crossingOf(a, b, c, d);
+    const y = crossingOf(c, d, a, b);
+    const onBoth = (p: LonLat): boolean =>
+      haversine(p, nearestOn(p, a, b)) < 0.01 && haversine(p, nearestOn(p, c, d)) < 0.01;
+    if (x && y) {
+      return onBoth(x) && onBoth(y) && haversine(x, y) < 0.01;
+    }
+    const one = x ?? y;
+    return (
+      one === undefined || (onBoth(one) && [a, b, c, d].some((e) => haversine(e, one) < 0.001))
     );
+  };
+  const point = fc.tuple(
+    fc.double({ min: 21.9, max: 22.1, noNaN: true }),
+    fc.double({ min: 59.95, max: 60.05, noNaN: true })
+  );
+
+  test("lies on both legs, whichever leg comes first", () => {
+    fc.assert(fc.property(point, point, point, point, agree), {
+      numRuns: 500,
+      // The second leg ends 1e-14° from the first's end: one way round found a crossing there.
+      examples: [
+        [
+          [21.9, 59.95059967633817],
+          [21.900000000000023, 59.95],
+          [21.931548954220823, 59.95],
+          [21.900000000000023, 59.95000000000001]
+        ]
+      ]
+    });
+  });
+
+  test("and for legs along one another within rounding", () => {
+    // c and d on the line through a and b, each nudged by up to 1e-9°, or d at b nudged.
+    const tiny = fc.double({ min: -1e-9, max: 1e-9, noNaN: true });
+    const along = fc.double({ min: -0.5, max: 1.5, noNaN: true });
+    const legs = fc
+      .tuple(point, point, along, along, fc.tuple(tiny, tiny, tiny, tiny), point, fc.boolean())
+      .map(([a, b, s, t, [n1, n2, n3, n4], far, touch]): [LonLat, LonLat, LonLat, LonLat] => {
+        const at = (f: number, nx: number, ny: number): LonLat => [
+          a[0] + (b[0] - a[0]) * f + nx,
+          a[1] + (b[1] - a[1]) * f + ny
+        ];
+        return touch ? [a, b, far, [b[0] + n3, b[1] + n4]] : [a, b, at(s, n1, n2), at(t, n3, n4)];
+      });
     fc.assert(
-      fc.property(point, point, point, point, (a, b, c, d) => {
-        const x = crossingOf(a, b, c, d);
-        const y = crossingOf(c, d, a, b);
-        if (!x || !y) {
-          return x === undefined && y === undefined;
-        }
-        return (
-          haversine(x, nearestOn(x, a, b)) < 0.01 &&
-          haversine(x, nearestOn(x, c, d)) < 0.01 &&
-          haversine(x, y) < 0.01
-        );
-      }),
-      { numRuns: 500 }
+      fc.property(legs, ([a, b, c, d]) => agree(a, b, c, d)),
+      {
+        numRuns: 500,
+        // Legs along one another: either way round found a crossing, 248 m apart.
+        examples: [
+          [
+            [
+              [22.072945602402573, 59.954146705785895],
+              [21.90000000000005, 59.95458684093854],
+              [22.159418403603834, 59.95392663820957],
+              [21.813527198798788, 59.95480690851486]
+            ]
+          ]
+        ]
+      }
     );
   });
 });

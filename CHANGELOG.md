@@ -25,6 +25,8 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Fixed
 
+- Two charted lines that run along one another are no longer joined at a point rounding chose,
+  which differed by hundreds of metres with the order the chart listed them in.
 - A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
   with why it stopped, never a route the provider still gave it nor the provider's own error;
   the plugin stopping no longer answers the plan 503.

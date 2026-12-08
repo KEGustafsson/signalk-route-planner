@@ -412,6 +412,12 @@ schedule also stops at its own boundary (§4.3), so a plan aborted there plans n
     always, the Parainen–Nauvo trial's lines' way was 185 m shorter and its route 204 m longer
     (13.25 nm against 13.14 nm); refining both ways and keeping the shorter tripled the work of
     Parainen–Nauvo on Open Data Charts and still did not give back its route. Decided
+    (2026-12-08): legs closer to parallel than a sine of 1e-8, as their degrees lie, do not
+    cross (`PARALLEL`, `crossingOf`). Legs along one another within a few ulps were cut at
+    points rounding chose: hundreds of metres apart by which leg came first, up to half a metre
+    off a leg. A crossing found now lies on both legs within 1 cm, either way round alike. Only
+    where legs touch at an end may one way round find one there and the other none; it lies
+    within 1 mm of the end and is taken for a T. Decided
     (2026-12-07): what in a box's line graph does not depend on the ends is made once, its line
     base (`LineMemo`, carried on the plan's stages and dropped with the plan): the legs listed,
     their T and X cuts and the dead ends' bridges. Each graph asked, each of `LINE_GRAPHS` and

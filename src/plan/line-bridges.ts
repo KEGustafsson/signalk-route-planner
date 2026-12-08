@@ -32,19 +32,37 @@ export function nearestOn(p: LonLat, a: LonLat, b: LonLat): LonLat {
 }
 
 /**
+ * Legs whose angle has a sine below this, as their degrees lie, run parallel. Closer to parallel,
+ * where they meet is lost in rounding: legs along one another within a few ulps were found to
+ * cross at points hundreds of metres apart, and up to half a metre off a leg, by which leg came
+ * first (2026-12-08). At this angle two legs 25 km long part by a quarter of a millimetre.
+ */
+const PARALLEL = 1e-8;
+
+/**
  * Where segments a–b and c–d cross, strictly inside both, in a local plane at a (short
- * distances); none when they do not cross or run parallel. Longitudes are taken as they lie,
- * within half a turn of a's.
+ * distances); none when they do not cross or run parallel (`PARALLEL`). Longitudes are taken as
+ * they lie, within half a turn of a's. The same legs either way round answer alike within
+ * rounding, but where they touch at an end one way round may find a crossing there and the other
+ * not: `crossings` takes such a point, within SNAP of the end, for a T.
  */
 export function crossingOf(a: LonLat, b: LonLat, c: LonLat, d: LonLat): LonLat | undefined {
   const k = Math.cos((a[1] * Math.PI) / 180);
   const b0 = unwrapped(b[0], a[0]);
   const c0 = unwrapped(c[0], a[0]);
   const d0 = unwrapped(d[0], c0);
-  const rx = (b0 - a[0]) * k;
+  const rl = b0 - a[0];
   const ry = b[1] - a[1];
-  const sx = (d0 - c0) * k;
+  const sl = d0 - c0;
   const sy = d[1] - c[1];
+  // In degrees, the same whichever leg comes first, so both ways round call the legs parallel
+  // alike.
+  const cross = rl * sy - ry * sl;
+  if (cross * cross <= PARALLEL * PARALLEL * (rl * rl + ry * ry) * (sl * sl + sy * sy)) {
+    return undefined;
+  }
+  const rx = rl * k;
+  const sx = sl * k;
   const qx = (c0 - a[0]) * k;
   const qy = c[1] - a[1];
   const den = rx * sy - ry * sx;
