@@ -411,7 +411,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     the first did not list (decision, 2026-12-08). Legs are looked up by a grid of squares, not
     each against all; nodes are numbered and the way found on typed arrays. The
     numbering, the order of cuts and joins and so the ties Dijkstra breaks are 0.7.0's: a
-    property test holds the graph to a copy of 0.7.0's. Exact duplicate line features, which Open Data Charts indexes
+    property test holds the graph's construction and traversal order to a reference made as
+    0.7.0 made them (`__tests__/helpers/line-graph-0.7.ts`). The reference shares the nearest
+    point on a leg, the crossing of two legs and the heap with the planner, so a change to one of
+    those changes both alike and is held by its own tests, not this one. Exact duplicate line features, which Open Data Charts indexes
     repeat, are kept: a twin takes one of an end's four joins and makes a dead end no dead
     end, so dropping them can change the way (on the five stored routes the routes stayed and
     the work rose 0.06 %); signalk-underkeel drops them at the source. Work, Pargas to Nagu: 1.5 M where the unbounded
@@ -1178,18 +1181,17 @@ With these the field trials' work fell on every case but the Bayside fallback, m
 harbour end had sent the whole route to the fallback; `docs/trials.md` records each case's work.
 
 **The planner's own time** (decided, 2026-12-07), which work does not count and which on the
-stored routes was about as much as the chart's: A\* keeps a square's neighbours in arrays it
-holds, not a record each, and finds a split square's children's neighbours in one walk round
-it; its costs and lengths by square are typed arrays. The guide's heuristic is kept per square
-and takes its square roots once, for the nearest segment. A leg's narrow water and line distance are priced
-without an array a square, a leaf's distance from the lines once a plan. A raster block's free
-runs take a byte a cell. None of these changes a route, its length or its work: the stored
-routes in both modes and the field trials give the same, and each change's property test
-holds it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict
-closes, nor a leg it measured before, and stops pricing narrow water at the plan's work limit;
-the reply's `work` falls by up to 2 % where it did. With all of them and each box's line base
-made once (§4.1; each graph is still built from it), on this machine (a Jetson, median of 3, other load present): GK
-Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
+stored routes was about as much as the chart's. The search, its guide, the pricing of a leg's
+narrow water and line distance and the raster blocks now allocate less and compute less again:
+a square's neighbours are kept without a record each and a split square's children's found in
+one walk round it, a square's estimate and a leaf's distance from the lines are computed once,
+not each time they are asked. None of these changes a route, its length or its work: the stored
+routes in both modes and the field trials give the same, and each change's property test holds
+it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict closes,
+nor a leg it measured before, and stops pricing narrow water at the plan's work limit; the
+reply's `work` falls by up to 2 % where it did. With all of them and each box's line base made
+once (§4.1; each graph is still built from it), on this machine (a Jetson, median of 3, other
+load present): GK Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
 
 **Steering** (`src/plan/steer.ts`, `src/search/guide.ts`). Before the main search between the
 joined ends, a coarse pass searches the same region at squares no finer than `steerCell`: a
