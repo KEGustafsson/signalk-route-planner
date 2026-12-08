@@ -145,8 +145,14 @@ Every plan below answers to its signal, which `stop()` and a client that leaves 
 (2026-12-08): whatever a plan came to while its signal was aborted, a route, a provider's
 answer to an aborted session or an error thrown included, `plan()` answers it stopped: 422 with
 the abort's reason and the work done, no route (`plan/aborted.ts`; invariant 5, the lifecycle
-rule). The work is the plan's own count, or where what it came to has none (a route check that
-threw or answered an error), the work of the searches it finished, counted before each proof.
+rule). The work is the request's own count (`WorkTally`), made by the plugin's `plan()` and
+handed down: each search adds its work once, when it ends and before its proof (the plan's, the
+gate's fallback and leaving now, the gate's timing and wait schedule, the shorter route's, each
+alternative's, each plan of a widened region). A plan run in the provider's thread adds the work
+its reply states when the reply comes back. One exception: the provider may answer an aborted
+request 503 with no reply, and then the work done in its thread is not known and not counted.
+Three reviews in a row each found another path that lost the count when it was read from the
+reply the plan came to; replies not stopped keep their own `work` as before.
 A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
 whatever the thread answered. The guarantee is held where every plan reply passes, the
 plugin's `plan()` (`plugin-api.ts`): a plan stopped while its index was prepared had been
