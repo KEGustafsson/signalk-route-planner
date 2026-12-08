@@ -54,8 +54,10 @@ All notable changes to signalk-route-planner are documented here.
 - The shorter route's way joins two lines where they cross only where the lines give no way
   otherwise, as the plan's own way along the lines does. 0.7.0 said a way the lines gave before
   stays as it was; for the shorter route it did not: it turned at every crossing.
-- An end is joined to the nearest point of each line near it, four lines at most: the four
-  nearest points could all lie on one line and hide a line beyond it that passes.
+- Where the lines joined at an end's four nearest points give no way, the end is joined to
+  the nearest point of each line near it too, four lines at most: the four nearest points could
+  all lie on one line and hide a line beyond it that passes. A way the nearest points give stays
+  as 0.7.0 drew it.
 - The way along the lines closes every failing leg of a way each round, with no limit of 40
   rounds: beside a line that fails on many legs, a line that passes is found.
 - A route along the charted lines that the plan took without `preferLines` credits the FTIA's

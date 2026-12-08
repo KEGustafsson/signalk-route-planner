@@ -267,21 +267,25 @@ function crossings(
   });
 }
 
-/** The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres. */
+/**
+ * The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres:
+ * to the nearest legs', and with `perLine` also to each further line's (`nearest`).
+ */
 function graphOf(
   { legs, lineOf }: Legs,
   ends: [LonLat, LonLat],
   reach: number,
   bridge = 0,
-  crossed = true
+  how: LineGraph = { crossed: true, perLine: true }
 ): Graph {
   const g = new Graph();
+  const lines = how.perLine ? lineOf : undefined;
   const joins = [
-    ...ends.map((e) => ({ e, near: nearest(legs, e, reach, lineOf) })),
-    ...(bridge > 0 ? bridges(legs, bridge, lineOf) : [])
+    ...ends.map((e) => ({ e, near: nearest(legs, e, reach, lines) })),
+    ...(bridge > 0 ? bridges(legs, bridge, lines) : [])
   ];
   // Each leg with the points an end joins it at, and the lines meeting it, in order along it.
-  const cuts = junctions(legs, crossed);
+  const cuts = junctions(legs, how.crossed);
   for (const { near } of joins) {
     for (const j of near) {
       cuts.set(j.i, [...(cuts.get(j.i) ?? []), j.at]);
@@ -346,6 +350,31 @@ export function shortest(
 }
 
 /**
+ * How a graph of the lines is made: `crossed`, lines meet also where they cross at no point of
+ * either (an X), not only at shared points and Ts (`junctions`); `perLine`, an end is joined to
+ * the nearest point of each line besides the nearest legs' (`nearest`).
+ */
+export interface LineGraph {
+  crossed: boolean;
+  perLine: boolean;
+}
+
+/**
+ * The graphs a way along the lines is asked of, in turn, until one gives a way (plan §4.4,
+ * decisions 2026-12-07 and 2026-12-08). The shortest way along the lines is not always the
+ * shortest once drawn, so a way 0.7.0's graphs gave stays as it was: they come first, without
+ * then with crossings. Only where they give none is an end joined to each line as well, which
+ * finds a line the nearest legs of another hid. Joined to each line from the first, the
+ * Parainen–Nauvo route was 161 m longer drawn.
+ */
+export const LINE_GRAPHS: readonly LineGraph[] = [
+  { crossed: false, perLine: false },
+  { crossed: true, perLine: false },
+  { crossed: false, perLine: true },
+  { crossed: true, perLine: true }
+];
+
+/**
  * The graph of the lines in a box round `a`–`b`, the ends joined within `reach`; none when no
  * line lies there.
  */
@@ -355,14 +384,14 @@ export function lineGraph(
   draft: number | undefined,
   reach: number,
   bridge = 0,
-  crossed = true
+  how: LineGraph = { crossed: true, perLine: true }
 ): Graph | undefined {
   const margin = Math.max(2000, haversine(a, b) / 2) / 111_320;
   const k = Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
   const sw: LonLat = [Math.min(a[0], b[0]) - margin / k, Math.min(a[1], b[1]) - margin];
   const ne: LonLat = [Math.max(a[0], b[0]) + margin / k, Math.max(a[1], b[1]) + margin];
   const listed = legsIn(session, sw, ne, draft);
-  return listed.legs.length === 0 ? undefined : graphOf(listed, [a, b], reach, bridge, crossed);
+  return listed.legs.length === 0 ? undefined : graphOf(listed, [a, b], reach, bridge, how);
 }
 
 /**
@@ -379,9 +408,12 @@ export function fairwayRoute(
     exhausted: () => boolean;
     /** false: lines meet only at shared points and Ts, not where they cross (`crossings`). */
     crossed?: boolean;
+    /** false: an end is joined to the nearest legs alone, not also to each line (`LineGraph`). */
+    perLine?: boolean;
   }
 ): LonLat[] | undefined {
-  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, c.crossed ?? true);
+  const how = { crossed: c.crossed ?? true, perLine: c.perLine ?? true };
+  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, how);
   if (!g) {
     return undefined;
   }

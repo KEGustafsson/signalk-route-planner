@@ -4,7 +4,7 @@ import type { Session } from "../oracle/contract";
 import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import type { Graph } from "./fairway";
-import { lineGraph, shortest } from "./fairway";
+import { LINE_GRAPHS, lineGraph, shortest } from "./fairway";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
 
@@ -115,10 +115,9 @@ export function markedFairway(
     exhausted: () => boolean;
   }
 ): MarkedWay | undefined {
-  // Lines meet at shared points and Ts; only where they give no way, also where they cross at
-  // no point of either (an X), as the fairway stage asks (plan §4.4, decision 2026-12-07).
-  for (const crossed of [false, true]) {
-    const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge, crossed);
+  // Each graph of the lines in turn, as the fairway stage asks (`LINE_GRAPHS`, plan §4.4).
+  for (const how of LINE_GRAPHS) {
+    const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge, how);
     if (!g) {
       return undefined;
     }

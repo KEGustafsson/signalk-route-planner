@@ -352,9 +352,14 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
     strict route or only a fallback. An end, and a dead end bridged across a gap (§4.4), is joined
-    to the nearest point of each line within reach, the nearest four lines, no point twice
-    (decision, 2026-12-07): the four nearest legs fell on one line with points 30 m apart, and a
-    wall between the start and that line hid the line beyond it that the way passed along. A
+    to the four nearest legs; where the graphs so joined give no way, without crossings and then
+    with them, also to the nearest point of each further line within reach, four lines in all, no
+    point twice (decision, 2026-12-07; `LINE_GRAPHS`): the four nearest legs fell on one line
+    with points 30 m apart, and a wall between the start and that line hid the line beyond it
+    that the way passed along. Decided (2026-12-08): joined to each line from the first, the
+    graph gave Parainen–Nauvo another way along the lines, 12 m longer as found and 161 m longer
+    drawn (13.005 nm against 12.918 nm): the shortest way along the lines is not always the
+    shortest drawn, so a way 0.7.0's graphs give stands as it was, as for crossings. A
     way's every failing leg is closed each round, until a way passes, none is left or the work is
     spent; closing the first failing leg a round, 40 rounds at most, found none beside a line that
     passed whole once the other failed on more than 40 legs. A route the stage's way became

@@ -148,4 +148,28 @@ describe("the marked way at lines that cross (plan §4.4, decision 2026-12-07)",
     const way = marked([a, b]);
     expect(lengthOf(way?.way ?? [])).toBeCloseTo(3132, -1);
   });
+  test("a way the 0.7.0 graphs give stands; an end is joined to each line only where they give none", () => {
+    // A runs north–south 50 m east of the start, a point every 20 m, then round by the east to
+    // the destination: 8000 m. B, 150 m west, goes there in 4300 m. The start's four nearest legs
+    // all lie on A, so 0.7.0's graphs join it to A alone (decision 2026-12-08: the way they give
+    // is not always the longer once drawn; on Parainen–Nauvo it was 161 m shorter).
+    const a: LonLat[] = [];
+    for (let y = 200; y >= -2000; y -= 20) {
+      a.push(ll(50, y));
+    }
+    a.push(ll(2000, -2000), ll(2000, 2000));
+    const west: LonLat[] = [ll(-150, 0), ll(-150, 2000), ll(2000, 2000)];
+    const asked = (lines: LonLat[][]) =>
+      markedFairway(open(lines), [ll(0, 0), ll(2000, 2000)], {
+        rule: OK_ONLY,
+        reach: 400,
+        bridge: 0,
+        weight: 20,
+        exhausted: () => false
+      });
+    expect(lengthOf(asked([a, west])?.way ?? [])).toBeGreaterThan(7500);
+    // Without A's way to the destination, B is joined to and gives one.
+    const joined = lengthOf(asked([a.slice(0, -2), west])?.way ?? []);
+    expect(joined > 4000 && joined < 4500).toBe(true);
+  });
 });

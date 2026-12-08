@@ -12,7 +12,7 @@ import { passes } from "../search/passes";
 import { bandAroundTurns, bandShortest } from "../search/band";
 import { settledCheck } from "../search/field";
 import { strictRule, tautWithin } from "../search/taut";
-import { fairwayRoute } from "./fairway";
+import { fairwayRoute, LINE_GRAPHS } from "./fairway";
 import { earnedNarrows } from "./narrow-gain";
 import { joined } from "./proof";
 import { checkLeg, searchRoute, tooLongForOneLeg, WORK_LIMIT } from "./search";
@@ -136,19 +136,22 @@ async function fairwayCandidate(
   c: { st: Stage; maxWork: number }
 ): Promise<LonLat[] | undefined> {
   const exhausted = (): boolean => s.work() >= c.maxWork;
-  const along = (crossed: boolean): LonLat[] | undefined =>
-    fairwayRoute(s, ends, {
+  // Each graph of the lines in turn (`LINE_GRAPHS`): the shortest way along the lines is not
+  // always the shortest once drawn, since the band the route is refined in later (`refined`)
+  // follows the way it is given, so a way an earlier graph gives stays as it was.
+  let f: LonLat[] | undefined;
+  for (const how of LINE_GRAPHS) {
+    f = fairwayRoute(s, ends, {
       rule: c.st.rule,
       draft: c.st.opts.preferDraft,
       reach: Math.max(c.st.opts.accessMetres, LINE_REACH),
       exhausted,
-      crossed
+      ...how
     });
-  // Lines meeting where they cross (`fairway.ts`) only where they give no way otherwise: the
-  // shortest way along the lines is not always the shortest once drawn, since the band the route
-  // is refined in later (`refined`) follows the way it is given, so a way the lines gave without
-  // a turn at a crossing stays as it was.
-  const f = along(false) ?? (exhausted() ? undefined : along(true));
+    if (f || exhausted()) {
+      break;
+    }
+  }
   if (!f || exhausted()) {
     return undefined;
   }
