@@ -4,6 +4,7 @@ import type { Session, Status } from "../oracle/contract";
 import { Heap } from "./heap";
 import type { PassRule } from "./passes";
 import { OK_ONLY, passes } from "./passes";
+import { above, atCorner, beside, Neighbours } from "./neighbours";
 
 /**
  * The search region as a quadtree classified lazily through the planning API
@@ -371,6 +372,10 @@ export class QuadTree {
     this.spare.push(stack);
   }
 
+  /** The sides' and corners' lists of one `neighboursInto`, filled and emptied within it. */
+  private readonly sides = [new Neighbours(), new Neighbours(), new Neighbours(), new Neighbours()];
+  private readonly corners = new Neighbours();
+
   /**
    * Free leaves sharing an edge of positive length with `n`, with the shared edge's
    * midpoint, and those meeting it at a corner only, with that corner: east, west, north and
@@ -383,119 +388,115 @@ export class QuadTree {
     enter: (m: QuadNode) => boolean = isFree,
     classify = true
   ): { node: QuadNode; portal: [number, number] }[] {
+    const out = new Neighbours();
+    this.neighboursInto(n, enter, classify, out);
+    return out.nodes.map((node, i) => ({
+      node,
+      portal: [out.px[i] as number, out.py[i] as number]
+    }));
+  }
+
+  /** `neighbours`, into `out`'s lists in place of what they held: no object a neighbour. */
+  neighboursInto(
+    n: QuadNode,
+    enter: (m: QuadNode) => boolean,
+    classify: boolean,
+    out: Neighbours
+  ): void {
     const ring = this.spare.pop() ?? [];
     this.touching(n, classify, ring);
-    // Every side and corner from the start: one object shape through the pass below.
-    const round: Round = {
-      east: [],
-      west: undefined,
-      north: undefined,
-      south: undefined,
-      ne: undefined,
-      nw: undefined,
-      se: undefined,
-      sw: undefined
-    };
-    for (const m of ring) {
-      // Unclassified: a candidate the caller classifies when it gets to it.
-      if (m !== n && ((!classify && m.state === "unknown") || enter(m))) {
-        if (!beside(n, m, round) && !above(n, m, round)) {
-          atCorner(n, m, round);
-        }
+    this.sorted(n, ring, (m) => m !== n && ((!classify && m.state === "unknown") || enter(m)), out);
+    ring.length = 0;
+    this.spare.push(ring);
+  }
+
+  /**
+   * For each child of `n`, just split, its `neighboursInto(child, enter, false)` among the
+   * squares outside `n`, `each` called with the child and them, child by child; its siblings,
+   * not yet classified, are left out. One walk round `n` serves the four: a square touching a
+   * child from outside touches `n`, and the walk lists squares in one order from any start.
+   * False, with nothing called, where a walk round a child would split a square larger than
+   * `maxLeaf` (a sibling or a square outside), which the caller's own walk then does.
+   */
+  childNeighbours(
+    n: QuadNode,
+    enter: (m: QuadNode) => boolean,
+    out: Neighbours,
+    each: (c: QuadNode, found: Neighbours) => void
+  ): boolean {
+    const children = n.children as QuadNode[];
+    if ((children[0] as QuadNode).size > this.shape.maxLeaf) {
+      return false;
+    }
+    const ring = this.spare.pop() ?? [];
+    const walked = this.outside(n, ring);
+    if (walked) {
+      for (const c of children) {
+        const cx1 = c.x + c.size;
+        const cy1 = c.y + c.size;
+        const touches = (m: QuadNode): boolean =>
+          m.x <= cx1 && c.x <= m.x + m.size && m.y <= cy1 && c.y <= m.y + m.size;
+        this.sorted(c, ring, (m) => touches(m) && (m.state === "unknown" || enter(m)), out);
+        each(c, out);
       }
     }
     ring.length = 0;
     this.spare.push(ring);
+    return walked;
+  }
+
+  /**
+   * The leaves touching `n` from outside it, added to `ring`, as `touching` walks them; false
+   * when the walk meets a square larger than `maxLeaf` not yet classified, which it leaves.
+   */
+  private outside(n: QuadNode, ring: QuadNode[]): boolean {
+    const x1 = n.x + n.size;
+    const y1 = n.y + n.size;
+    const stack = this.spare.pop() ?? [];
+    stack.push(this.around(n));
+    let walked = true;
+    while (stack.length > 0) {
+      const m = stack.pop() as QuadNode;
+      if (m === n || !(m.x <= x1 && n.x <= m.x + m.size && m.y <= y1 && n.y <= m.y + m.size)) {
+        continue;
+      }
+      if (m.state === "unknown" && m.size > this.shape.maxLeaf) {
+        walked = false;
+        break;
+      }
+      if (m.state === "split") {
+        const c = m.children as QuadNode[];
+        stack.push(c[0] as QuadNode, c[1] as QuadNode, c[2] as QuadNode, c[3] as QuadNode);
+      } else {
+        ring.push(m);
+      }
+    }
+    stack.length = 0;
+    this.spare.push(stack);
+    return walked;
+  }
+
+  /** The squares of `ring` that `take` holds for, by the side or corner of `n` each lies at, into `out`. */
+  private sorted(
+    n: QuadNode,
+    ring: readonly QuadNode[],
+    take: (m: QuadNode) => boolean,
+    out: Neighbours
+  ): void {
+    const { sides, corners } = this;
+    for (const m of ring) {
+      if (take(m) && !beside(n, m, sides) && !above(n, m, sides)) {
+        atCorner(n, m, corners);
+      }
+    }
     // East, west, north, south, then the corners: each in the walk's order.
-    const out = round.east;
-    for (const side of [round.west, round.north, round.south]) {
-      if (side) {
-        out.push(...side);
-      }
+    out.clear();
+    for (const side of sides) {
+      out.append(side);
+      side.clear();
     }
-    for (const corner of [round.ne, round.nw, round.se, round.sw]) {
-      if (corner) {
-        out.push(corner);
-      }
-    }
-    return out;
-  }
-}
-
-type Found = { node: QuadNode; portal: [number, number] };
-
-/** The leaves round a square a search may enter, by the side or corner each lies at. */
-interface Round {
-  east: Found[];
-  west: Found[] | undefined;
-  north: Found[] | undefined;
-  south: Found[] | undefined;
-  ne: Found | undefined;
-  nw: Found | undefined;
-  se: Found | undefined;
-  sw: Found | undefined;
-}
-
-/**
- * Leaf `m` added east or west of `n` when it shares part of that edge, entered at the middle of
- * the shared part; false when it lies wholly above or below `n`.
- */
-function beside(n: QuadNode, m: QuadNode, round: Round): boolean {
-  const lo = Math.max(n.y, m.y);
-  const hi = Math.min(n.y + n.size, m.y + m.size);
-  if (!(lo < hi)) {
-    return false;
-  }
-  const x1 = n.x + n.size;
-  if (m.x <= x1 && x1 < m.x + m.size) {
-    round.east.push({ node: m, portal: [x1, (lo + hi) / 2] });
-  }
-  if (m.x < n.x && n.x <= m.x + m.size) {
-    (round.west ??= []).push({ node: m, portal: [n.x, (lo + hi) / 2] });
-  }
-  return true;
-}
-
-/** As `beside`, north or south of `n`; false when `m` lies wholly east or west of it. */
-function above(n: QuadNode, m: QuadNode, round: Round): boolean {
-  const lo = Math.max(n.x, m.x);
-  const hi = Math.min(n.x + n.size, m.x + m.size);
-  if (!(lo < hi)) {
-    return false;
-  }
-  const y1 = n.y + n.size;
-  if (m.y <= y1 && y1 < m.y + m.size) {
-    (round.north ??= []).push({ node: m, portal: [(lo + hi) / 2, y1] });
-  }
-  if (m.y < n.y && n.y <= m.y + m.size) {
-    (round.south ??= []).push({ node: m, portal: [(lo + hi) / 2, n.y] });
-  }
-  return true;
-}
-
-/**
- * Leaf `m` kept at the corner of `n` it meets alone, its own, and is entered through, when it is
- * the first found there. A diagonal channel one square wide is a chain of such squares; a path
- * through the corner lies in the two squares, so every point within the corridor half-width of
- * it lies in one of the two footprints their box verdicts cover.
- */
-function atCorner(n: QuadNode, m: QuadNode, round: Round): void {
-  const x1 = n.x + n.size;
-  const y1 = n.y + n.size;
-  const east = m.x === x1;
-  const north = m.y === y1;
-  if (!(east || m.x + m.size === n.x) || !(north || m.y + m.size === n.y)) {
-    return;
-  }
-  const found: Found = { node: m, portal: [east ? x1 : n.x, north ? y1 : n.y] };
-  if (north && east) {
-    round.ne ??= found;
-  } else if (north) {
-    round.nw ??= found;
-  } else if (east) {
-    round.se ??= found;
-  } else {
-    round.sw ??= found;
+    out.append(corners);
+    corners.clear();
   }
 }
 

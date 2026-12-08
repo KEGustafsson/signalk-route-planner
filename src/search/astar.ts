@@ -1,7 +1,8 @@
 import { Heap } from "./heap";
-import { IdMap } from "./id-map";
+import { IdMap, NumIdMap } from "./id-map";
 import type { QuadNode, QuadTree } from "./quadtree";
 import { centre } from "./quadtree";
+import { Neighbours } from "./neighbours";
 
 /**
  * A* over the free leaves of a quadtree (plan §4.1 step 3). A leaf is entered
@@ -83,17 +84,30 @@ interface State {
   /** Whether the bound has refused an arrival. */
   pruned: boolean;
   /** Each square's length along its cheapest way in, units. */
-  len: IdMap<number>;
-  /** The estimate from a point, and a lower bound of it over a square not yet classified. */
-  h: (x: number, y: number) => number;
+  len: NumIdMap;
+  /**
+   * The estimate from square `n` at its position (x, y), and a lower bound of it over a square
+   * not yet classified.
+   */
+  h: (n: QuadNode, x: number, y: number) => number;
   hSquare: (n: QuadNode) => number;
-  g: IdMap<number>;
-  back: IdMap<{ prev: QuadNode; portal: XY }>;
+  g: NumIdMap;
+  /** Each square's cheapest way in: the square before it and the portal between them. */
+  back: Back;
   closed: IdMap<QuadNode>;
   isClosed: (n: QuadNode) => boolean;
   open: Heap<QuadNode>;
   /** The priority each square was last queued at: an entry queued earlier is stale. */
-  queued: IdMap<number>;
+  queued: NumIdMap;
+  /** The neighbours of the square in hand (`QuadTree.neighboursInto`). */
+  round: Neighbours;
+}
+
+/** Each square's way in, by id: the square before it and the portal's coordinates. */
+interface Back {
+  prev: IdMap<QuadNode>;
+  x: NumIdMap;
+  y: NumIdMap;
 }
 
 /** A leaf's weight, 1 while it is not classified: a lower bound, so the queue order holds. */
@@ -129,7 +143,7 @@ function queueUnknown(
   // The centre's cost and the square's key are separate: the key is the lowest bound any
   // predecessor gives, so a later one with a cheaper centre but a higher bound keeps it.
   const f = from.gn + from.near * weightOf(st, n) + st.greed * st.hSquare(m);
-  if (f < (st.queued.get(m.id) ?? Infinity)) {
+  if (f < orInfinity(st.queued.get(m.id))) {
     st.queued.set(m.id, f);
     st.open.push(m, f);
   }
@@ -142,29 +156,32 @@ function queueUnknown(
  * `n`, on to the square's nearest point, and the heuristic from the square's nearest point to
  * the goal), and at its own cost once classified.
  */
-function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
+function relax(st: State, n: QuadNode, m: QuadNode, px: number, py: number): void {
   if (st.closed.has(m.id)) {
     return;
   }
-  const gn = st.g.get(n.id) as number;
-  const ln = st.len.get(n.id) ?? 0;
+  const gn = st.g.get(n.id);
+  const held = st.len.get(n.id);
+  const ln = Number.isNaN(held) ? 0 : held;
   const nx = posX(st, n);
   const ny = posY(st, n);
   const mx = posX(st, m);
   const my = posY(st, m);
-  const toPortal = Math.hypot(nx - portal[0], ny - portal[1]);
-  const onward = Math.hypot(portal[0] - mx, portal[1] - my);
+  const toPortal = Math.hypot(nx - px, ny - py);
+  const onward = Math.hypot(px - mx, py - my);
   const gm =
     gn +
     toPortal * weightOf(st, n) +
     onward * weightOf(st, m) +
     (m.state === "unknown" ? 0 : st.step(n, m));
   const lm = ln + toPortal + onward;
-  const better = gm < (st.g.get(m.id) ?? Infinity);
+  const better = gm < orInfinity(st.g.get(m.id));
   if (better) {
     st.g.set(m.id, gm);
     st.len.set(m.id, lm);
-    st.back.set(m.id, { prev: n, portal });
+    st.back.prev.set(m.id, n);
+    st.back.x.set(m.id, px);
+    st.back.y.set(m.id, py);
   }
   if (m.state === "unknown" && m.size > 1) {
     queueUnknown(st, n, m, { gn, ln, near: toSquare(m, nx, ny) });
@@ -174,7 +191,7 @@ function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
     return;
   }
   if (lm + Math.hypot(mx - st.goal[0], my - st.goal[1]) < st.bound) {
-    const f = gm + st.greed * st.h(mx, my);
+    const f = gm + st.greed * st.h(m, mx, my);
     st.queued.set(m.id, f);
     st.open.push(m, f);
   } else {
@@ -191,11 +208,20 @@ function classify(st: State, n: QuadNode): boolean {
   st.tree.resolve(n);
   if (n.state === "split") {
     st.g.delete(n.id);
-    for (const c of n.children as QuadNode[]) {
-      for (const { node: m, portal } of st.tree.neighbours(c, st.isClosed, false)) {
+    // Each child from the expanded squares beside it, one walk round `n` for the four where
+    // that walk classifies nothing, else a walk round each.
+    const fromClosed = (c: QuadNode, found: Neighbours): void => {
+      for (let i = 0; i < found.length; i++) {
+        const m = found.nodes[i] as QuadNode;
         if (st.closed.has(m.id)) {
-          relax(st, m, c, portal);
+          relax(st, m, c, found.px[i] as number, found.py[i] as number);
         }
+      }
+    };
+    if (!st.tree.childNeighbours(n, st.isClosed, st.round, fromClosed)) {
+      for (const c of n.children as QuadNode[]) {
+        st.tree.neighboursInto(c, st.isClosed, false, st.round);
+        fromClosed(c, st.round);
       }
     }
     return false;
@@ -204,22 +230,34 @@ function classify(st: State, n: QuadNode): boolean {
     st.closed.set(n.id, n);
     return false;
   }
-  const b = st.back.get(n.id);
-  if (b && (st.weight(n) !== 1 || n.size > 1 || st.step(b.prev, n) > 0)) {
+  const prev = st.back.prev.get(n.id);
+  if (prev && (st.weight(n) !== 1 || n.size > 1 || st.step(prev, n) > 0)) {
     // Queued at weight 1, at a lower bound, or without the step into it (`relax` leaves a
     // square's step out until it is known): queue it again at its own cost, from
     // whichever expanded square beside it is the cheapest way in (the portal sets the
     // length inside it).
     st.g.delete(n.id);
-    relax(st, b.prev, n, b.portal);
-    for (const { node: m, portal } of st.tree.neighbours(n, st.isClosed, false)) {
+    relax(st, prev, n, st.back.x.get(n.id), st.back.y.get(n.id));
+    const round = st.round;
+    st.tree.neighboursInto(n, st.isClosed, false, round);
+    for (let i = 0; i < round.length; i++) {
+      const m = round.nodes[i] as QuadNode;
       if (st.closed.has(m.id)) {
-        relax(st, m, n, portal);
+        relax(st, m, n, round.px[i] as number, round.py[i] as number);
       }
     }
     return false;
   }
   return true;
+}
+
+/** Each square `enter` takes beside `n`, just expanded, reached from it. */
+function expand(st: State, n: QuadNode, enter: (m: QuadNode) => boolean): void {
+  const round = st.round;
+  st.tree.neighboursInto(n, enter, false, round);
+  for (let i = 0; i < round.length; i++) {
+    relax(st, n, round.nodes[i] as QuadNode, round.px[i] as number, round.py[i] as number);
+  }
 }
 
 /** No path: the bound refused an arrival, or no way joins the ends at all. */
@@ -294,20 +332,21 @@ async function searchOnce(
     greed: Math.max(1, limits.greed ?? 1),
     bound: limits.bound ?? Infinity,
     pruned: false,
-    len: new IdMap([[from.id, 0]]),
+    len: new NumIdMap([[from.id, 0]]),
     h,
     hSquare,
-    g: new IdMap([[from.id, 0]]),
-    back: new IdMap(),
+    g: new NumIdMap([[from.id, 0]]),
+    back: { prev: new IdMap(), x: new NumIdMap(), y: new NumIdMap() },
     closed,
     isClosed: (q) => closed.has(q.id),
     open: new Heap<QuadNode>(),
-    queued: new IdMap([[from.id, h(start[0], start[1])]])
+    queued: new NumIdMap([[from.id, h(from, start[0], start[1])]]),
+    round: new Neighbours()
   };
   if (dist(start, goal) >= st.bound) {
     return { found: false, reason: "bound", expanded: 0 };
   }
-  st.open.push(from, h(start[0], start[1]));
+  st.open.push(from, h(from, start[0], start[1]));
   let expanded = 0;
   while (st.open.size > 0) {
     const key = st.open.peekKey();
@@ -334,9 +373,7 @@ async function searchOnce(
     if (limits.exhausted()) {
       return { found: false, reason: "work", expanded };
     }
-    for (const { node: m, portal } of tree.neighbours(n, enter, false)) {
-      relax(st, n, m, portal);
-    }
+    expand(st, n, enter);
   }
   return noPath(st, expanded);
 }
@@ -349,20 +386,33 @@ async function searchOnce(
 function estimates(
   limits: SearchLimits,
   goal: XY
-): { h: (x: number, y: number) => number; hSquare: (n: QuadNode) => number } {
+): {
+  h: (n: QuadNode, x: number, y: number) => number;
+  hSquare: (n: QuadNode) => number;
+} {
   const guide = limits.heuristic;
   const [gx, gy] = goal;
   if (!guide) {
     return {
-      h: (x, y) => Math.hypot(x - gx, y - gy),
+      h: (_n, x, y) => Math.hypot(x - gx, y - gy),
       hSquare: (n) => toSquare(n, gx, gy)
     };
   }
-  const h = (x: number, y: number): number => Math.max(Math.hypot(x - gx, y - gy), guide([x, y]));
-  const seen = new IdMap<number>();
+  // A square's position never moves within a search, so its estimate is told once: a guide's
+  // walks the coarse path, and A* asks it on every cheaper way into a square.
+  const at = new NumIdMap();
+  const h = (n: QuadNode, x: number, y: number): number => {
+    let v = at.get(n.id);
+    if (Number.isNaN(v)) {
+      v = Math.max(Math.hypot(x - gx, y - gy), guide([x, y]));
+      at.set(n.id, v);
+    }
+    return v;
+  };
+  const seen = new NumIdMap();
   const hSquare = (n: QuadNode): number => {
     let v = seen.get(n.id);
-    if (v === undefined) {
+    if (Number.isNaN(v)) {
       v = Math.max(toSquare(n, gx, gy), guide(centre(n)) - Math.SQRT2 * n.size);
       seen.set(n.id, v);
     }
@@ -394,19 +444,16 @@ function weighing(limits: SearchLimits): {
   return { weight, enter: (n) => Number.isFinite(weight(n)), step: limits.step ?? (() => 0) };
 }
 
-function walkBack(
-  end: QuadNode,
-  from: QuadNode,
-  back: IdMap<{ prev: QuadNode; portal: XY }>,
-  pos: (n: QuadNode) => XY
-): XY[] {
+function walkBack(end: QuadNode, from: QuadNode, back: Back, pos: (n: QuadNode) => XY): XY[] {
   const points: XY[] = [pos(end)];
   let n = end;
   while (n !== from) {
-    const b = back.get(n.id) as { prev: QuadNode; portal: XY };
-    points.push(b.portal);
-    n = b.prev;
+    points.push([back.x.get(n.id), back.y.get(n.id)]);
+    n = back.prev.get(n.id) as QuadNode;
     points.push(pos(n));
   }
   return points.reverse();
 }
+
+/** `v`, or Infinity for NaN, a `NumIdMap`'s missing entry. */
+const orInfinity = (v: number): number => (Number.isNaN(v) ? Infinity : v);

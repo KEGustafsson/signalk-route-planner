@@ -6,10 +6,11 @@ import { aStar } from "../../src/search/astar";
 import { strictWeight } from "../../src/search/fallback";
 import type { QuadNode } from "../../src/search/quadtree";
 import { QuadTree } from "../../src/search/quadtree";
+import { Neighbours } from "../../src/search/neighbours";
 
 /** The quadtree's adjacency, on a chart where only chosen unit squares are free. */
 
-function treeWith(free: (x: number, y: number) => boolean, queries = { n: 0 }) {
+function treeWith(free: (x: number, y: number) => boolean, queries = { n: 0 }, maxLeaf = 8) {
   const holder: { tree?: QuadTree; boxes: number } = { boxes: 0 };
   const verdict = (ok: boolean): Verdict => ({
     status: ok ? "ok" : "fail",
@@ -33,7 +34,7 @@ function treeWith(free: (x: number, y: number) => boolean, queries = { n: 0 }) {
     pause: () => Promise.resolve()
   };
   const tree = new QuadTree(
-    { frame: frameAt([22, 60]), x0: 0, y0: 0, unit: 10, side: 8, maxLeaf: 8 },
+    { frame: frameAt([22, 60]), x0: 0, y0: 0, unit: 10, side: 8, maxLeaf },
     session
   );
   holder.tree = tree;
@@ -172,6 +173,74 @@ describe("the neighbour walk", () => {
             });
         }
       )
+    );
+  });
+
+  test("property: one walk round a split square gives each child the neighbours outside it a walk round the child gives", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), { minLength: 64, maxLength: 64 }),
+        fc.array(fc.tuple(fc.nat(7), fc.nat(7)), { maxLength: 12 }),
+        fc.tuple(fc.nat(7), fc.nat(7)),
+        fc.constantFrom(1, 2, 8),
+        fc.nat(),
+        (cells, asked, [px, py], maxLeaf, seed) => {
+          const free = (x: number, y: number): boolean => cells[y * 8 + x] === true;
+          const [one, each] = [
+            treeWith(free, { n: 0 }, maxLeaf),
+            treeWith(free, { n: 0 }, maxLeaf)
+          ];
+          for (const t of [one, each]) {
+            for (const [x, y] of asked) {
+              t.leaves((n) => n.x <= x && x < n.x + n.size && n.y <= y && y < n.y + n.size, false);
+            }
+          }
+          // The square to split: the unknown leaf over (px, py), as A* takes one off its queue.
+          const pick = (t: QuadTree): QuadNode | undefined =>
+            t
+              .leaves(
+                (n) => n.x <= px && px < n.x + n.size && n.y <= py && py < n.y + n.size,
+                false
+              )
+              .find((n) => n.state === "unknown" && n.size > 1);
+          const [a, b] = [pick(one), pick(each)];
+          if (!a || !b) {
+            return true;
+          }
+          one.resolve(a);
+          each.resolve(b);
+          if (a.state !== "split") {
+            return true;
+          }
+          // Expanded squares: some of the leaves outside the split one, by a seed.
+          const closed = (m: QuadNode): boolean =>
+            m.state !== "unknown" && (m.id * 7 + seed) % 3 !== 0;
+          const inside = (n: QuadNode, m: QuadNode): boolean =>
+            m.x >= n.x && m.x < n.x + n.size && m.y >= n.y && m.y < n.y + n.size;
+          const got: string[] = [];
+          const walked = one.childNeighbours(a, closed, new Neighbours(), (c, found) => {
+            got.push(JSON.stringify([c.id, found.nodes.map((m) => m.id), found.px, found.py]));
+          });
+          const want = (b.children as QuadNode[]).map((c) => {
+            const found = each.neighbours(c, closed, false).filter((f) => !inside(b, f.node));
+            return JSON.stringify([
+              c.id,
+              found.map((f) => f.node.id),
+              found.map((f) => f.portal[0]),
+              found.map((f) => f.portal[1])
+            ]);
+          });
+          const shape = (t: QuadTree): string =>
+            JSON.stringify(
+              t.leaves(() => true, false).map((n) => [n.id, n.x, n.y, n.size, n.state])
+            );
+          // Where it walks, the same lists, and the tree as the walks round each child left it.
+          return (
+            !walked || (JSON.stringify(got) === JSON.stringify(want) && shape(one) === shape(each))
+          );
+        }
+      ),
+      { numRuns: 300 }
     );
   });
 
