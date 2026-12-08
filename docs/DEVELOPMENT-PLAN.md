@@ -214,9 +214,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     so each box is measured at its own latitude and split while it, with its buffer, is over
     the API's box limit (`MAX_BOX_KM2` in `src/search/quadtree.ts`), so no query is refused. A
     region across the 180° meridian or over a pole is refused. A request whose ends lie more than
-    180° of longitude apart is refused with that reason, and a trip's regions are clipped at
-    ±180° (2026-12-07): one within a few kilometres of the meridian was refused 400 with
-    underkeel's own region message.
+    180° of longitude apart is refused with that reason, and the regions a trip's index is
+    prepared for are clipped at ±180° (2026-12-07): one within a few kilometres of the meridian
+    was refused 400 with underkeel's own region message. The search's square is not clipped: a
+    search region that reaches the meridian is still refused, as above.
 12. **Harbour stage.** A guest harbour, a river berth or a marina is often narrower than the
     request's corridor, so the search cannot join that end. It then names the free water near the
     end (`harbourMetres`), and a harbour stage plans the end out to it at the narrow harbour

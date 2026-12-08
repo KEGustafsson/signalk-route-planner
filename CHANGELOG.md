@@ -69,9 +69,11 @@ All notable changes to signalk-route-planner are documented here.
 - `/plan` builds two chart indexes at most at once; a trip that needs a third is answered 503
   with `Retry-After: 30`. Requests for distinct trips queued a build each, run until the plugin
   stopped. A trip whose own build runs waits for it, not planning again on the index it had.
-- A trip within a few kilometres of the 180° meridian is planned, its region clipped there; a
-  trip across the meridian is refused with that reason. Both were refused with
-  signalk-underkeel's region message.
+- The chart index region asked for a trip within a few kilometres of the 180° meridian is
+  clipped there, and no longer refused by signalk-underkeel; a trip across the meridian is
+  refused with that reason. Both were refused with signalk-underkeel's region message. The
+  search's own region is not clipped: a trip whose search region reaches the meridian is still
+  refused, with the planner's reason.
 - The panel aborts a plan a later plan or a dragged waypoint took over, and its "building the
   chart index" line no longer writes over the later result; a route shown or hidden no longer
   turns the Plan button on mid-plan.
