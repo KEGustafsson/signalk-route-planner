@@ -571,9 +571,18 @@ describe("a dragged waypoint's legs, timed as the route was planned (plan §4.5)
     timing: { departure: "2026-12-07T07:00:00.000Z", speed: 2 },
     gate: {
       departure: "2026-12-07T12:00:00.000Z",
-      waits: [{ at: [22.02, 60], minutes: 30 }]
+      waits: [
+        {
+          at: [22.02, 60],
+          arrive: "2026-12-07T12:10:00.000Z",
+          leave: "2026-12-07T12:40:29.000Z",
+          minutes: 30
+        }
+      ]
     }
   };
+  // The wait as it is, not as its rounded minutes: 30 min 29 s.
+  const WAIT = 30 * 60_000 + 29_000;
   // Points 0.01° of longitude apart at 60° N: 556 m each.
   const pts = [0, 1, 2, 3].map((k) => ({ position: [22 + k * 0.01, 60] }));
 
@@ -581,8 +590,11 @@ describe("a dragged waypoint's legs, timed as the route was planned (plan §4.5)
     expect(P.timingOf(body)).toEqual({
       departure: Date.parse("2026-12-07T12:00:00.000Z"),
       speed: 2,
-      waits: [{ at: [22.02, 60], minutes: 30 }]
+      waits: [{ at: [22.02, 60], ms: WAIT }]
     });
+    // A wait given in minutes alone, as an older planner gave it.
+    const minutes = { ...body, gate: { ...body.gate, waits: [{ at: [22.02, 60], minutes: 30 }] } };
+    expect(P.timingOf(minutes)?.waits).toEqual([{ at: [22.02, 60], ms: 30 * 60_000 }]);
     expect(P.timingOf({ timing: { departure: "2026-12-07T07:00:00Z", speed: 2 } })).toEqual({
       departure: NOW,
       speed: 2,
@@ -598,7 +610,7 @@ describe("a dragged waypoint's legs, timed as the route was planned (plan §4.5)
     expect(P.reachedAt(t, pts, 0, NOW)).toBe(leave);
     expect(P.reachedAt(t, pts, 1, NOW)).toBeCloseTo(leave + leg, -3);
     // The wait at point 2 is waited before its leg on.
-    expect(P.reachedAt(t, pts, 2, NOW)).toBeCloseTo(leave + 2 * leg + 30 * 60_000, -3);
+    expect(P.reachedAt(t, pts, 2, NOW)).toBeCloseTo(leave + 2 * leg + WAIT, -3);
     // A departure past: from now.
     expect(P.reachedAt(t, pts, 0, leave + 1000)).toBe(leave + 1000);
   });

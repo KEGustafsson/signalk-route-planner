@@ -26,11 +26,13 @@ All notable changes to signalk-route-planner are documented here.
 
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
   route. The searches at the boat's own timing stopped after two reaches and answered "land,
-  shoals or obstacles close every way"; they now step the reach up to each route's length until
-  a route fits, the reach is the whole verdict window's, or the work is spent.
+  shoals or obstacles close every way"; they now step the reach up to the length of the shortest
+  route that passes at it until a route fits, the reach is the whole verdict window's, or the
+  work is spent. A route the search's costs (narrow water, lines, risk) found first, longer than
+  a shorter one, no longer steps the reach past where the shorter one fits.
 - Allowing a wait for the tide no longer turns an offered route into a refusal. When the gate
   finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
-  when it passes. A `latestDeparture` equal to the departure is planned as no wait.
+  when it passes; when it runs out of work it answers the work limit, never a route. A `latestDeparture` equal to the departure is planned as no wait.
 - The tide gate says why it timed nothing: a search for its route that reaches the work limit
   answers that limit in `gate.reason`, one the planning API fails answers its error, and
   timing that does not finish answers with its reason alone, never a route.
@@ -87,9 +89,11 @@ All notable changes to signalk-route-planner are documented here.
 - `/plan` builds two chart indexes at most at once; a trip that needs a third is answered 503
   with `Retry-After: 30`. Requests for distinct trips queued a build each, run until the plugin
   stopped. A trip whose own build runs waits for it, not planning again on the index it had.
-- A trip within a few kilometres of the 180° meridian is planned, its region clipped there; a
-  trip across the meridian is refused with that reason. Both were refused with
-  signalk-underkeel's region message.
+- The chart index region asked for a trip within a few kilometres of the 180° meridian is
+  clipped there, and no longer refused by signalk-underkeel; a trip across the meridian is
+  refused with that reason. Both were refused with signalk-underkeel's region message. The
+  search's own region is not clipped: a trip whose search region reaches the meridian is still
+  refused, with the planner's reason.
 - The panel aborts a plan a later plan or a dragged waypoint took over, and its "building the
   chart index" line no longer writes over the later result; a route shown or hidden no longer
   turns the Plan button on mid-plan.
@@ -99,7 +103,9 @@ All notable changes to signalk-route-planner are documented here.
 - The work rate in `GET /status` counts only plans that ran alone: a plan that waited behind
   another in signalk-underkeel's queue made the machine look slower.
 - A search bounded by a route in hand no longer misses a shorter way that its cheapest
-  arrivals hid under weights or a step: it searches again by length alone.
+  arrivals hid under weights or a step: it searches again by length alone. With preference
+  lines, a way so found replaces the way along the lines only when it is shorter outright,
+  never within the 10 % a way kept to the lines is allowed.
 - The band refinement no longer returns a route through a point its search had settled as
   unreachable (a stale heap entry).
 

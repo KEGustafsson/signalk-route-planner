@@ -171,7 +171,8 @@ function unfinished(first: Planned, reason: string, work: number): Reply {
  * route passed over the whole verdict window: the plan leaving now at the boat's own timing
  * (`now.ts`), on the work left, offered with no wait when it passes as planned. Leaving now is
  * the earliest departure the gate looks for, and that plan is the one the request without a
- * latest departure gets. Else the gate's reason.
+ * latest departure gets. Else the gate's reason; leaving now cut short by the work limit, or
+ * failed by the planning API, answers that alone.
  */
 async function leavingNow(
   c: Gate,
@@ -179,8 +180,10 @@ async function leavingNow(
   reason: string
 ): Promise<Reply> {
   const left = c.opts.maxWork - w.used;
+  // Leaving now unsearched for want of work, or cut short, says so and never offers the first
+  // plan's route in its place (invariant 5): a route passable now may have been past the work.
   if (left <= 0) {
-    return w.note(reason);
+    return unfinished(c.first, WORK_LIMIT, w.used);
   }
   const { latestDeparture: _, waitEnRoute: _w, waitPoints: _p, ...leaving } = c.input;
   // Leaving now asks each question at a window within the first search's (an earlier latest
@@ -194,6 +197,12 @@ async function leavingNow(
     c.known
   );
   const work = w.used + p.work;
+  if (p.reply.status !== 200 && p.reply.status !== 422) {
+    return p.reply;
+  }
+  if (reasonOf(p.reply) === WORK_LIMIT) {
+    return unfinished(c.first, WORK_LIMIT, work);
+  }
   if (!passesAsPlanned(p.reply)) {
     return withWork(w.note(reason), work);
   }

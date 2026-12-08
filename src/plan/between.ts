@@ -51,7 +51,8 @@ export async function between(
         greed,
         ...(g && guided && { heuristic: (p: [number, number]) => g.to(p) }),
         // A route in hand the search's must be shorter than, metres, in the tree's units.
-        ...(opts.lengthBound !== undefined && { bound: opts.lengthBound / tree.shape.unit })
+        ...(opts.lengthBound !== undefined && { bound: opts.lengthBound / tree.shape.unit }),
+        ...(opts.plainBound !== undefined && { byLength: opts.plainBound / tree.shape.unit })
       });
     },
     { first, fine: FINE_GREED },

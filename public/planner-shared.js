@@ -148,7 +148,9 @@
 
   /**
    * The timing a `/plan` reply's route was planned for: its departure (the gate's when it
-   * waits), epoch ms, its speed, m/s, and its waits on the way; null when it gives none.
+   * waits), epoch ms, its speed, m/s, and its waits on the way, each `ms` long: from its exact
+   * `arrive` to `leave`, its rounded `minutes` (for display) only when those are missing; null
+   * when it gives none.
    */
   function timingOf(body) {
     const b = body || {};
@@ -158,11 +160,13 @@
       return null;
     }
     const waits = ((b.gate && b.gate.waits) || [])
-      .filter(function (w) {
-        return w && Array.isArray(w.at) && isFinite(w.minutes);
-      })
       .map(function (w) {
-        return { at: w.at, minutes: w.minutes };
+        const exact = w ? Date.parse(w.leave) - Date.parse(w.arrive) : NaN;
+        const ms = isFinite(exact) ? exact : w && isFinite(w.minutes) ? w.minutes * 60000 : NaN;
+        return { at: w && w.at, ms: ms };
+      })
+      .filter(function (w) {
+        return Array.isArray(w.at) && isFinite(w.ms) && w.ms >= 0;
       });
     return { departure: departure, speed: t.speed, waits: waits };
   }
@@ -187,7 +191,7 @@
           return samePosition(p, w.at);
         })
       ) {
-        ms += w.minutes * 60000;
+        ms += w.ms;
       }
     });
     return ms;

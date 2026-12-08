@@ -56,6 +56,12 @@ export interface SearchLimits {
    * work on squares no such path can cross.
    */
   bound?: number;
+  /**
+   * The bound the second pass, by length alone, keeps to, units; absent, `bound`. A mode's
+   * preference earns its route slack over the route in hand, which `bound` allows; a way found
+   * without the mode's costs has none, so it must be shorter than the route in hand itself.
+   */
+  byLength?: number;
 }
 
 /**
@@ -277,7 +283,9 @@ const noPath = (st: State, expanded: number): SearchResult => ({
  * so a way under the bound can be missed. When the bound refused an arrival and no path was
  * found, a second pass orders by length alone (weight 1 on every square the first may enter, no
  * step, greed 1, no heuristic) over the squares already classified, where the bound prunes
- * exactly; its path is the shortest under the bound, not the cheapest.
+ * exactly; its path is the shortest under the bound, not the cheapest. That pass keeps to
+ * `byLength` when given: it drops the mode's soft costs (a preference, narrow water, risk), so
+ * its way must beat the route in hand by length alone.
  */
 export async function aStar(
   tree: QuadTree,
@@ -303,7 +311,7 @@ export async function aStar(
     every: limits.every,
     weight: (n) => (Number.isFinite(weight(n)) ? 1 : Infinity),
     greed: 1,
-    ...(limits.bound !== undefined && { bound: limits.bound })
+    ...(limits.bound !== undefined && { bound: limits.byLength ?? limits.bound })
   };
   const again = await searchOnce(tree, from, start, to, goal, byLength);
   return { ...again, expanded: first.expanded + again.expanded };

@@ -15,6 +15,14 @@ export interface PlanOptions {
    * no path this many metres long or more is wanted (`search/astar.ts`, `SearchLimits.bound`).
    */
   lengthBound?: number;
+  /**
+   * Set by a stage with `lengthBound`, never by a request: metres, the bound a way found by
+   * length alone keeps to (`SearchLimits.byLength`); absent, `lengthBound`. With a route in hand,
+   * its own length: `lengthBound` adds the slack lines preferred earn a route that keeps to them
+   * (`slack` in narrows.ts). At a tighter reach (`now.ts`, `tighter`), the trip's reach, so the
+   * way found when none is under the reach is the shortest.
+   */
+  plainBound?: number;
   /** The share of `maxWork` after which the search stops and the plan is refused. */
   searchShare: number;
   /**

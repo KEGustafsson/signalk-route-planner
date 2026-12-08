@@ -323,6 +323,34 @@ describe("Preparer", () => {
     expect(asked).toEqual([]);
   });
 
+  test("a trip whose own build fails, with no index held, is answered that failure, not a build again", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    let builds = 0;
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      prepare: (region, signal, corridor, how) => {
+        if (how?.held) {
+          return Promise.resolve({ ok: false as const, status: 404, error: "none held" });
+        }
+        builds++;
+        return (p.api.prepare as NonNullable<PlanningApiV1["prepare"]>)(region, signal, corridor);
+      }
+    };
+    const prep = new Preparer(200);
+    const stop = new AbortController().signal;
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    const first = prep.forTrip(api, from, to, stop);
+    await flush();
+    const again = prep.forTrip(api, from, to, stop);
+    await flush();
+    p.settle({ ok: false, status: 500, error: "disk full" });
+    expect(await first).toEqual({ status: 500, body: { errors: ["disk full"] } });
+    expect(await again).toEqual({ status: 500, body: { errors: ["disk full"] } });
+    expect(builds).toBe(1);
+  });
+
   test("a provider without prepare is used as it is", async () => {
     const api = syntheticApi({ obstacles: [] });
     expect(canPrepare(api)).toBe(false);
@@ -788,7 +816,7 @@ describe("/plan in a part of the search region", () => {
           ? Promise.resolve({
               ok: false as const,
               status: 503,
-              error: "planning box build failed: offline"
+              error: "planning box build failed: EACCES: open '/srv/charts/x/box.fgb'"
             })
           : prepare(region, signal, corridor, how)
     };
@@ -796,9 +824,11 @@ describe("/plan in a part of the search region", () => {
     const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(1000));
     const r = await api.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
     expect(r.status).toBe(200);
+    // Named as a client may read it: no path, the nested failure left to the server log.
     expect(r.body).toMatchObject({
-      region: { widened: false, reason: "planning box build failed: offline" }
+      region: { widened: false, reason: "planning box build failed (see the server log)" }
     });
+    expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
   });
 
   test("a route in a corridor is not planned again: a wider region would only give the corridor again", async () => {

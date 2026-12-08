@@ -53,7 +53,9 @@ async function wayRound(
   const a = p.coordinates[0] as LonLat;
   const b = p.coordinates[p.coordinates.length - 1] as LonLat;
   const passage = lengthOf(p.coordinates);
-  const opts = { ...c.st.opts, maxWork: c.budget, lengthBound: passage + c.margin };
+  // By length alone as by the mode's costs, the way round must be shorter than this.
+  const bound = passage + c.margin;
+  const opts = { ...c.st.opts, maxWork: c.budget, lengthBound: bound, plainBound: bound };
   const o = await searchRoute(s, a, b, opts, c.st.rule, false);
   if (!o.ok || o.fallback !== undefined || s.work() >= c.budget) {
     return undefined;

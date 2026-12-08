@@ -175,8 +175,9 @@ async function planRequest(request, op, signal) {
 /**
  * Writes `coordinates` into the route, unless it changed since `route` was read or a later
  * planning (`op`) took over. The points it wrote when they stand on the chart, else false.
+ * `written` takes the points and the plan's `timing` at once: a drag reads one version of both.
  */
-async function write(routeId, route, coordinates, op) {
+async function write(routeId, route, coordinates, op, timing) {
   // Planning can wait minutes for the chart index: a route edited meanwhile is not overwritten.
   const now = await client.call("route.get", { routeId });
   if (op !== latestOp) {
@@ -188,7 +189,7 @@ async function write(routeId, route, coordinates, op) {
   }
   const points = P.planPoints(coordinates, route.points);
   // Set first: the host's event for this write must not read as a drag of the old points.
-  written = { routeId, points };
+  written = { routeId, points, timing };
   const ticket = routeWrites.take();
   await client.call("route.replace", { routeId, points });
   // Shown unless a later write completed meanwhile; a later write that fails, or a plan that
@@ -300,11 +301,9 @@ async function planSelected(fallback = false) {
     }
     const s = P.summary(status, body);
     show(s.kind, s.text);
-    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op));
-    if (wrote && written) {
-      // A drag's legs are checked for when the boat sails them, by this plan's timing.
-      written.timing = P.timingOf(body);
-    }
+    // A drag's legs are checked for when the boat sails them, by this plan's timing.
+    const timing = status === 200 ? P.timingOf(body) : undefined;
+    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op, timing));
     if (wrote) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
@@ -312,7 +311,7 @@ async function planSelected(fallback = false) {
       // Not after a drag took over while it was written: the offer was for the route before it.
       if (body.shorter && op === latestOp) {
         // The points as the plan wrote them: a route edited since is not overwritten by it.
-        offeredShorter = { routeId, shorter: body.shorter, points: wrote };
+        offeredShorter = { routeId, shorter: body.shorter, points: wrote, timing };
         shorterButton.textContent = P.shorterOffer(body.shorter);
         shorterButton.hidden = false;
       }
@@ -347,12 +346,18 @@ function showPlannedWith(params, legs) {
  * passed: it asks for a plan of the whole route.
  */
 async function replanDrag(routeId) {
-  if (!written || written.routeId !== routeId) {
+  // One version of the route written: its points and its timing together.
+  const base = written;
+  if (!base || base.routeId !== routeId) {
     return;
   }
-  const timing = written.timing;
+  const timing = base.timing;
   const now = await client.call("route.get", { routeId });
-  const i = P.movedPoint(written.points, now && now.points);
+  // A plan wrote the route meanwhile: this drag's points and timing are another version's.
+  if (written !== base) {
+    return;
+  }
+  const i = P.movedPoint(base.points, now && now.points);
   if (i < 0) {
     return;
   }
@@ -593,7 +598,7 @@ async function useShorter() {
   try {
     // Checked against the points the plan wrote: an edit since then is not overwritten.
     const route = { points: offer.points };
-    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
+    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op, offer.timing)) {
       showLegs(offer.shorter.check.legs);
       showCredits(P.credits(offer.shorter.attributions));
       show("fail", P.shorterWritten(offer.shorter));

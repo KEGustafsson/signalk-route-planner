@@ -335,8 +335,8 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
     const cut = h.refusal.reason === WORK_LIMIT;
     return st.fallback && !cut ? lastResort(st, [from, to], h, xteLimit) : h;
   }
-  const bound = lines && slack(st) * lengthOf(joined(mainParts(lines, xteLimit)));
-  const b = await between(st, refused, h, [from, to], xteLimit, run, bound);
+  const bounds = lines && boundsOf(st, lines, xteLimit);
+  const b = await between(st, refused, h, [from, to], xteLimit, run, bounds);
   if (!lines || "error" in b) {
     return b;
   }
@@ -345,7 +345,30 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
   }
   // The harbour's way stands only when it passes and is no longer than the lines' way allows.
   const passing = b.parts.every((p) => p.fallback === undefined);
-  return passing && lengthOf(joined(b.parts)) <= (bound as number) ? b : along(b.work);
+  return passing && lengthOf(joined(b.parts)) <= (bounds as Bounds).length ? b : along(b.work);
+}
+
+/**
+ * With the lines' way in hand, what a way between the harbour stages keeps to: `length`, the
+ * lines' way's length times its slack, the longest that stands against it; `search`, that within
+ * the stage's own bound (a tighter reach's, `now.ts`); and `plain`, the lines' way's own length
+ * within the stage's, which a way found by length alone must be under (`SearchLimits.byLength`).
+ */
+interface Bounds {
+  length: number;
+  search: number;
+  plain: number;
+}
+
+function boundsOf(st: Stage, lines: MainFound, xteLimit: number | undefined): Bounds {
+  const own = lengthOf(joined(mainParts(lines, xteLimit)));
+  const length = slack(st) * own;
+  const { lengthBound, plainBound } = st.opts;
+  return {
+    length,
+    search: Math.min(lengthBound ?? Infinity, length),
+    plain: Math.min(plainBound ?? lengthBound ?? Infinity, own)
+  };
 }
 
 type Run = (a: LonLat, b: LonLat, opts: Partial<PlanOptions>) => Promise<SessionResult<Main>>;
@@ -361,7 +384,7 @@ async function between(
   points: [LonLat, LonLat],
   xteLimit: number | undefined,
   run: Run,
-  lengthBound?: number
+  bounds?: Bounds
 ): Promise<Staged> {
   const [from, to] = points;
   let work = h.work;
@@ -385,9 +408,14 @@ async function between(
   if (h.ends.start && h.ends.end && same(a, b)) {
     return { ok: true, parts: harbourParts([]), direct: o.direct, work, squares: h.squares };
   }
+  // A way found by length alone must be shorter than the lines' way with the harbour parts.
+  const harbours = harbourParts([]).reduce((sum, p) => sum + lengthOf(p.coordinates), 0);
   const inner = await run(a, b, {
     maxWork: st.opts.maxWork - work,
-    ...(lengthBound !== undefined && { lengthBound })
+    ...(bounds && {
+      lengthBound: bounds.search,
+      plainBound: Math.max(0, bounds.plain - harbours)
+    })
   });
   if (!inner.ok) {
     return inner;

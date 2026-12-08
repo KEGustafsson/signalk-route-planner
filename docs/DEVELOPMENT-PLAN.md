@@ -214,9 +214,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     so each box is measured at its own latitude and split while it, with its buffer, is over
     the API's box limit (`MAX_BOX_KM2` in `src/search/quadtree.ts`), so no query is refused. A
     region across the 180° meridian or over a pole is refused. A request whose ends lie more than
-    180° of longitude apart is refused with that reason, and a trip's regions are clipped at
-    ±180° (2026-12-07): one within a few kilometres of the meridian was refused 400 with
-    underkeel's own region message.
+    180° of longitude apart is refused with that reason, and the regions a trip's index is
+    prepared for are clipped at ±180° (2026-12-07): one within a few kilometres of the meridian
+    was refused 400 with underkeel's own region message. The search's square is not clipped: a
+    search region that reaches the meridian is still refused, as above.
 12. **Harbour stage.** A guest harbour, a river berth or a marina is often narrower than the
     request's corridor, so the search cannot join that end. It then names the free water near the
     end (`harbourMetres`), and a harbour stage plans the end out to it at the narrow harbour
@@ -347,7 +348,16 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     was dropped and a way under the bound missed (a door 26 squares long behind a dear zone, under
     a bound of 52). When the bound refused an arrival and no path was found, A* runs once more by
     length alone (weight 1 on every square the first pass may enter, no step, greed 1), where the
-    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). The
+    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). That
+    pass keeps to the lines' way's own length, not the bound with the slack below
+    (`SearchLimits.byLength`, `PlanOptions.plainBound`; between harbour stages, the lines' way's
+    length less the harbour parts'): the slack is the price a way kept to lines earns, and a way
+    found by length alone, without the mode's preference, narrow-water or risk costs, has not
+    earned it, so with preference lines it took the lines' way's place with an off-line way up to
+    10 % longer (decision, 2026-12-08). Of re-searching with the mode's costs bounded to the
+    length pass's way, or `shorter()` comparing by the mode's price: the first runs a third
+    search, and the second needs a price the parts do not carry; a way strictly shorter than the
+    lines' way stands under the plan's rule in every mode. The
     shorter stands; with
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
@@ -660,7 +670,10 @@ windows, at the lowest water in each.
    shoal no water level opens rather than the bar open at the boat's own timing: a request that
    allowed a 6 h wait was refused where the same request leaving now was offered a route.
    Leaving now is the earliest departure the gate looks for. A `latestDeparture` equal to
-   `departure` waits for nothing and is planned as R3d plans a request without one.
+   `departure` waits for nothing and is planned as R3d plans a request without one. The plan
+   leaving now cut short by the work limit, or left unrun for want of work, answers the work
+   limit, and one the planning API fails its error, never the first plan's route (invariant 5;
+   CodeRabbit on PR #48: a fallback route was offered in its place).
 7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
    answers with that limit in `gate.reason`, and one the planning API fails answers with its
    error; timing that does not finish answers with its reason alone, never a route, as waiting
@@ -744,8 +757,21 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   and answered with the first search's refusal: on the review's two-gap chart the higher water
   was refused "land, shoals or obstacles close every way" where 1 m less water was offered a
   route (`__tests__/plan/now-monotonic.test.ts`). A wider reach only closes water, so no route
-  between a reach and the length of the route found there fits; stepping to the length never
-  steps past the least reach at which one does.
+  between a reach and the length of the shortest route that passes there fits; stepping to that
+  length never steps past the least reach at which one does. Decided (2026-12-08): the step is
+  that shortest route's length, not the length of the route found first. Under narrow water,
+  lines, a risk cost or weighted A* the search's first route can be longer than a shorter one
+  that passes, and stepping to it stepped past the reach that one fits: on a wall with two tidal
+  gaps and a risk cost on the short way, the ladder stepped to the long way's length, where both
+  had dried, and refused a plan that less water at the long way's gap was offered. So a reach
+  whose route is longer than it is asked once more, bounded by the reach: at the mode's costs a
+  route under it, which fits; else, the bound having refused every such way, A* orders by length
+  alone up to the trip's reach (`plainBound`), and its route is the shortest that passes there.
+  That is one more search on each reach that does not fit, not a ladder of fine steps, and a
+  reach whose first route fits is answered as before. It is exact in the search's own measure of
+  length, along its squares; a route is measured as drawn, which is no longer, and where the
+  harbour stages or the lines' way supply the route, it is the shortest among the ways they
+  offer.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).

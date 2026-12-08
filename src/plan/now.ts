@@ -26,7 +26,11 @@ interface Trip {
   xteLimit?: number;
 }
 
-type Run = (reach: number, maxWork: number) => Promise<Staged>;
+/**
+ * A strict search at `reach`; `bounded`, under the reach at the mode's costs, else the shortest
+ * route up to the trip's reach (`tighter`).
+ */
+type Run = (reach: number, maxWork: number, bounded: boolean) => Promise<Staged>;
 type Refused = Extract<Staged, { refusal: unknown }>;
 
 /**
@@ -35,8 +39,8 @@ type Refused = Extract<Staged, { refusal: unknown }>;
  * however the boat keeps to its timing, and it passes wherever the trip-wide question did. When
  * it finds none, not for want of work, again at a reach near the straight distance: a route
  * found there is kept only when it is no longer than that reach, for which its windows hold, else
- * asked again at its own length, until a route fits its reach, the reach is the trip's, or the
- * work is spent (`tighter`). A tighter reach gives each square a window within the wider one's,
+ * asked again at the length of the shortest route there, until a route fits its reach, the reach
+ * is the trip's, or the work is spent (`tighter`). A tighter reach gives each square a window within the wider one's,
  * so a route the wider search finds passes in the tighter one too: refused there, none is
  * passable now. A request that may wait (`latestDeparture` after the departure) has the gate
  * time its route instead; one whose latest departure is its departure waits for nothing.
@@ -62,19 +66,27 @@ export async function nowStages(
   // its stages ask again what an earlier stage's session asked (a harbour stage's fallback pass
   // the strict one's squares).
   const known: Met[] = [...reuse];
-  const search = (met: Met, strict: boolean, reach: number, maxWork: number): Promise<Staged> => {
+  const tripReach = (window / 1000) * input.speed;
+  const search = (
+    met: Met,
+    strict: boolean,
+    reach: number,
+    maxWork: number,
+    bounded = false
+  ): Promise<Staged> => {
     const api = timedApi(st.api, { ...timing, reach }, met, [met, ...known]);
     known.push(met);
+    const bounds = bounded && { lengthBound: reach, plainBound: tripReach };
     return stages(
       // The searches at the boat's own timing look for a route that passes, never a fallback.
-      { ...st, ...(strict && { fallback: false }), api, opts: { ...st.opts, maxWork } },
+      { ...st, ...(strict && { fallback: false }), api, opts: { ...st.opts, maxWork, ...bounds } },
       input.from,
       input.to,
       input.xteLimit
     );
   };
-  const strictRun: Run = (reach, maxWork) => search(newMet(), true, reach, maxWork);
-  const tripReach = (window / 1000) * input.speed;
+  const strictRun: Run = (reach, maxWork, bounded) =>
+    search(newMet(), true, reach, maxWork, bounded);
   const met = newMet();
   const first = await search(met, false, tripReach, st.opts.maxWork);
   const ladder = async (p: Promise<{ found: Staged; holds: Holds }>) => ({ ...(await p), met });
@@ -142,12 +154,22 @@ function asRefused(found: Extract<Staged, { ok: true }>): Refused {
 }
 
 /**
- * The searches at reaches tighter than the trip's, after `first` found none. A route longer than
- * its reach is asked again at its own length: a wider reach only closes water (each window holds
- * the narrower one's), so no route between the two reaches fits, and stepping to the length
- * never steps past the least reach a route fits. The ladder ends on a route that fits, a reach at
- * the trip's (the first search's, which found none), a refusal, or the work spent (invariant 3:
- * more water never ends it sooner except by the work limit).
+ * The searches at reaches tighter than the trip's, after `first` found none. A route found at a
+ * reach that is no longer than it fits. A longer one is not proof that none fits there: the mode's
+ * costs (narrow water, lines, risk) and weighted A* may find a longer route before a shorter one
+ * that passes (CodeRabbit on PR #48, 2026-12-08). So the reach is asked once more bounded by it
+ * (`PlanOptions.lengthBound`): a route under it at the mode's costs, which fits; else, the bound
+ * having refused every such way, A* orders by length alone up to the trip's reach (`plainBound`,
+ * `SearchLimits.byLength`), and its route is the shortest that passes at this reach. A wider reach
+ * only closes water (each window holds the narrower one's), so the shortest route at any reach
+ * between this one and that length is no shorter: none fits there, and the next reach is that
+ * length, or the first route's when it is shorter. The ladder ends on a route that fits, a reach
+ * at the trip's (the first search's, which found none), a refusal, or the work spent (invariant
+ * 3: more water never ends it sooner except by the work limit).
+ *
+ * Exact in the search's own measure of length, along its squares; a route is measured as drawn,
+ * which is no longer. Where the harbour stages or the lines' way supply the route, it is the
+ * shortest only among the ways they offer.
  */
 async function tighter(
   run: Run,
@@ -155,41 +177,102 @@ async function tighter(
   r: { reach: number; tripReach: number; maxWork: number }
 ): Promise<{ found: Staged; holds: Holds }> {
   let reach = r.reach;
-  let work = first.work;
-  let squares = first.refusal.squares;
+  const t: Tally = { work: first.work, squares: first.refusal.squares, first };
   while (reach < r.tripReach) {
-    const left = r.maxWork - work;
-    if (left <= 0) {
-      return { found: limited(first, work, squares), holds: "trip" };
+    const rung = await rungAt(run, reach, r.maxWork, t);
+    if ("done" in rung) {
+      return rung.done;
     }
-    const again = await run(reach, left);
-    if ("error" in again) {
-      return { found: again, holds: "trip" };
-    }
-    work += again.work;
-    if (!again.ok) {
-      squares += again.refusal.squares;
-      const reason =
-        again.refusal.reason === WORK_LIMIT
-          ? WORK_LIMIT
-          : `${again.refusal.reason}, ${AT_ITS_TIMING}`;
-      return {
-        found: { ...again, refusal: { ...again.refusal, reason, work, squares }, work },
-        holds: "trip"
-      };
-    }
-    squares += again.squares;
-    const length = lengthOf(joined(again.parts));
-    if (length <= reach) {
-      return { found: { ...again, work, squares }, holds: "now" };
-    }
-    reach = Math.min(r.tripReach, length);
+    reach = Math.min(r.tripReach, rung.next);
   }
   // Every route the tighter reaches found is longer than the trip's reach, where none passes.
   const reason = `${first.refusal.reason}, ${AT_ITS_TIMING}`;
+  const { work, squares } = t;
   return {
     found: { ...first, refusal: { ...first.refusal, reason, work, squares }, work },
     holds: "trip"
+  };
+}
+
+/** The work and squares the ladder has spent, from the first search's on. */
+interface Tally {
+  work: number;
+  squares: number;
+  first: Refused;
+}
+
+type Done = { done: { found: Staged; holds: Holds } };
+type Found = Extract<Staged, { ok: true }>;
+
+/** One reach: the ladder's answer, or the next reach to ask. */
+async function rungAt(
+  run: Run,
+  reach: number,
+  maxWork: number,
+  t: Tally
+): Promise<Done | { next: number }> {
+  const fits = (route: Found): Done => ({
+    done: { found: { ...route, work: t.work, squares: t.squares }, holds: "now" }
+  });
+  const a = await asked(run, reach, maxWork, false, t);
+  if ("done" in a) {
+    return a;
+  }
+  if ("refused" in a) {
+    return refusal(a.refused, t);
+  }
+  if (a.length <= reach) {
+    return fits(a.route);
+  }
+  const b = await asked(run, reach, maxWork, true, t);
+  if ("done" in b) {
+    return b;
+  }
+  // Refused bounded, not for want of work: the unbounded search's route stands as the step.
+  if ("refused" in b) {
+    return { next: a.length };
+  }
+  return b.length <= reach ? fits(b.route) : { next: Math.min(a.length, b.length) };
+}
+
+/**
+ * The strict search at `reach`, `bounded` by it or not: its route and length, its refusal, or
+ * the ladder's answer for an error or the work spent.
+ */
+async function asked(
+  run: Run,
+  reach: number,
+  maxWork: number,
+  bounded: boolean,
+  t: Tally
+): Promise<Done | { route: Found; length: number } | { refused: Refused }> {
+  const left = maxWork - t.work;
+  if (left <= 0) {
+    return { done: { found: limited(t.first, t.work, t.squares), holds: "trip" } };
+  }
+  const again = await run(reach, left, bounded);
+  if ("error" in again) {
+    return { done: { found: again, holds: "trip" } };
+  }
+  t.work += again.work;
+  if (again.ok) {
+    t.squares += again.squares;
+    return { route: again, length: lengthOf(joined(again.parts)) };
+  }
+  t.squares += again.refusal.squares;
+  return again.refusal.reason === WORK_LIMIT ? refusal(again, t) : { refused: again };
+}
+
+/** A strict search's refusal as the ladder's answer: the work limit, or why, at its timing. */
+function refusal(again: Refused, t: Tally): Done {
+  const reason =
+    again.refusal.reason === WORK_LIMIT ? WORK_LIMIT : `${again.refusal.reason}, ${AT_ITS_TIMING}`;
+  const { work, squares } = t;
+  return {
+    done: {
+      found: { ...again, refusal: { ...again.refusal, reason, work, squares }, work },
+      holds: "trip"
+    }
   };
 }
 
