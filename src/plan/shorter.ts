@@ -5,6 +5,7 @@ import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import type { MarkedWay } from "./marked-lines";
 import { markedFairway } from "./marked-lines";
+import type { LineMemo } from "./line-base";
 import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
@@ -96,6 +97,8 @@ export async function shorterRoute(
     rule: PassRule;
     opts: PlanOptions;
     riskBudget?: number;
+    /** The plan's line bases (`LineMemo`). */
+    lines?: LineMemo;
   },
   signal: AbortSignal
 ): Promise<{ shorter?: Shorter; work: number }> {
@@ -130,7 +133,8 @@ async function markedWay(
     // A gap between two lines' ends is crossed only as far as the way may fail.
     bridge: SHORTER_MAX_FAIL,
     weight: SHORTER_WEIGHT,
-    exhausted
+    exhausted,
+    ...(c.lines && { lines: c.lines })
   });
   if (!m || exhausted()) {
     return undefined;
@@ -192,7 +196,8 @@ export async function withShorter(
   api: PlanningApiV1,
   input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
   signal: AbortSignal,
-  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number }
+  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number },
+  lines?: LineMemo
 ): Promise<Reply> {
   const body = first.reply.body as { length: number; fallback?: string; work?: number };
   // Only beside a route that passes as planned: a fallback's or a refusal has none. It runs on
@@ -211,7 +216,8 @@ export async function withShorter(
       proof: input,
       rule: first.rule,
       opts: { ...first.opts, maxWork: left },
-      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget })
+      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget }),
+      ...(lines && { lines })
     },
     signal
   );

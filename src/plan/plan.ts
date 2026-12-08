@@ -11,7 +11,9 @@ import { berthsOf, joined, prove } from "./proof";
 import type { Part } from "./stages";
 import type { Staged } from "./stages";
 import { mayWait, nowStages } from "./now";
+import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
+import { LineMemo } from "./line-base";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited, keptToLines } from "./attribution";
@@ -132,7 +134,8 @@ async function planAt(
   signal: AbortSignal,
   now: number,
   opts: PlanOptions,
-  reuse: readonly Met[] = []
+  reuse: readonly Met[] = [],
+  lines: LineMemo = new LineMemo()
 ): Promise<Planned> {
   const d = haversine(input.from, input.to);
   const window = Math.ceil(
@@ -154,7 +157,7 @@ async function planAt(
   };
   const own = requestOptions(opts, input);
   const { riskWeight } = own;
-  const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true };
+  const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true, lines };
   const { found, holds, met } = await nowStages(st, input, window, reuse);
   if ("error" in found) {
     return {
@@ -239,15 +242,20 @@ export async function plan(
   if (missing) {
     return missing;
   }
+  // The lines' graphs of this plan's boxes, made once (`LineMemo`), dropped when it ends.
+  const lines = new LineMemo();
   if (input.alternatives === true) {
-    return alternatives(api, input, signal, now, opts);
+    return alternatives(api, input, signal, now, opts, lines);
   }
-  const first = await planAt(api, input, signal, now, opts);
+  const first = await planAt(api, input, signal, now, opts, [], lines);
   const latest = input.latestDeparture;
   if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
-    return input.shorter === true ? withShorter(api, input, signal, first) : first.reply;
+    return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
   }
-  const planner = { planAt, proved };
+  const planner: Planner = {
+    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines),
+    proved
+  };
   return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);
 }
 
@@ -262,7 +270,8 @@ async function alternatives(
   input: PlanInput,
   signal: AbortSignal,
   now: number,
-  opts: PlanOptions
+  opts: PlanOptions,
+  lines: LineMemo
 ): Promise<Reply> {
   const weights: [string, number][] = [
     ["shortest", 0],
@@ -273,7 +282,7 @@ async function alternatives(
   const listed: object[] = [];
   let work = 0;
   for (const [name, riskWeight] of weights) {
-    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts);
+    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
     work += p.work;
     if (p.reply.status !== 200 && p.reply.status !== 422) {
       return p.reply;

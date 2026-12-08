@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanningApiV1, SessionParams, SessionResult, Verdict } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
+import type { LineMemo } from "./line-base";
 import { eased, easedAcross } from "./joint";
 import { secondLook } from "./second-look";
 import type { Main, MainFound } from "./narrows";
@@ -60,6 +61,8 @@ export interface Stage {
   fallback: boolean;
   /** Work kept from the passes that draw a found route tighter (`Budget.reserve`); absent, none. */
   reserve?: number;
+  /** The plan's line bases (`LineMemo`), shared by its fairway stages; absent, each its own. */
+  lines?: LineMemo;
 }
 
 /**

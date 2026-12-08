@@ -5,8 +5,10 @@ import { Heap } from "../search/heap";
 import type { PassRule } from "../search/passes";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
-import { laidOutFor } from "./laid-out";
-import { bridges, crossingOf, nearest, nearestOn } from "./line-bridges";
+import type { Along, LineBase } from "./line-base";
+import { LineMemo, NONE, sortedAlong } from "./line-base";
+import { nearest } from "./line-bridges";
+import { keyOf, PointKeys } from "./line-grid";
 
 /**
  * The fairway stage (plan §4.1 step 15): the way along the charted navigation lines. A swept
@@ -18,37 +20,67 @@ import { bridges, crossingOf, nearest, nearestOn } from "./line-bridges";
  * The route it gives is a candidate like the search's: the proof decides (invariant 1).
  */
 
-/** Lines a fairway stage follows: a fairway's navigation line, a leading line, a recommended track. */
-const FOLLOWED = new Set(["NAVLINE", "NAVLNE", "RECTRC"]);
-
-export interface Edge {
-  to: number;
-  length: number;
-  key: string;
-}
-
+/**
+ * The graph of a box's lines: its points, each once by its text to 1e-7 degrees (`keyOf`), and
+ * the legs between them. Each link is an edge each way; every link between the same two points
+ * shares one `pair`, which is what a leg check opens or closes.
+ */
 export class Graph {
   readonly points: LonLat[] = [];
-  readonly edges: Edge[][] = [];
-  private readonly ids = new Map<string, number>();
-  /** The node of each point already asked for, by the point itself: a line's legs share theirs. */
-  private readonly known = new Map<LonLat, number>();
+  /** Each node's edges, by number, in the order linked. */
+  readonly edges: number[][] = [];
+  /** Each edge's far node, length and pair. */
+  readonly to: number[] = [];
+  readonly length: number[] = [];
+  readonly pair: number[] = [];
+  pairs = 0;
+  /** The node of each of `keys`' point numbers, -1 before it is asked for. */
+  private readonly nodes: Int32Array;
+  /** The nodes of points `keys` does not number, by text. */
+  private readonly others = new Map<string, number>();
+
+  constructor(private readonly keys: PointKeys = new PointKeys()) {
+    this.nodes = new Int32Array(keys.size).fill(-1);
+  }
 
   node(p: LonLat): number {
-    let id = this.known.get(p);
-    if (id !== undefined) {
-      return id;
+    const key = keyOf(p);
+    const k = this.keys.ids.get(key);
+    if (k !== undefined && k < this.nodes.length) {
+      return this.keyed(k, p);
     }
-    const key = `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
-    id = this.ids.get(key);
+    let id = this.others.get(key);
     if (id === undefined) {
-      id = this.points.length;
-      this.ids.set(key, id);
-      this.points.push(p);
-      this.edges.push([]);
+      id = this.add(p);
+      this.others.set(key, id);
     }
-    this.known.set(p, id);
     return id;
+  }
+
+  /** The node of point number `k` of `keys`, made at `p` when first asked for. */
+  keyed(k: number, p: LonLat): number {
+    let id = this.nodes[k] as number;
+    if (id < 0) {
+      id = this.add(p);
+      this.nodes[k] = id;
+    }
+    return id;
+  }
+
+  private add(p: LonLat): number {
+    this.points.push(p);
+    this.edges.push([]);
+    return this.points.length - 1;
+  }
+
+  /** The pair of the link between nodes a and b, -1 when there is none. */
+  pairOf(a: number, b: number): number {
+    for (const e of this.edges[a] as number[]) {
+      if (this.to[e] === b) {
+        return this.pair[e] as number;
+      }
+    }
+    return -1;
   }
 
   link(a: number, b: number): void {
@@ -56,247 +88,68 @@ export class Graph {
       return;
     }
     const length = haversine(this.points[a] as LonLat, this.points[b] as LonLat);
-    const key = a < b ? `${a}-${b}` : `${b}-${a}`;
-    (this.edges[a] as Edge[]).push({ to: b, length, key });
-    (this.edges[b] as Edge[]).push({ to: a, length, key });
+    const known = this.pairOf(a, b);
+    const pair = known < 0 ? this.pairs++ : known;
+    for (const [from, to] of [
+      [a, b],
+      [b, a]
+    ] as const) {
+      (this.edges[from] as number[]).push(this.to.length);
+      this.to.push(to);
+      this.length.push(length);
+      this.pair.push(pair);
+    }
   }
 }
 
-/** A box's lines as legs. */
-interface Legs {
-  legs: [LonLat, LonLat][];
-  /** Each leg's line, by its index among the lines listed. */
-  lineOf: number[];
-}
-
-/** The lines' legs: consecutive points of each line the session lists in the box. */
-function legsIn(session: Session, sw: LonLat, ne: LonLat, draft: number | undefined): Legs {
-  let objects;
-  try {
-    objects = session.objects?.(sw, ne) ?? [];
-  } catch (err) {
-    // A region too large to list has no fairway stage: it only ever adds a candidate.
-    if (err instanceof RangeError) {
-      return { legs: [], lineOf: [] };
-    }
-    throw err;
-  }
-  const legs: [LonLat, LonLat][] = [];
-  const lineOf: number[] = [];
-  objects.forEach((o, line) => {
-    if (!FOLLOWED.has(o.class) || o.geometry.type !== "LineString" || !laidOutFor(o, draft)) {
-      return;
-    }
-    const c = o.geometry.coordinates as LonLat[];
-    for (let i = 1; i < c.length; i++) {
-      legs.push([c[i - 1] as LonLat, c[i] as LonLat]);
-      lineOf.push(line);
-    }
-  });
-  return { legs, lineOf };
-}
-
-/** A line's point within this of another line's leg meets it there, metres. */
-const SNAP = 5;
-
-/** Side of the grid squares the legs are looked up by (`junctions`), degrees. */
-const GRID_DEG = 0.01;
-/** A leg whose box meets more grid squares than this is held against every point instead. */
-const GRID_SQUARES_AT_MOST = 64;
-
-/** No legs: a grid square none lies in. */
-const NO_LEGS: readonly number[] = [];
-
 /**
- * Where the lines meet: a line's point within SNAP of another line's leg, and two legs crossing
- * (`crossings`), by leg. Lines meet at shared points, but a branch often ends on another line's
- * leg between its points (a T), and one leading line often crosses the next at no point of
- * either (an X); without those points on the legs the graph falls apart into the lines that
- * happen to share one.
- */
-function junctions(legs: [LonLat, LonLat][], crossed = true): Map<number, LonLat[]> {
-  const cuts = new Map<number, LonLat[]>();
-  const cut = (j: number, p: LonLat): void => {
-    const held = cuts.get(j);
-    if (held) {
-      held.push(p);
-    } else {
-      cuts.set(j, [p]);
-    }
-  };
-  const pad = SNAP / 111_320;
-  const boxes = legs.map(([a, b]) => {
-    const k = pad / Math.max(Math.cos((a[1] * Math.PI) / 180), 1e-6);
-    return [
-      Math.min(a[0], b[0]) - k,
-      Math.min(a[1], b[1]) - pad,
-      Math.max(a[0], b[0]) + k,
-      Math.max(a[1], b[1]) + pad
-    ];
-  });
-  // The legs by the grid squares their boxes meet: a point is held against the legs of its
-  // own square alone, not every leg of the region, and against the few legs too long to grid.
-  const grid = new Map<number, number[]>();
-  const long: number[] = [];
-  const square = (v: number): number => Math.floor(v / GRID_DEG);
-  // A square's column and row as one number: a row is within ±9 000 of the equator's.
-  const at = (x: number, y: number): number => x * 32_768 + y;
-  boxes.forEach((box, j) => {
-    const [w, s, e, n] = box as [number, number, number, number];
-    if ((square(e) - square(w) + 1) * (square(n) - square(s) + 1) > GRID_SQUARES_AT_MOST) {
-      long.push(j);
-      return;
-    }
-    for (let x = square(w); x <= square(e); x++) {
-      for (let y = square(s); y <= square(n); y++) {
-        const held = grid.get(at(x, y));
-        if (held) {
-          held.push(j);
-        } else {
-          grid.set(at(x, y), [j]);
-        }
-      }
-    }
-  });
-  /** Point `p` of leg `i` held against leg `j`: a cut of `j` where it lies on it. */
-  const hold = (p: LonLat, i: number, j: number): void => {
-    const leg = legs[j] as [LonLat, LonLat];
-    const a = leg[0];
-    const b = leg[1];
-    const box = boxes[j] as number[];
-    if (
-      j === i ||
-      (p[0] === a[0] && p[1] === a[1]) ||
-      (p[0] === b[0] && p[1] === b[1]) ||
-      p[0] < (box[0] as number) ||
-      p[0] > (box[2] as number) ||
-      p[1] < (box[1] as number) ||
-      p[1] > (box[3] as number)
-    ) {
-      return;
-    }
-    if (haversine(p, nearestOn(p, a, b)) <= SNAP) {
-      cut(j, p);
-    }
-  };
-  legs.forEach((leg, i) => {
-    for (const p of leg) {
-      // The legs of the point's own square, then the legs held apart for spanning many.
-      for (const j of grid.get(at(square(p[0]), square(p[1]))) ?? NO_LEGS) {
-        hold(p, i, j);
-      }
-      for (const j of long) {
-        hold(p, i, j);
-      }
-    }
-  });
-  if (crossed) {
-    crossings(legs, boxes, { grid, long, square, at }, cut);
-  }
-  return cuts;
-}
-
-/** The legs by grid square (`junctions`): each square's legs, and the legs too long to grid. */
-interface LegGrid {
-  grid: Map<number, number[]>;
-  long: number[];
-  square: (v: number) => number;
-  at: (x: number, y: number) => number;
-}
-
-/**
- * Where two lines cross at no point of either (an X): both legs cut at the crossing, so a way
- * may turn there from one line onto the other, as a boat turns from one leading line onto the
- * next where they cross. A crossing within SNAP of a leg's end is a T, which `junctions` joins.
- * Each pair of legs whose boxes meet is looked at once: a leg against the legs of the grid
- * squares its box meets, and against the long ones; a long leg against every leg.
- */
-function crossings(
-  legs: [LonLat, LonLat][],
-  boxes: number[][],
-  g: LegGrid,
-  cut: (j: number, p: LonLat) => void
-): void {
-  const seen = new Set<number>();
-  const n = legs.length;
-  const meet = (i: number, j: number): void => {
-    if (i === j) {
-      return;
-    }
-    const lo = Math.min(i, j);
-    const hi = Math.max(i, j);
-    const key = lo * n + hi;
-    if (seen.has(key)) {
-      return;
-    }
-    seen.add(key);
-    const p = boxes[lo] as number[];
-    const q = boxes[hi] as number[];
-    if (
-      (p[2] as number) < (q[0] as number) ||
-      (q[2] as number) < (p[0] as number) ||
-      (p[3] as number) < (q[1] as number) ||
-      (q[3] as number) < (p[1] as number)
-    ) {
-      return;
-    }
-    const [a, b] = legs[lo] as [LonLat, LonLat];
-    const [c, d] = legs[hi] as [LonLat, LonLat];
-    const x = crossingOf(a, b, c, d);
-    if (x && [a, b, c, d].every((e) => haversine(e, x) > SNAP)) {
-      cut(lo, x);
-      cut(hi, x);
-    }
-  };
-  const isLong = new Set(g.long);
-  boxes.forEach((box, i) => {
-    if (isLong.has(i)) {
-      for (let j = 0; j < n; j++) {
-        meet(i, j);
-      }
-      return;
-    }
-    const [w, s, e, north] = box as [number, number, number, number];
-    for (let x = g.square(w); x <= g.square(e); x++) {
-      for (let y = g.square(s); y <= g.square(north); y++) {
-        for (const j of g.grid.get(g.at(x, y)) ?? NO_LEGS) {
-          meet(i, j);
-        }
-      }
-    }
-  });
-}
-
-/**
- * The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres:
- * to the nearest legs', and with `perLine` also to each further line's (`nearest`).
+ * The graph of `base`'s legs, with `ends` joined to the nearest points on them within `reach`
+ * metres: to the nearest legs', and with `perLine` also to each further line's (`nearest`).
+ * Nodes are numbered and linked in the order 0.7.0 made them, leg by leg, so Dijkstra's ties
+ * fall the same way.
  */
 function graphOf(
-  { legs, lineOf }: Legs,
+  base: LineBase,
   ends: [LonLat, LonLat],
   reach: number,
   bridge = 0,
   how: LineGraph = { crossed: true, perLine: true }
 ): Graph {
-  const g = new Graph();
-  const lines = how.perLine ? lineOf : undefined;
+  const along = base.along(how.crossed);
+  const lines = how.perLine ? base.lineOf : undefined;
   const joins = [
-    ...ends.map((e) => ({ e, near: nearest(legs, e, reach, lines) })),
-    ...(bridge > 0 ? bridges(legs, bridge, lines) : [])
+    ...ends.map((e) => ({ e, near: nearest(base.grid, e, reach, lines) })),
+    ...(bridge > 0 ? base.bridges(bridge, how.perLine) : [])
   ];
-  // Each leg with the points an end joins it at, and the lines meeting it, in order along it.
-  const cuts = junctions(legs, how.crossed);
+  // The points an end or a dead end joins each leg at, in the order joined.
+  const joinedAt = new Map<number, LonLat[]>();
   for (const { near } of joins) {
     for (const j of near) {
-      cuts.set(j.i, [...(cuts.get(j.i) ?? []), j.at]);
+      const held = joinedAt.get(j.i);
+      if (held) {
+        held.push(j.at);
+      } else {
+        joinedAt.set(j.i, [j.at]);
+      }
     }
   }
-  legs.forEach(([a, b], i) => {
-    const along = (cuts.get(i) ?? []).sort((p, q) => haversine(a, p) - haversine(a, q));
-    const chain = [a, ...along, b].map((p) => g.node(p));
-    for (let k = 1; k < chain.length; k++) {
-      g.link(chain[k - 1] as number, chain[k] as number);
+  const g = new Graph(base.keys);
+  base.legs.forEach(([a, b], i) => {
+    // The leg's meeting points and joins in order along it, a meeting point first on a tie.
+    const own = along[i] as Along;
+    const more = joinedAt.has(i) ? sortedAlong(a, joinedAt.get(i) as LonLat[]) : NONE;
+    let last = g.keyed(base.ends[2 * i] as number, a);
+    let m = 0;
+    for (let o = 0; o < own.p.length || m < more.p.length;) {
+      const takeOwn =
+        o < own.p.length && (m >= more.p.length || (own.d[o] as number) <= (more.d[m] as number));
+      const next = takeOwn
+        ? g.keyed(own.k[o] as number, own.p[o++] as LonLat)
+        : g.node(more.p[m++] as LonLat);
+      g.link(last, next);
+      last = next;
     }
+    g.link(last, g.keyed(base.ends[2 * i + 1] as number, b));
   });
   for (const { e, near } of joins) {
     const id = g.node(e);
@@ -308,41 +161,45 @@ function graphOf(
 }
 
 /**
- * The cheapest way from `from` to `to`, each edge's length times `factor` of its key (Infinity
+ * The cheapest way from `from` to `to`, each edge's length times `factor` of its pair (Infinity
  * closes it), as nodes; none when cut off.
  */
 export function shortest(
   g: Graph,
   from: number,
   to: number,
-  factor: (key: string) => number
+  factor: (pair: number) => number
 ): number[] | undefined {
-  const dist = new Map<number, number>([[from, 0]]);
-  const back = new Map<number, number>();
+  const n = g.points.length;
+  const dist = new Float64Array(n).fill(Infinity);
+  const back = new Int32Array(n).fill(-1);
+  const done = new Uint8Array(n);
+  dist[from] = 0;
   const open = new Heap<number>();
   open.push(from, 0);
-  const done = new Set<number>();
   while (open.size > 0) {
-    const n = open.pop();
-    if (done.has(n)) {
+    const u = open.pop();
+    if (done[u] === 1) {
       continue;
     }
-    done.add(n);
-    if (n === to) {
+    done[u] = 1;
+    if (u === to) {
       const path = [to];
       let at = to;
       while (at !== from) {
-        at = back.get(at) as number;
+        at = back[at] as number;
         path.push(at);
       }
       return path.reverse();
     }
-    for (const e of g.edges[n] as Edge[]) {
-      const d = (dist.get(n) as number) + e.length * factor(e.key);
-      if (Number.isFinite(d) && d < (dist.get(e.to) ?? Infinity)) {
-        dist.set(e.to, d);
-        back.set(e.to, n);
-        open.push(e.to, d);
+    const here = dist[u] as number;
+    for (const e of g.edges[u] as number[]) {
+      const v = g.to[e] as number;
+      const d = here + (g.length[e] as number) * factor(g.pair[e] as number);
+      if (Number.isFinite(d) && d < (dist[v] as number)) {
+        dist[v] = d;
+        back[v] = u;
+        open.push(v, d);
       }
     }
   }
@@ -376,7 +233,7 @@ export const LINE_GRAPHS: readonly LineGraph[] = [
 
 /**
  * The graph of the lines in a box round `a`–`b`, the ends joined within `reach`; none when no
- * line lies there.
+ * line lies there. The box's lines are `memo`'s, made ready once (`LineBase`).
  */
 export function lineGraph(
   session: Session,
@@ -384,14 +241,15 @@ export function lineGraph(
   draft: number | undefined,
   reach: number,
   bridge = 0,
-  how: LineGraph = { crossed: true, perLine: true }
+  how: LineGraph = { crossed: true, perLine: true },
+  memo: LineMemo = new LineMemo()
 ): Graph | undefined {
   const margin = Math.max(2000, haversine(a, b) / 2) / 111_320;
   const k = Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
   const sw: LonLat = [Math.min(a[0], b[0]) - margin / k, Math.min(a[1], b[1]) - margin];
   const ne: LonLat = [Math.max(a[0], b[0]) + margin / k, Math.max(a[1], b[1]) + margin];
-  const listed = legsIn(session, sw, ne, draft);
-  return listed.legs.length === 0 ? undefined : graphOf(listed, [a, b], reach, bridge, how);
+  const base = memo.of(session, sw, ne, draft);
+  return base.legs.length === 0 ? undefined : graphOf(base, [a, b], reach, bridge, how);
 }
 
 /**
@@ -410,10 +268,12 @@ export function fairwayRoute(
     crossed?: boolean;
     /** false: an end is joined to the nearest legs alone, not also to each line (`LineGraph`). */
     perLine?: boolean;
+    /** The plan's line bases (`LineMemo`); absent, this call's own. */
+    lines?: LineMemo;
   }
 ): LonLat[] | undefined {
   const how = { crossed: c.crossed ?? true, perLine: c.perLine ?? true };
-  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, how);
+  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, how, c.lines);
   if (!g) {
     return undefined;
   }
@@ -438,26 +298,21 @@ function passingWay(
   passes: (p: LonLat, q: LonLat) => boolean,
   exhausted: () => boolean
 ): LonLat[] | undefined {
-  const checked = new Map<string, boolean>();
-  const closed = new Set<string>();
-  /** Whether leg p–q passes, closed when it does not; undefined when the work is spent first. */
+  /** Each pair's check: 0 not asked, 1 passes, 2 fails and is closed. */
+  const checked = new Uint8Array(g.pairs);
+  /** Whether leg p–q passes; undefined when the work is spent first. */
   const legPasses = (p: number, q: number): boolean | undefined => {
-    const key = p < q ? `${p}-${q}` : `${q}-${p}`;
-    let ok = checked.get(key);
-    if (ok === undefined) {
+    const pair = g.pairOf(p, q);
+    if (checked[pair] === 0) {
       if (exhausted()) {
         return undefined;
       }
-      ok = passes(g.points[p] as LonLat, g.points[q] as LonLat);
-      checked.set(key, ok);
+      checked[pair] = passes(g.points[p] as LonLat, g.points[q] as LonLat) ? 1 : 2;
     }
-    if (!ok) {
-      closed.add(key);
-    }
-    return ok;
+    return checked[pair] === 1;
   };
   for (;;) {
-    const path = shortest(g, from, to, (k) => (closed.has(k) ? Infinity : 1));
+    const path = shortest(g, from, to, (pair) => (checked[pair] === 2 ? Infinity : 1));
     if (!path) {
       return undefined;
     }

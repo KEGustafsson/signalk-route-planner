@@ -13,6 +13,7 @@ import { bandAroundTurns, bandShortest } from "../search/band";
 import { settledCheck } from "../search/field";
 import { strictRule, tautWithin } from "../search/taut";
 import { fairwayRoute, LINE_GRAPHS } from "./fairway";
+import { LineMemo } from "./line-base";
 import { earnedNarrows } from "./narrow-gain";
 import { joined } from "./proof";
 import { checkLeg, searchRoute, tooLongForOneLeg, WORK_LIMIT } from "./search";
@@ -136,6 +137,7 @@ async function fairwayCandidate(
   c: { st: Stage; maxWork: number }
 ): Promise<LonLat[] | undefined> {
   const exhausted = (): boolean => s.work() >= c.maxWork;
+  const lines = c.st.lines ?? new LineMemo();
   // Each graph of the lines in turn (`LINE_GRAPHS`): the shortest way along the lines is not
   // always the shortest once drawn, since the band the route is refined in later (`refined`)
   // follows the way it is given, so a way an earlier graph gives stays as it was.
@@ -146,7 +148,8 @@ async function fairwayCandidate(
       draft: c.st.opts.preferDraft,
       reach: Math.max(c.st.opts.accessMetres, LINE_REACH),
       exhausted,
-      ...how
+      ...how,
+      lines
     });
     if (f || exhausted()) {
       break;
