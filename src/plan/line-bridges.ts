@@ -4,7 +4,7 @@ import { Heap } from "../search/heap";
 
 /** Where a line graph's ends and its lines' dead ends join other lines (`fairway.ts`). */
 
-/** Points of the lines nearest a point it is joined to, at most this many. */
+/** Legs a point is joined to at its nearest points, and lines it is joined to, at most this many. */
 const JOINS = 4;
 
 /** Longitude `x` shifted by whole turns to lie within half a turn of `x0`. */
@@ -58,20 +58,51 @@ export function crossingOf(a: LonLat, b: LonLat, c: LonLat, d: LonLat): LonLat |
   return [wrapped(a[0] + (b0 - a[0]) * t), a[1] + ry * t];
 }
 
-/** The nearest points of the legs `which` allows to `e`, within `reach`, JOINS at most. */
+/**
+ * The joins of `found`, nearest first: the JOINS nearest legs' nearest points, as in 0.7.0, then
+ * the nearest point of each line not joined yet (`lineOf`, each leg's line; absent, every leg a
+ * line of its own, so none), until JOINS lines are joined, no point of these twice. Four joins
+ * to the nearest legs fell on one line with close points and hid a line beyond it that a way
+ * passed along (planner-lines review, 2026-12-07). A graph asks for these only where 0.7.0's
+ * gave no way (`LINE_GRAPHS`).
+ */
+function perLine<T extends { i: number; at: LonLat; d: number }>(
+  found: T[],
+  lineOf?: readonly number[]
+): T[] {
+  const sorted = [...found].sort((x, y) => x.d - y.d);
+  const out = sorted.slice(0, JOINS);
+  const lineAt = (j: T): number => lineOf?.[j.i] ?? -1 - j.i;
+  const pointAt = (j: T): string => `${j.at[0].toFixed(7)},${j.at[1].toFixed(7)}`;
+  const lines = new Set(out.map(lineAt));
+  const points = new Set(out.map(pointAt));
+  for (const j of sorted.slice(JOINS)) {
+    if (lines.size >= JOINS) {
+      break;
+    }
+    if (!lines.has(lineAt(j)) && !points.has(pointAt(j))) {
+      lines.add(lineAt(j));
+      points.add(pointAt(j));
+      out.push(j);
+    }
+  }
+  return out;
+}
+
+/** The joins of `e` within `reach` to the legs `which` allows (`perLine`). */
 export function nearest(
   legs: [LonLat, LonLat][],
   e: LonLat,
   reach: number,
+  lineOf?: readonly number[],
   which: (i: number) => boolean = () => true
 ): { i: number; at: LonLat }[] {
-  return legs
+  const found = legs
     .map(([a, b], i) => ({ i, at: nearestOn(e, a, b) }))
     .filter((j) => which(j.i))
     .map((j) => ({ ...j, d: haversine(e, j.at) }))
-    .filter((j) => j.d <= reach)
-    .sort((x, y) => x.d - y.d)
-    .slice(0, JOINS);
+    .filter((j) => j.d <= reach);
+  return perLine(found, lineOf).map(({ i, at }) => ({ i, at }));
 }
 
 /** How much farther along the lines than straight a bridged point must be: a shortcut, no detour. */
@@ -125,7 +156,8 @@ function alongLegs(next: Adjacent, from: string, limit: number): Map<string, num
  */
 export function bridges(
   legs: [LonLat, LonLat][],
-  bridge: number
+  bridge: number,
+  lineOf?: readonly number[]
 ): { e: LonLat; near: { i: number; at: LonLat }[] }[] {
   // Each leg's two endpoint keys, made once: every step below reads them.
   const key = (p: LonLat): string => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
@@ -185,6 +217,6 @@ export function bridges(
         found.push({ i, at, d });
       }
     });
-    return { e, near: found.sort((x, y) => x.d - y.d).slice(0, JOINS) };
+    return { e, near: perLine(found, lineOf) };
   });
 }

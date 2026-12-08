@@ -137,6 +137,66 @@
     );
   }
 
+  /** Metres between two [lon, lat] positions on the sphere. */
+  function metresBetween(a, b) {
+    const r = Math.PI / 180;
+    const s =
+      Math.pow(Math.sin(((b[1] - a[1]) * r) / 2), 2) +
+      Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.pow(Math.sin(((b[0] - a[0]) * r) / 2), 2);
+    return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  /**
+   * The timing a `/plan` reply's route was planned for: its departure (the gate's when it
+   * waits), epoch ms, its speed, m/s, and its waits on the way, each `ms` long: from its exact
+   * `arrive` to `leave`, its rounded `minutes` (for display) only when those are missing; null
+   * when it gives none.
+   */
+  function timingOf(body) {
+    const b = body || {};
+    const t = b.timing || {};
+    const departure = Date.parse((b.gate && b.gate.departure) || t.departure);
+    if (!isFinite(departure) || !(t.speed > 0)) {
+      return null;
+    }
+    const waits = ((b.gate && b.gate.waits) || [])
+      .map(function (w) {
+        const exact = w ? Date.parse(w.leave) - Date.parse(w.arrive) : NaN;
+        const ms = isFinite(exact) ? exact : w && isFinite(w.minutes) ? w.minutes * 60000 : NaN;
+        return { at: w && w.at, ms: ms };
+      })
+      .filter(function (w) {
+        return Array.isArray(w.at) && isFinite(w.ms) && w.ms >= 0;
+      });
+    return { departure: departure, speed: t.speed, waits: waits };
+  }
+
+  /**
+   * When the boat reaches route point `k` of `points` (host route points), epoch ms, sailing the
+   * route as `timing` planned it: leaving at its departure, or `now` when that has passed, at its
+   * speed, waiting where it waits at a point up to `k`. A leg beside a dragged waypoint is
+   * checked for that time, the water the boat meets there (plan §4.5).
+   */
+  function reachedAt(timing, points, k, now) {
+    const pts = (points || []).slice(0, k + 1).map(function (p) {
+      return p.position;
+    });
+    let ms = Math.max(now, timing.departure);
+    for (let j = 1; j < pts.length; j++) {
+      ms += (metresBetween(pts[j - 1], pts[j]) / timing.speed) * 1000;
+    }
+    timing.waits.forEach(function (w) {
+      if (
+        pts.some(function (p) {
+          return samePosition(p, w.at);
+        })
+      ) {
+        ms += w.ms;
+      }
+    });
+    return ms;
+  }
+
   /** A panel plans again this many times at most while the trip's chart index is built. */
   const MAX_PREPARING = 60;
 
@@ -186,6 +246,11 @@
           (b.fallback ? ". No route passes the check: this is the lowest risk-weighted route, " + b.fallback : "") +
           (b.timing && b.timing.holds === "now"
             ? ". Passable at your speed leaving now: the tide closes it later, so plan again if you leave later"
+            : "") +
+          (b.region && b.region.widened === false
+            ? ". Planned in the chart index already built: building a larger one failed (" +
+              b.region.reason +
+              "), so a shorter way through water past it was not looked for"
             : "")
       };
     }
@@ -635,6 +700,8 @@
     shorterOffer: shorterOffer,
     shorterWritten: shorterWritten,
     movedPoint: movedPoint,
+    timingOf: timingOf,
+    reachedAt: reachedAt,
     spliceLegs: spliceLegs,
     legNote: legNote,
     fromBoat: fromBoat,

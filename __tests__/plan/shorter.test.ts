@@ -48,6 +48,7 @@ interface Leg {
 interface Body {
   route: { coordinates: LonLat[] };
   length: number;
+  work: number;
   check: { legs: Leg[] };
   shorter?: {
     route: { coordinates: LonLat[] };
@@ -108,6 +109,13 @@ describe("the shorter route", () => {
     const not = await planned(chart({ shallow: 40 }), false);
     expect(not.body.shorter).toBeUndefined();
     expect(asked.body.route.coordinates).toEqual(not.body.route.coordinates);
+  });
+
+  test("its search's work counts in the reply's work", async () => {
+    const asked = await planned(chart({ shallow: 40 }));
+    const not = await planned(chart({ shallow: 40 }), false);
+    expect(asked.body.shorter).toBeDefined();
+    expect(asked.body.work).toBeGreaterThan(not.body.work);
   });
 
   test("is never offered over land, nor over more failing water than it may cross", async () => {
@@ -192,7 +200,7 @@ describe("the shorter route", () => {
           opts: { ...DEFAULT_PLAN, maxWork }
         },
         NEVER
-      );
+      ).then((r) => r.shorter);
     const MAX = 5_000_000;
     try {
       expect(await offer(MAX)).toBeDefined();

@@ -21,9 +21,6 @@ import { bridges, crossingOf, nearest, nearestOn } from "./line-bridges";
 /** Lines a fairway stage follows: a fairway's navigation line, a leading line, a recommended track. */
 const FOLLOWED = new Set(["NAVLINE", "NAVLNE", "RECTRC"]);
 
-/** Rounds of Dijkstra, each after removing the legs that did not pass, at most this many. */
-const ROUNDS = 40;
-
 export interface Edge {
   to: number;
   length: number;
@@ -65,34 +62,38 @@ export class Graph {
   }
 }
 
+/** A box's lines as legs. */
+interface Legs {
+  legs: [LonLat, LonLat][];
+  /** Each leg's line, by its index among the lines listed. */
+  lineOf: number[];
+}
+
 /** The lines' legs: consecutive points of each line the session lists in the box. */
-function legsIn(
-  session: Session,
-  sw: LonLat,
-  ne: LonLat,
-  draft: number | undefined
-): [LonLat, LonLat][] {
+function legsIn(session: Session, sw: LonLat, ne: LonLat, draft: number | undefined): Legs {
   let objects;
   try {
     objects = session.objects?.(sw, ne) ?? [];
   } catch (err) {
     // A region too large to list has no fairway stage: it only ever adds a candidate.
     if (err instanceof RangeError) {
-      return [];
+      return { legs: [], lineOf: [] };
     }
     throw err;
   }
   const legs: [LonLat, LonLat][] = [];
-  for (const o of objects) {
+  const lineOf: number[] = [];
+  objects.forEach((o, line) => {
     if (!FOLLOWED.has(o.class) || o.geometry.type !== "LineString" || !laidOutFor(o, draft)) {
-      continue;
+      return;
     }
     const c = o.geometry.coordinates as LonLat[];
     for (let i = 1; i < c.length; i++) {
       legs.push([c[i - 1] as LonLat, c[i] as LonLat]);
+      lineOf.push(line);
     }
-  }
-  return legs;
+  });
+  return { legs, lineOf };
 }
 
 /** A line's point within this of another line's leg meets it there, metres. */
@@ -266,21 +267,25 @@ function crossings(
   });
 }
 
-/** The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres. */
+/**
+ * The graph of `legs`, with `ends` joined to the nearest points on them within `reach` metres:
+ * to the nearest legs', and with `perLine` also to each further line's (`nearest`).
+ */
 function graphOf(
-  legs: [LonLat, LonLat][],
+  { legs, lineOf }: Legs,
   ends: [LonLat, LonLat],
   reach: number,
   bridge = 0,
-  crossed = true
+  how: LineGraph = { crossed: true, perLine: true }
 ): Graph {
   const g = new Graph();
+  const lines = how.perLine ? lineOf : undefined;
   const joins = [
-    ...ends.map((e) => ({ e, near: nearest(legs, e, reach) })),
-    ...(bridge > 0 ? bridges(legs, bridge) : [])
+    ...ends.map((e) => ({ e, near: nearest(legs, e, reach, lines) })),
+    ...(bridge > 0 ? bridges(legs, bridge, lines) : [])
   ];
   // Each leg with the points an end joins it at, and the lines meeting it, in order along it.
-  const cuts = junctions(legs, crossed);
+  const cuts = junctions(legs, how.crossed);
   for (const { near } of joins) {
     for (const j of near) {
       cuts.set(j.i, [...(cuts.get(j.i) ?? []), j.at]);
@@ -345,6 +350,31 @@ export function shortest(
 }
 
 /**
+ * How a graph of the lines is made: `crossed`, lines meet also where they cross at no point of
+ * either (an X), not only at shared points and Ts (`junctions`); `perLine`, an end is joined to
+ * the nearest point of each line besides the nearest legs' (`nearest`).
+ */
+export interface LineGraph {
+  crossed: boolean;
+  perLine: boolean;
+}
+
+/**
+ * The graphs a way along the lines is asked of, in turn, until one gives a way (plan §4.4,
+ * decisions 2026-12-07 and 2026-12-08). The shortest way along the lines is not always the
+ * shortest once drawn, so a way 0.7.0's graphs gave stays as it was: they come first, without
+ * then with crossings. Only where they give none is an end joined to each line as well, which
+ * finds a line the nearest legs of another hid. Joined to each line from the first, the
+ * Parainen–Nauvo route was 161 m longer drawn.
+ */
+export const LINE_GRAPHS: readonly LineGraph[] = [
+  { crossed: false, perLine: false },
+  { crossed: true, perLine: false },
+  { crossed: false, perLine: true },
+  { crossed: true, perLine: true }
+];
+
+/**
  * The graph of the lines in a box round `a`–`b`, the ends joined within `reach`; none when no
  * line lies there.
  */
@@ -354,14 +384,14 @@ export function lineGraph(
   draft: number | undefined,
   reach: number,
   bridge = 0,
-  crossed = true
+  how: LineGraph = { crossed: true, perLine: true }
 ): Graph | undefined {
   const margin = Math.max(2000, haversine(a, b) / 2) / 111_320;
   const k = Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
   const sw: LonLat = [Math.min(a[0], b[0]) - margin / k, Math.min(a[1], b[1]) - margin];
   const ne: LonLat = [Math.max(a[0], b[0]) + margin / k, Math.max(a[1], b[1]) + margin];
-  const legs = legsIn(session, sw, ne, draft);
-  return legs.length === 0 ? undefined : graphOf(legs, [a, b], reach, bridge, crossed);
+  const listed = legsIn(session, sw, ne, draft);
+  return listed.legs.length === 0 ? undefined : graphOf(listed, [a, b], reach, bridge, how);
 }
 
 /**
@@ -378,9 +408,12 @@ export function fairwayRoute(
     exhausted: () => boolean;
     /** false: lines meet only at shared points and Ts, not where they cross (`crossings`). */
     crossed?: boolean;
+    /** false: an end is joined to the nearest legs alone, not also to each line (`LineGraph`). */
+    perLine?: boolean;
   }
 ): LonLat[] | undefined {
-  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, c.crossed ?? true);
+  const how = { crossed: c.crossed ?? true, perLine: c.perLine ?? true };
+  const g = lineGraph(session, [a, b], c.draft, c.reach, 0, how);
   if (!g) {
     return undefined;
   }
@@ -393,9 +426,11 @@ export function fairwayRoute(
 }
 
 /**
- * Dijkstra's way between `ends`, its legs checked (`passes`) once each; a leg that does not pass
- * is closed and the way found again, ROUNDS times at most. Once the work is spent with a leg of
- * the way unchecked, or by its last check, there is none.
+ * Dijkstra's way between `ends`, its legs checked (`passes`) once each; every leg of it that does
+ * not pass is closed and the way found again, until a way passes or none is left. Each round
+ * checks a leg not checked before, so the rounds end. Once the work is spent with a leg of the
+ * way unchecked, or by its last check, there is none. Closing only the first failing leg a round,
+ * 40 rounds at most, gave up beside a line that passed (planner-lines review, 2026-12-07).
  */
 function passingWay(
   g: Graph,
@@ -421,21 +456,21 @@ function passingWay(
     }
     return ok;
   };
-  for (let round = 0; round < ROUNDS; round++) {
+  for (;;) {
     const path = shortest(g, from, to, (k) => (closed.has(k) ? Infinity : 1));
     if (!path) {
       return undefined;
     }
-    let ok: boolean | undefined = true;
-    for (let i = 1; i < path.length && ok === true; i++) {
-      ok = legPasses(path[i - 1] as number, path[i] as number);
-    }
-    if (ok === undefined || (ok && exhausted())) {
-      return undefined;
+    let ok = true;
+    for (let i = 1; i < path.length; i++) {
+      const leg = legPasses(path[i - 1] as number, path[i] as number);
+      if (leg === undefined) {
+        return undefined;
+      }
+      ok &&= leg;
     }
     if (ok) {
-      return path.map((n) => g.points[n] as LonLat);
+      return exhausted() ? undefined : path.map((n) => g.points[n] as LonLat);
     }
   }
-  return undefined;
 }

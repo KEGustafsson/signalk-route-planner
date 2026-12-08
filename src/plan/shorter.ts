@@ -9,7 +9,7 @@ import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
 import { joined, prove } from "./proof";
-import { credited } from "./attribution";
+import { credited, keptToLines } from "./attribution";
 import type { Attribution } from "./attribution";
 import { overBudget, routeRisk, strictFails } from "./risk";
 import type { Part } from "./stages";
@@ -82,7 +82,8 @@ async function straightened(
 /**
  * The shorter route between the request's ends beside a passing route `length` metres long, or
  * none: no lines join them, the way along them is not short enough, fails over more than
- * SHORTER_MAX_FAIL, or crosses water the fallback may not.
+ * SHORTER_MAX_FAIL, or crosses water the fallback may not; with the planning API work its search
+ * did, on `opts.maxWork` at most.
  */
 export async function shorterRoute(
   api: PlanningApiV1,
@@ -97,33 +98,57 @@ export async function shorterRoute(
     riskBudget?: number;
   },
   signal: AbortSignal
-): Promise<Shorter | undefined> {
-  const { opts, rule } = c;
-  const params = { ...c.params, xteLimit: opts.harbourXte };
+): Promise<{ shorter?: Shorter; work: number }> {
+  const params = { ...c.params, xteLimit: c.opts.harbourXte };
+  // The session's work, taken when its job ends however it ends.
+  let work = 0;
   const found = await api.session(params, signal, async (s) => {
-    const exhausted = (): boolean => s.work() >= opts.maxWork;
-    const m = markedFairway(s, [c.from, c.to], {
-      rule,
-      ...(opts.preferDraft !== undefined && { draft: opts.preferDraft }),
-      reach: Math.max(opts.accessMetres, LINE_REACH),
-      // A gap between two lines' ends is crossed only as far as the way may fail.
-      bridge: SHORTER_MAX_FAIL,
-      weight: SHORTER_WEIGHT,
-      exhausted
-    });
-    if (!m || exhausted()) {
-      return undefined;
+    try {
+      return await markedWay(s, c);
+    } finally {
+      work = s.work();
     }
-    const way = await straightened(s, m, rule, exhausted);
-    // A search cut short by the work limit offers nothing (invariant 5): the offer is optional.
-    return exhausted() ? undefined : { ...m, way };
   });
   if (!found.ok || !found.value || found.value.failing === 0) {
+    return { work };
+  }
+  const shorter = await provedShorter(api, c, found.value, signal);
+  return { ...(shorter && { shorter }), work };
+}
+
+/** The marked way between the ends, straightened; none when it is not found within the work. */
+async function markedWay(
+  s: Session,
+  c: Parameters<typeof shorterRoute>[1]
+): Promise<MarkedWay | undefined> {
+  const { opts, rule } = c;
+  const exhausted = (): boolean => s.work() >= opts.maxWork;
+  const m = markedFairway(s, [c.from, c.to], {
+    rule,
+    ...(opts.preferDraft !== undefined && { draft: opts.preferDraft }),
+    reach: Math.max(opts.accessMetres, LINE_REACH),
+    // A gap between two lines' ends is crossed only as far as the way may fail.
+    bridge: SHORTER_MAX_FAIL,
+    weight: SHORTER_WEIGHT,
+    exhausted
+  });
+  if (!m || exhausted()) {
     return undefined;
   }
-  const parts: Part[] = [
-    { kind: "narrows", coordinates: found.value.way, xteLimit: opts.harbourXte }
-  ];
+  const way = await straightened(s, m, rule, exhausted);
+  // A search cut short by the work limit offers nothing (invariant 5): the offer is optional.
+  return exhausted() ? undefined : { ...m, way };
+}
+
+/** The marked way proved by the route check: the shorter route, or none when it does not qualify. */
+async function provedShorter(
+  api: PlanningApiV1,
+  c: Parameters<typeof shorterRoute>[1],
+  m: MarkedWay,
+  signal: AbortSignal
+): Promise<Shorter | undefined> {
+  const { opts, rule } = c;
+  const parts: Part[] = [{ kind: "narrows", coordinates: m.way, xteLimit: opts.harbourXte }];
   const proof = await prove(api, c.proof, parts, signal);
   if (!("legs" in proof)) {
     return undefined;
@@ -145,7 +170,7 @@ export async function shorterRoute(
   const status = order[Math.max(...legs.map((l) => order.indexOf(l.status)))] ?? "fail";
   const route = { type: "LineString" as const, coordinates: joined(parts) };
   // It runs along the charted lines, so the lines it keeps to are credited as such.
-  const lined = { ...opts, preferLines: true, preferWeight: Math.max(opts.preferWeight, 1) };
+  const lined = keptToLines(opts);
   const { attributions } = await credited(api, c.proof, signal, { route, check: { legs } }, lined);
   return {
     route,
@@ -167,14 +192,16 @@ export async function withShorter(
   api: PlanningApiV1,
   input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
   signal: AbortSignal,
-  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams }
+  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number }
 ): Promise<Reply> {
-  const body = first.reply.body as { length: number; fallback?: string };
-  // Only beside a route that passes as planned: a fallback's or a refusal has none.
-  if (first.reply.status !== 200 || body.fallback !== undefined || !first.params) {
+  const body = first.reply.body as { length: number; fallback?: string; work?: number };
+  // Only beside a route that passes as planned: a fallback's or a refusal has none. It runs on
+  // the work the plan left (`Budget`), and its work counts in the reply's.
+  const left = first.opts.maxWork - first.work;
+  if (first.reply.status !== 200 || body.fallback !== undefined || !first.params || left <= 0) {
     return first.reply;
   }
-  const shorter = await shorterRoute(
+  const { shorter, work } = await shorterRoute(
     api,
     {
       from: input.from,
@@ -183,10 +210,11 @@ export async function withShorter(
       params: first.params,
       proof: input,
       rule: first.rule,
-      opts: first.opts,
+      opts: { ...first.opts, maxWork: left },
       ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget })
     },
     signal
   );
-  return shorter ? { ...first.reply, body: { ...body, shorter } } : first.reply;
+  const counted = { ...body, work: (body.work ?? first.work) + work };
+  return { ...first.reply, body: shorter ? { ...counted, shorter } : counted };
 }

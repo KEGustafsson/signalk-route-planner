@@ -55,11 +55,21 @@ export interface SearchLimits {
    * work on squares no such path can cross.
    */
   bound?: number;
+  /**
+   * The bound the second pass, by length alone, keeps to, units; absent, `bound`. A mode's
+   * preference earns its route slack over the route in hand, which `bound` allows; a way found
+   * without the mode's costs has none, so it must be shorter than the route in hand itself.
+   */
+  byLength?: number;
 }
 
+/**
+ * `bound`: no path, and the bound refused an arrival, so a path at or over it may exist;
+ * `unreachable`: no path at all.
+ */
 export type SearchResult =
   | { found: true; points: XY[]; expanded: number }
-  | { found: false; reason: "unreachable" | "work"; expanded: number };
+  | { found: false; reason: "unreachable" | "bound" | "work"; expanded: number };
 
 const dist = (a: XY, b: XY): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -76,6 +86,8 @@ interface State {
   greed: number;
   /** No square is queued whose lower bound on a path's length reaches this (`SearchLimits.bound`). */
   bound: number;
+  /** Whether the bound has refused an arrival. */
+  pruned: boolean;
   /** Each square's length along its cheapest way in, units. */
   len: IdMap<number>;
   /** The estimate from a point, and a lower bound of it over a square not yet classified. */
@@ -104,6 +116,29 @@ function toSquare(n: QuadNode, px: number, py: number): number {
   const dx = Math.max(n.x - px, 0, px - (n.x + n.size));
   const dy = Math.max(n.y - py, 0, py - (n.y + n.size));
   return Math.hypot(dx, dy);
+}
+
+/**
+ * Queues `m`, a square not yet classified and larger than a unit, reached from `n` (cost `gn`,
+ * length `ln`), `near` from `n` to its nearest point, at a lower bound for every square in it.
+ */
+function queueUnknown(
+  st: State,
+  n: QuadNode,
+  m: QuadNode,
+  from: { gn: number; ln: number; near: number }
+): void {
+  if (from.ln + from.near + toSquare(m, st.goal[0], st.goal[1]) >= st.bound) {
+    st.pruned = true;
+    return;
+  }
+  // The centre's cost and the square's key are separate: the key is the lowest bound any
+  // predecessor gives, so a later one with a cheaper centre but a higher bound keeps it.
+  const f = from.gn + from.near * weightOf(st, n) + st.greed * st.hSquare(m);
+  if (f < (st.queued.get(m.id) ?? Infinity)) {
+    st.queued.set(m.id, f);
+    st.open.push(m, f);
+  }
 }
 
 /**
@@ -138,23 +173,18 @@ function relax(st: State, n: QuadNode, m: QuadNode, portal: XY): void {
     st.back.set(m.id, { prev: n, portal });
   }
   if (m.state === "unknown" && m.size > 1) {
-    const near = toSquare(m, nx, ny);
-    if (ln + near + toSquare(m, st.goal[0], st.goal[1]) >= st.bound) {
-      return;
-    }
-    // The centre's cost and the square's key are separate: the key is the lowest bound any
-    // predecessor gives, so a later one with a cheaper centre but a higher bound keeps it.
-    const f = gn + near * weightOf(st, n) + st.greed * st.hSquare(m);
-    if (f < (st.queued.get(m.id) ?? Infinity)) {
-      st.queued.set(m.id, f);
-      st.open.push(m, f);
-    }
+    queueUnknown(st, n, m, { gn, ln, near: toSquare(m, nx, ny) });
     return;
   }
-  if (better && lm + Math.hypot(mx - st.goal[0], my - st.goal[1]) < st.bound) {
+  if (!better) {
+    return;
+  }
+  if (lm + Math.hypot(mx - st.goal[0], my - st.goal[1]) < st.bound) {
     const f = gm + st.greed * st.h(mx, my);
     st.queued.set(m.id, f);
     st.open.push(m, f);
+  } else {
+    st.pruned = true;
   }
 }
 
@@ -198,12 +228,58 @@ function classify(st: State, n: QuadNode): boolean {
   return true;
 }
 
+/** No path: the bound refused an arrival, or no way joins the ends at all. */
+const noPath = (st: State, expanded: number): SearchResult => ({
+  found: false,
+  reason: st.pruned ? "bound" : "unreachable",
+  expanded
+});
+
 /**
  * The path from `start` (a point in leaf `from`) to `goal` (a point in leaf
  * `to`), both free, as unit-coordinate points: start, edge midpoints and
  * leaf centres, goal.
+ *
+ * With a `bound`, a square keeps one arrival, the cheapest, and the bound is tested on its
+ * length: under weights, a step or a weighted heuristic a dearer but shorter arrival is dropped,
+ * so a way under the bound can be missed. When the bound refused an arrival and no path was
+ * found, a second pass orders by length alone (weight 1 on every square the first may enter, no
+ * step, greed 1, no heuristic) over the squares already classified, where the bound prunes
+ * exactly; its path is the shortest under the bound, not the cheapest. That pass keeps to
+ * `byLength` when given: it drops the mode's soft costs (a preference, narrow water, risk), so
+ * its way must beat the route in hand by length alone.
  */
 export async function aStar(
+  tree: QuadTree,
+  from: QuadNode,
+  start: XY,
+  to: QuadNode,
+  goal: XY,
+  limits: SearchLimits
+): Promise<SearchResult> {
+  const first = await searchOnce(tree, from, start, to, goal, limits);
+  const plain =
+    limits.weight === undefined &&
+    limits.step === undefined &&
+    (limits.greed ?? 1) <= 1 &&
+    limits.heuristic === undefined;
+  if (first.found || first.reason !== "bound" || plain) {
+    return first;
+  }
+  const { weight } = weighing(limits);
+  const byLength: SearchLimits = {
+    exhausted: limits.exhausted,
+    pause: limits.pause,
+    every: limits.every,
+    weight: (n) => (Number.isFinite(weight(n)) ? 1 : Infinity),
+    greed: 1,
+    ...(limits.bound !== undefined && { bound: limits.byLength ?? limits.bound })
+  };
+  const again = await searchOnce(tree, from, start, to, goal, byLength);
+  return { ...again, expanded: first.expanded + again.expanded };
+}
+
+async function searchOnce(
   tree: QuadTree,
   from: QuadNode,
   start: XY,
@@ -225,6 +301,7 @@ export async function aStar(
     goal,
     greed: Math.max(1, limits.greed ?? 1),
     bound: limits.bound ?? Infinity,
+    pruned: false,
     len: new IdMap([[from.id, 0]]),
     h,
     hSquare,
@@ -236,7 +313,7 @@ export async function aStar(
     queued: new IdMap([[from.id, h(start[0], start[1])]])
   };
   if (dist(start, goal) >= st.bound) {
-    return { found: false, reason: "unreachable", expanded: 0 };
+    return { found: false, reason: "bound", expanded: 0 };
   }
   st.open.push(from, h(start[0], start[1]));
   let expanded = 0;
@@ -269,7 +346,7 @@ export async function aStar(
       relax(st, n, m, portal);
     }
   }
-  return { found: false, reason: "unreachable", expanded };
+  return noPath(st, expanded);
 }
 
 /**

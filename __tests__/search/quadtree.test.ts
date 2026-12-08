@@ -264,7 +264,7 @@ describe("a length bound", () => {
     const tree = treeWith(u, queries);
     const [c, r, d, t] = ends(tree);
     const bounded = await aStar(tree, c, [...r], d, [...t], { ...limits, bound: 15 });
-    expect(bounded).toMatchObject({ found: false, reason: "unreachable" });
+    expect(bounded).toMatchObject({ found: false, reason: "bound" });
     expect(queries.n).toBeLessThan(unbound.n);
     // Below the straight line nothing at all is asked.
     const none = { n: 0 };
@@ -273,6 +273,89 @@ describe("a length bound", () => {
     const before = none.n;
     expect((await aStar(t2, e, [...s2], f, [...g], { ...limits, bound: 6 })).found).toBe(false);
     expect(none.n).toBe(before);
+  });
+});
+
+describe("a length bound under weights", () => {
+  // The review's door (planner-search, 2026-12-07): 64 × 64 free unit squares; a zone of weight
+  // 3 open only round its top; a wall with one door both ways pass; a second wall forcing a
+  // detour after it. The shortest way crosses the zone, the cheapest goes round it, and a
+  // square past the door keeps the cheaper, longer arrival.
+  const OK: Verdict = { status: "ok", risk: 0, flags: [] };
+  const session: Session = {
+    halfWidth: 5,
+    box: () => OK,
+    segment: () => OK,
+    work: () => 0,
+    pause: () => Promise.resolve()
+  };
+  const inZone = (n: QuadNode): boolean => n.x >= 10 && n.x < 20 && n.y < 43;
+  const inWall = (n: QuadNode): boolean =>
+    (n.x >= 44 && n.x < 46 && n.y >= 12) || (n.x >= 30 && n.x < 32 && n.y !== 32);
+  const weightAt =
+    (zone: number) =>
+    (n: QuadNode): number =>
+      n.state !== "free" || inWall(n) ? Infinity : inZone(n) ? zone : 1;
+  const lengthOf = (p: [number, number][]): number =>
+    p.slice(1).reduce((s, b, k) => {
+      const a = p[k] as [number, number];
+      return s + Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }, 0);
+  const start: [number, number] = [2.5, 32.5];
+  const goal: [number, number] = [61.5, 32.5];
+  async function run(zone: number, bound?: number, greed = 1, byLength?: number) {
+    const tree = new QuadTree(
+      { frame: frameAt([22, 60]), x0: -320, y0: -320, unit: 10, side: 64, maxLeaf: 1 },
+      session
+    );
+    return aStar(
+      tree,
+      tree.leafAt(...start) as QuadNode,
+      [...start],
+      tree.leafAt(...goal) as QuadNode,
+      [...goal],
+      {
+        ...limits,
+        greed,
+        weight: weightAt(zone),
+        ...(bound !== undefined && { bound }),
+        ...(byLength !== undefined && { byLength })
+      }
+    );
+  }
+
+  test("finds the way shorter than the bound the cheaper arrival hid", async () => {
+    const short = await run(1);
+    const cheap = await run(3);
+    if (!short.found || !cheap.found) {
+      throw new Error("no way on the open chart");
+    }
+    const bound = (lengthOf(short.points) + lengthOf(cheap.points)) / 2;
+    expect(lengthOf(cheap.points)).toBeGreaterThan(bound);
+    for (const greed of [1, 1.05]) {
+      const r = await run(3, bound, greed);
+      expect(r.found).toBe(true);
+      expect(r.found && lengthOf(r.points)).toBeLessThan(bound);
+    }
+  });
+
+  test("with no way under the bound, says the bound refused it", async () => {
+    expect(await run(3, 40)).toMatchObject({ found: false, reason: "bound" });
+  });
+
+  test("the way by length alone keeps to its own, tighter bound", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): the pass by length alone drops the mode's costs, so a
+    // way it finds must beat the route in hand outright, not within the slack the mode earns.
+    const short = await run(1);
+    const cheap = await run(3);
+    if (!short.found || !cheap.found) {
+      throw new Error("no way on the open chart");
+    }
+    const length = lengthOf(short.points);
+    const bound = (length + lengthOf(cheap.points)) / 2;
+    expect(await run(3, bound, 1, 0.9 * length)).toMatchObject({ found: false, reason: "bound" });
+    const under = await run(3, bound, 1, (length + bound) / 2);
+    expect(under.found && lengthOf(under.points)).toBeLessThan((length + bound) / 2);
   });
 });
 

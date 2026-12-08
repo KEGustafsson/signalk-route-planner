@@ -4,13 +4,17 @@ import fc from "fast-check";
 import { haversine } from "../../src/foundation/geo";
 import {
   BUILDING,
+  BUSY,
+  COARSE_DRAFT,
   leavingAtLeast,
+  MAX_BUILDS,
   onPrepared,
   PREPARE_MARGIN,
   Preparer,
   searchRegion,
   snugRegion,
   tripLimits,
+  tripDraft,
   tripRegion
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
@@ -66,6 +70,33 @@ describe("tripRegion", () => {
     expect(22 - w).toBeCloseTo(dLat / Math.cos((n * Math.PI) / 180), 5);
     expect(e - 22.5).toBeCloseTo(22 - w, 9);
     expect(tripRegion([0, 84.9], [1, 84.99])[3]).toBe(85);
+  });
+
+  test("property: every region of a trip lies within ±180° and ±85°, the meridian's edge too", () => {
+    // Taveuni, Fiji: 3 km from the meridian, its region ran to 180.0129° and was refused.
+    expect(tripRegion([179.98, -16.8], [179.9, -16.85])[2]).toBe(180);
+    const end = fc.tuple(
+      fc.double({ min: -180, max: 180, noNaN: true }),
+      fc.double({ min: -85, max: 85, noNaN: true })
+    );
+    const bad: unknown[] = [];
+    fc.assert(
+      fc.property(end, end, ([x0, y0], [x1, y1]) => {
+        const from: [number, number] = [x0, y0];
+        const to: [number, number] = [x1, y1];
+        if (Math.abs(x0 - x1) > 180) {
+          return;
+        }
+        for (const r of [tripRegion(from, to), snugRegion(from, to), searchRegion(from, to)]) {
+          const [w, s, e, n] = r;
+          if (!(w >= -180 && e <= 180 && s >= -85 && n <= 85 && w < e && s < n)) {
+            bad.push([from, to, r]);
+          }
+        }
+      }),
+      { numRuns: 500 }
+    );
+    expect(bad).toEqual([]);
   });
 });
 
@@ -219,6 +250,100 @@ describe("Preparer", () => {
     expect(asked).toEqual([{ region: searchRegion(from, to), held: false }]);
   });
 
+  test("builds two indexes at most at once; a trip that needs a third is refused busy, building nothing", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    const prep = new Preparer(5);
+    const stop = new AbortController().signal;
+    const trip = (x: number) => prep.forTrip(p.api, at(x, 0), at(x + 5000, 0), stop);
+    expect(await trip(0)).toBe(BUILDING);
+    expect(await trip(200_000)).toBe(BUILDING);
+    expect(await trip(400_000)).toBe(BUSY);
+    expect(p.calls).toHaveLength(MAX_BUILDS);
+    // A trip a build serves still joins it.
+    expect(await trip(0)).toBe(BUILDING);
+    expect(p.calls).toHaveLength(MAX_BUILDS);
+  });
+
+  test("a build no request has waited on or asked for in its idle time is aborted, and started again when asked", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    // Each request waits 150 ms for the build; one idle for 100 ms is given up.
+    const prep = new Preparer(150, 100);
+    const stop = new AbortController();
+    const trip = () => prep.forTrip(p.api, at(0, 0), at(5000, 0), stop.signal);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    expect(await trip()).toBe(BUILDING);
+    const built = p.calls[0]?.signal;
+    // Waited on past the idle time, then asked for again within it: it runs on.
+    for (let k = 0; k < 3; k++) {
+      await pause(40);
+      expect(await trip()).toBe(BUILDING);
+    }
+    expect({ calls: p.calls.length, aborted: built?.aborted }).toEqual({
+      calls: 1,
+      aborted: false
+    });
+    await pause(250);
+    expect(built?.aborted).toBe(true);
+    // Asked again: a build of its own, which the plugin stopping aborts.
+    expect(await trip()).toBe(BUILDING);
+    expect(p.calls).toHaveLength(2);
+    stop.abort();
+    expect(p.calls[1]?.signal.aborted).toBe(true);
+  });
+
+  test("a trip whose own build is in progress joins it, not the index held it was planned on", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    const asked: boolean[] = [];
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      prepare: (region, signal, corridor, how) => {
+        asked.push(how?.held === true);
+        return how?.held
+          ? Promise.resolve({ ok: true as const, value: p.prepared })
+          : (p.api.prepare as NonNullable<PlanningApiV1["prepare"]>)(region, signal, corridor);
+      }
+    };
+    const prep = new Preparer(5);
+    const stop = new AbortController().signal;
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    // The plan on the index held asked for the snug region: its build runs.
+    expect(await prep.forTrip(api, from, to, stop, undefined, "snug")).toBe(BUILDING);
+    asked.length = 0;
+    // Asked again, the trip waits for that build: no index held is asked for and planned on.
+    expect(await prep.forTrip(api, from, to, stop)).toBe(BUILDING);
+    expect(asked).toEqual([]);
+  });
+
+  test("a trip whose own build fails, with no index held, is answered that failure, not a build again", async () => {
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    let builds = 0;
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      prepare: (region, signal, corridor, how) => {
+        if (how?.held) {
+          return Promise.resolve({ ok: false as const, status: 404, error: "none held" });
+        }
+        builds++;
+        return (p.api.prepare as NonNullable<PlanningApiV1["prepare"]>)(region, signal, corridor);
+      }
+    };
+    const prep = new Preparer(200);
+    const stop = new AbortController().signal;
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    const first = prep.forTrip(api, from, to, stop);
+    await flush();
+    const again = prep.forTrip(api, from, to, stop);
+    await flush();
+    p.settle({ ok: false, status: 500, error: "disk full" });
+    expect(await first).toEqual({ status: 500, body: { errors: ["disk full"] } });
+    expect(await again).toEqual({ status: 500, body: { errors: ["disk full"] } });
+    expect(builds).toBe(1);
+  });
+
   test("a provider without prepare is used as it is", async () => {
     const api = syntheticApi({ obstacles: [] });
     expect(canPrepare(api)).toBe(false);
@@ -235,7 +360,7 @@ describe("Preparer", () => {
     expect(first).toBe(BUILDING);
     expect(p.calls).toHaveLength(1);
     // The build runs until the plugin stops, not the request.
-    expect(p.calls[0]?.signal).toBe(stop);
+    expect(p.calls[0]?.signal.aborted).toBe(false);
     // Asked again while it builds: the same build, not a second.
     const second = prep.forTrip(p.api, at(0, 0), at(5000, 0), stop);
     p.settle();
@@ -488,6 +613,19 @@ describe("/plan with prepare", () => {
   });
 });
 
+describe("the draft a trip's corridor is found for", () => {
+  test("the request's, else the vessel's the sessions take, else COARSE_DRAFT", () => {
+    const vessel = (draft?: number): PlanningApiV1 => {
+      const api = syntheticApi({ obstacles: [] });
+      const d = api.defaults();
+      return { ...api, defaults: () => ({ ...d, ...(draft !== undefined && { draft }) }) };
+    };
+    expect(tripDraft(vessel(0.9), 3.5)).toBe(3.5);
+    expect(tripDraft(vessel(0.9))).toBe(0.9);
+    expect(tripDraft(vessel())).toBe(COARSE_DRAFT);
+  });
+});
+
 describe("tripLimits", () => {
   const surveys = (api: PlanningApiV1): PlanningApiV1 => ({
     ...api,
@@ -656,6 +794,34 @@ describe("/plan in a part of the search region", () => {
     const r = await api.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
     expect(r.status).toBe(200);
     expect(p.asked).toEqual([snugRegion(from, to), snugRegion(from, to), searchRegion(from, to)]);
+  });
+
+  test("a wider region whose build fails leaves the route proved standing, the failure named", async () => {
+    const p = regional({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    const whole = searchRegion(from, to);
+    const prepare = p.api.prepare as NonNullable<PlanningApiV1["prepare"]>;
+    const failing: PlanningApiV1 = {
+      ...p.api,
+      prepare: (region, signal, corridor, how) =>
+        region.every((v, i) => v === whole[i])
+          ? Promise.resolve({
+              ok: false as const,
+              status: 503,
+              error: "planning box build failed: EACCES: open '/srv/charts/x/box.fgb'"
+            })
+          : prepare(region, signal, corridor, how)
+    };
+    g[PLANNING_API] = failing;
+    const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(1000));
+    const r = await api.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
+    expect(r.status).toBe(200);
+    // Named as a client may read it: no path, the nested failure left to the server log.
+    expect(r.body).toMatchObject({
+      region: { widened: false, reason: "planning box build failed (see the server log)" }
+    });
+    expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
   });
 
   test("a route one leaving the snug region could beat is planned again in the whole region", async () => {

@@ -230,6 +230,11 @@ export function parsePlanRequest(body: unknown, now: number): Parsed<PlanRequest
   const errors: string[] = [];
   const from = point(b.from, "from", errors);
   const to = point(b.to, "to", errors);
+  // Ends more than half a turn apart in longitude are a trip across the 180° meridian, whose
+  // region signalk-underkeel does not take: refused here with the reason.
+  if (from && to && Math.abs(from[0] - to[0]) > 180) {
+    errors.push("a trip across the 180° meridian is not supported");
+  }
   const { departure, latestDeparture } = times(b, now, errors);
   const speed = inRange(b, "speed", 0.1, 30, " m/s", errors);
   const xteLimit = inRange(b, "xteLimit", 0, 1000, " m", errors);

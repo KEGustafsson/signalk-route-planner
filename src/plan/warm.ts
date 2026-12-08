@@ -3,6 +3,7 @@ import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply } from "../oracle/contract";
 import type { PlanOptions } from "./options";
 import type { Preparer } from "./prepare";
+import { tripDraft } from "./prepare";
 
 /**
  * The index of a trip's region asked for ahead of its plan (`POST /prepare`, plan §5). The first
@@ -52,7 +53,7 @@ export async function warmed(
   if (!(dist >= 1 && dist <= opts.maxDistance)) {
     return reply(200, "none");
   }
-  if (preparer.busy && !preparer.building(trip.from, trip.to, trip.draft)) {
+  if (preparer.busy && !preparer.building(trip.from, trip.to, tripDraft(found, trip.draft))) {
     return reply(200, "none");
   }
   const asked = preparer

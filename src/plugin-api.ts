@@ -241,6 +241,28 @@ function shrunk(b: Bbox, m: number): Bbox | undefined {
 }
 
 /**
+ * The answer when a wider region's index is not to be had (`next`): still building (503 with
+ * `preparing` and Retry-After) is that; a region too large for the machine (413) leaves the
+ * smaller region's answer standing. Any other failure leaves a route already proved standing
+ * too, with `region` naming the failure (plan §4.2, decision 2026-12-07); a refusal there is the
+ * failure's. A 503 for a failed download replaced a route whose legs had passed.
+ */
+function narrower(reply: Reply, next: Reply): Reply {
+  if (next.status === 413) {
+    return reply;
+  }
+  const failed = next.body as { preparing?: boolean; errors?: unknown[] } | null;
+  if (reply.status !== 200 || failed?.preparing === true) {
+    return next;
+  }
+  const raw = typeof failed?.errors?.[0] === "string" ? failed.errors[0] : `${next.status}`;
+  // On a 200, which `publicBody` leaves as it is: kept to what a client may read, as a 5xx's
+  // errors are, its paths and nested failures for the server log (`note`).
+  const reason = publicReason(raw);
+  return { ...reply, body: { ...(reply.body as object), region: { widened: false, reason } } };
+}
+
+/**
  * The plan on `api`, an index for a part of the trip's search region, and while that plan may
  * be beaten past the part (`beatable`): a refusal there for want of a way, or a route one
  * leaving it could be shorter than, planned again in the trip's snug region, then the whole
@@ -275,9 +297,8 @@ async function widened(
     );
     const next = await wider(reach);
     if (!("version" in next)) {
-      // Still building (503 with Retry-After), or refused: a region too large for the
-      // machine leaves the smaller region's answer standing.
-      return next.status === 413 ? reply : next;
+      note(`the ${reach} region is not to be had: ${next.status} ${JSON.stringify(next.body)}`);
+      return narrower(reply, next);
     }
     if (larger(next.coverage(), on.coverage())) {
       on = next;
@@ -287,34 +308,54 @@ async function widened(
   return reply;
 }
 
+/** The request's fields `inputOf` sets itself: the ends, and those with a default here. */
+type SetHere = "from" | "to" | "departure" | "speed" | "accept";
+
+/**
+ * Every other field of a request, passed to the plan as it is. A field added to `PlanRequest`
+ * and not listed here, or listed and not a `PlanInput` field, is a compile error, so no request
+ * field is validated and then dropped (`boatRoutes` was, to 0.7.0).
+ */
+const PASSED: {
+  [K in Exclude<keyof PlanRequest, SetHere>]: K extends keyof PlanInput ? true : never;
+} = {
+  xteLimit: true,
+  probability: true,
+  draft: true,
+  airHeight: true,
+  fallback: true,
+  latestDeparture: true,
+  waitEnRoute: true,
+  waitPoints: true,
+  riskWeight: true,
+  riskBudget: true,
+  alternatives: true,
+  preferLines: true,
+  boatRoutes: true,
+  narrows: true,
+  shorter: true
+};
+
 /** The plan's input from a request, leaving at `started` unless it names a departure. */
-function inputOf(
+export function inputOf(
   req: PlanRequest,
   started: number,
   speed: number,
   accept: string[] | undefined
 ): PlanInput {
-  return {
+  const input: PlanInput = {
     from: req.from,
     to: req.to,
     departure: req.departure ?? started,
     speed: req.speed ?? speed,
-    xteLimit: req.xteLimit,
-    probability: req.probability,
-    draft: req.draft,
-    airHeight: req.airHeight,
-    accept: req.accept ?? accept,
-    fallback: req.fallback,
-    latestDeparture: req.latestDeparture,
-    waitEnRoute: req.waitEnRoute,
-    waitPoints: req.waitPoints,
-    riskWeight: req.riskWeight,
-    riskBudget: req.riskBudget,
-    alternatives: req.alternatives,
-    preferLines: req.preferLines,
-    narrows: req.narrows,
-    shorter: req.shorter
+    accept: req.accept ?? accept
   };
+  for (const key of Object.keys(PASSED) as (keyof typeof PASSED)[]) {
+    if (req[key] !== undefined) {
+      Object.assign(input, { [key]: req[key] });
+    }
+  }
+  return input;
 }
 
 /** A request taken up: its trip as parsed, the planning API to plan it on, the plugin's stop. */
@@ -345,6 +386,49 @@ function admitted(
   return { req: parsed.value, found, stop };
 }
 
+/** The planning API's defaults as `GET /status` states them. */
+function defaultsOf(api: PlanningApiV1): PlanDefaults {
+  const d = api.defaults();
+  // A provider that gives the planner no bridges (`objects`) holds no plan to them, whatever
+  // air height it has: neither value is stated, so nothing reads as checked (invariant 5).
+  const overhead = (api.features ?? []).includes("objects");
+  return {
+    speed: d.speed,
+    xteLimit: d.xteLimit,
+    probability: d.probability,
+    ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft }),
+    ...(overhead &&
+      d.airHeight !== undefined &&
+      Number.isFinite(d.airHeight) && { airHeight: d.airHeight }),
+    ...(overhead &&
+      d.airMargin !== undefined &&
+      Number.isFinite(d.airMargin) && { airMargin: d.airMargin })
+  };
+}
+
+/**
+ * The plans running. A plan that ran beside another waited its turn in signalk-underkeel's queue,
+ * so its time is not its work's, and the work rate does not count it (2026-12-07).
+ */
+class Running {
+  private readonly plans = new Set<{ overlapped: boolean }>();
+
+  /** `run`'s value, and whether no other plan ran while it did. */
+  async timed<T>(run: () => Promise<T>): Promise<{ value: T; alone: boolean }> {
+    const own = { overlapped: this.plans.size > 0 };
+    for (const other of this.plans) {
+      other.overlapped = true;
+    }
+    this.plans.add(own);
+    try {
+      const value = await run();
+      return { value, alone: !own.overlapped };
+    } finally {
+      this.plans.delete(own);
+    }
+  }
+}
+
 export function apiFor(
   clock: Clock,
   running: () => AbortSignal | undefined,
@@ -353,6 +437,7 @@ export function apiFor(
 ): ApiProvider {
   const base = hooks.limits ?? (() => DEFAULT_PLAN);
   const rate = hooks.rate ?? new WorkRate();
+  const plans = new Running();
   /** The trip's index prepared, then the plan on it. */
   const planOnce = async (
     found: PlanningApiV1,
@@ -367,7 +452,7 @@ export function apiFor(
     const opts = base();
     const reach = limitsFor(opts, dist, longTrip(found, dist, opts)).maxDistance;
     const near = dist >= 1 && dist <= reach;
-    // The corridor, if one is needed, is found for the request's draft.
+    // The corridor, if one is needed, is found for the request's draft, else the vessel's.
     const api = near ? await preparer.forTrip(found, req.from, req.to, stop, req.draft) : found;
     if (!("version" in api)) {
       return api;
@@ -378,13 +463,17 @@ export function apiFor(
       // Timed for the rate alone: the budget is in work units, so the plan is the same anywhere.
       const started = clock.now();
       // In signalk-underkeel's request thread where it has one (`plan/offloaded.ts`).
-      const reply = await planOffThread(on, {
-        input: inputOf(req, started, d.speed, hooks.accept?.()),
-        signal: AbortSignal.any([client, stop]),
-        started,
-        limits
-      });
-      rate.record((reply.body as { work?: unknown } | null)?.work, clock.now() - started);
+      const { value: reply, alone } = await plans.timed(() =>
+        planOffThread(on, {
+          input: inputOf(req, started, d.speed, hooks.accept?.()),
+          signal: AbortSignal.any([client, stop]),
+          started,
+          limits
+        })
+      );
+      if (alone) {
+        rate.record((reply.body as { work?: unknown } | null)?.work, clock.now() - started);
+      }
       hooks.planned?.();
       return reply;
     };
@@ -398,22 +487,7 @@ export function apiFor(
       if (typeof api === "string") {
         return { state: "off", reason: publicReason(api) };
       }
-      const d = api.defaults();
-      // A provider that gives the planner no bridges (`objects`) holds no plan to them, whatever
-      // air height it has: neither value is stated, so nothing reads as checked (invariant 5).
-      const overhead = (api.features ?? []).includes("objects");
-      const defaults: PlanDefaults = {
-        speed: d.speed,
-        xteLimit: d.xteLimit,
-        probability: d.probability,
-        ...(d.draft !== undefined && Number.isFinite(d.draft) && { draft: d.draft }),
-        ...(overhead &&
-          d.airHeight !== undefined &&
-          Number.isFinite(d.airHeight) && { airHeight: d.airHeight }),
-        ...(overhead &&
-          d.airMargin !== undefined &&
-          Number.isFinite(d.airMargin) && { airMargin: d.airMargin })
-      };
+      const defaults = defaultsOf(api);
       return { state: "ready", provider: api.provider, work: workStatus(base(), rate), defaults };
     },
     async plan(body: unknown, client: AbortSignal): Promise<Reply> {

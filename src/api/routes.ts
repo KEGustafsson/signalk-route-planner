@@ -34,15 +34,37 @@ export interface RouterLike extends Registrar {
   access?(level: "readonly" | "readwrite"): Registrar;
 }
 
-/** A request body that is too large or not JSON: the client's fault, answered 400. */
-class BodyError extends Error {}
+/**
+ * A request body the client got wrong: too large or not JSON (400), or not sent as
+ * `application/json` (415).
+ */
+class BodyError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
+}
+
+/** Whether the request says its body is JSON: `application/json`, with any parameters. */
+export function sentAsJson(req: Request): boolean {
+  const type = req.headers["content-type"];
+  return (
+    typeof type === "string" && type.split(";")[0]?.trim().toLowerCase() === "application/json"
+  );
+}
 
 /**
- * The parsed JSON body. Signal K runs express.json() before plugin routes for
- * `application/json`; any other type leaves the stream unread, so it is read
- * here with a size cap.
+ * The parsed JSON body, of a request sent as `application/json` only: a web page can send any
+ * other type across sites with no CORS preflight (planner-api review, 2026-12-07). Signal K runs
+ * express.json() before plugin routes for `application/json`; where it did not, the stream is
+ * read here with a size cap.
  */
 export function readJsonBody(req: Request): Promise<unknown> {
+  if (!sentAsJson(req)) {
+    return Promise.reject(new BodyError("the request body must be sent as application/json", 415));
+  }
   const unread = req.readableEnded === false;
   if (!unread && req.body !== undefined && typeof req.body === "object") {
     return Promise.resolve(req.body);
@@ -99,7 +121,7 @@ function send(res: Response, reply: Reply): void {
 /** Any other failure is ours; its message may name files, so it goes to the server log. */
 function fail(res: Response, err: unknown, log: (message: string) => void): void {
   if (err instanceof BodyError) {
-    res.status(400).json({ errors: [err.message] });
+    res.status(err.status).json({ errors: [err.message] });
   } else {
     log(`REST handler failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
     res.status(500).json({ errors: ["internal error"] });

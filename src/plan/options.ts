@@ -15,8 +15,21 @@ export interface PlanOptions {
    * no path this many metres long or more is wanted (`search/astar.ts`, `SearchLimits.bound`).
    */
   lengthBound?: number;
+  /**
+   * Set by a stage with `lengthBound`, never by a request: metres, the bound a way found by
+   * length alone keeps to (`SearchLimits.byLength`); absent, `lengthBound`. With a route in hand,
+   * its own length: `lengthBound` adds the slack lines preferred earn a route that keeps to them
+   * (`slack` in narrows.ts). At a tighter reach (`now.ts`, `tighter`), the trip's reach, so the
+   * way found when none is under the reach is the shortest.
+   */
+  plainBound?: number;
   /** The share of `maxWork` after which the search stops and the plan is refused. */
   searchShare: number;
+  /**
+   * The share of `maxWork` the passes that draw a found route tighter leave for the optional
+   * passes after it, the second look and the shorter route (`Budget` in `stages.ts`).
+   */
+  optionalShare: number;
   /**
    * A*'s heuristic weight (weighted A*), for far fewer squares classified. Unsteered, the
    * search's path costs at most this many times the cheapest before string pulling; a steered
@@ -160,6 +173,7 @@ export const DEFAULT_PLAN: PlanOptions = {
   maxWork: 1_200_000,
   workPerKm: 100_000,
   searchShare: 0.8,
+  optionalShare: 0.15,
   greed: 1.25,
   steerCell: 200,
   steerGreed: 3,

@@ -201,7 +201,10 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
    squares never queried and any other flag, such as a hard rule's, stay closed. String
    pulling straightens such a stretch only within itself. The reply carries `fallback` with the
    reason no route passed, and the risky legs come back `fail`, `marginal` or `unverified` from
-   the route check, marked.
+   the route check, marked. A search cut short by the work limit, or bounded by a route in hand
+   (step 15) and finding none shorter, runs no fallback (decision, 2026-12-07): the first
+   refuses with the limit, the second leaves the route in hand standing (`BOUNDED` in
+   `src/plan/search.ts`).
 9. **Diagonal channels.** Squares that meet only at a corner are joined through that corner: a
    path through it lies in the two squares, so its corridor stays in their checked footprints.
 10. **Bounded work.** The search and string pulling count underkeel work units and stop at a
@@ -210,13 +213,25 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
 11. **Boxes the API takes.** A box's longitude span widens away from the frame's origin latitude,
     so each box is measured at its own latitude and split while it, with its buffer, is over
     the API's box limit (`MAX_BOX_KM2` in `src/search/quadtree.ts`), so no query is refused. A
-    region across the 180° meridian or over a pole is refused.
+    region across the 180° meridian or over a pole is refused. A request whose ends lie more than
+    180° of longitude apart is refused with that reason, and the regions a trip's index is
+    prepared for are clipped at ±180° (2026-12-07): one within a few kilometres of the meridian
+    was refused 400 with underkeel's own region message. The search's square is not clipped: a
+    search region that reaches the meridian is still refused, as above.
 12. **Harbour stage.** A guest harbour, a river berth or a marina is often narrower than the
     request's corridor, so the search cannot join that end. It then names the free water near the
     end (`harbourMetres`), and a harbour stage plans the end out to it at the narrow harbour
     corridor (`harbourXte`), in a session of its own. Handovers about as near as the nearest are
     tried most-on-the-way first, so the route does not double back from the nearest free water
-    (`src/plan/handover.ts`). The main search then runs between the handover points, and every
+    (`src/plan/handover.ts`). With `fallback`, every handover is tried strictly before any is
+    tried with the fallback (decision, 2026-12-07): one at a time, a fallback way across a bar to
+    the nearest handover stood where the next was reached round the bar's end and passed. When
+    no handover is reached, not for want of work, a request with `fallback` gets the whole trip
+    at the request's corridor, no harbour stage, on the work left; a harbour stage that reached
+    its work limit refuses the plan with it, as every search does (invariant 5). The review
+    proposed the whole trip at the harbour corridor the first search used; on the Miami Beach
+    Marina trial its fallback search queried every 10 m square of the region, 35 M work against
+    6 M, so it stays at the request's corridor (2026-12-07). The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from
@@ -230,7 +245,9 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     the one part beside the handover was not enough: from Parainen to Stenskär a narrows part
     12 m long lay there, the route ran 350 m past the harbour's way in and back, and the trip
     was 18 940 m where it is 18 019 m eased across parts. A fallback's harbour part is drawn at the fallback's own price, no
-    leg into worse water than it replaced. Parainen's marina to Pargas Port: 15 872 m where it
+    leg into worse water than it replaced. A harbour part that takes over legs of a fallback part
+    is marked as the fallback's itself and drawn at its price (2026-12-07): unmarked, a failing
+    leg it took over was held to the strict rule and refused the plan the fallback was asked for. Parainen's marina to Pargas Port: 15 872 m where it
     was 16 094 m, the turn at the joint 27° where it was 90°. Invariants: the new legs are
     checked at the harbour corridor and proved there by the route check (1).
 13. **Berth legs.** Alongside a quay, even the harbour corridor touches the quay. The harbour
@@ -326,10 +343,53 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     It runs first, in the search's session at the harbour corridor, pulled and its corners cut
     (step 4), and the search then looks only for a way that could stand against it: A* queues
     no square whose length along its cheapest way in and straight line on to the goal reach the
-    lines' way's length (`SearchLimits.bound`; the order stays by cost). The shorter stands; with
+    lines' way's length (`SearchLimits.bound`; the order stays by cost). A square keeps only its
+    cheapest arrival, so under weights, a step or a weighted heuristic a dearer, shorter arrival
+    was dropped and a way under the bound missed (a door 26 squares long behind a dear zone, under
+    a bound of 52). When the bound refused an arrival and no path was found, A* runs once more by
+    length alone (weight 1 on every square the first pass may enter, no step, greed 1), where the
+    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). That
+    pass keeps to the lines' way's own length, not the bound with the slack below
+    (`SearchLimits.byLength`, `PlanOptions.plainBound`; between harbour stages, the lines' way's
+    length less the harbour parts'): the slack is the price a way kept to lines earns, and a way
+    found by length alone, without the mode's preference, narrow-water or risk costs, has not
+    earned it, so with preference lines it took the lines' way's place with an off-line way up to
+    10 % longer (decision, 2026-12-08). Of re-searching with the mode's costs bounded to the
+    length pass's way, or `shorter()` comparing by the mode's price: the first runs a third
+    search, and the second needs a price the parts do not carry; a way strictly shorter than the
+    lines' way stands under the plan's rule in every mode. The
+    shorter stands; with
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no
-    strict route or only a fallback. An end is joined to the lines' points within 2 km
+    strict route or only a fallback. An end, and a dead end bridged across a gap (§4.4), is joined
+    to the four nearest legs; where the graphs so joined give no way, without crossings and then
+    with them, also to the nearest point of each further line within reach, four lines in all, no
+    point twice (decision, 2026-12-07; `LINE_GRAPHS`): the four nearest legs fell on one line
+    with points 30 m apart, and a wall between the start and that line hid the line beyond it
+    that the way passed along. Decided (2026-12-08): joined to each line from the first, the
+    graph gave Parainen–Nauvo another way along the lines, 12 m longer as found and 161 m longer
+    drawn (13.005 nm against 12.918 nm): the shortest way along the lines is not always the
+    shortest drawn, so a way 0.7.0's graphs give stands as it was, as for crossings. A
+    way's every failing leg is closed each round, until a way passes, none is left or the work is
+    spent; closing the first failing leg a round, 40 rounds at most, found none beside a line that
+    passed whole once the other failed on more than 40 legs. A route the stage's way became
+    credits the FTIA's lines it keeps to (§5 `attributions`) without `preferLines`. A search stuck
+    only at an end (step 12) keeps its refusal
+    beside the lines' way: the harbour stages run, the main search between their handovers bounded
+    by the lines' way, and the harbour's way stands only when every part passes and it is no
+    longer than the lines' way times its slack; else, and when a harbour stage refuses, the lines'
+    way (decision, 2026-12-07). A stage cut short by the work limit, a harbour stage or the
+    search between the handovers, refuses the plan with it instead (invariant 5; decision,
+    2026-12-08, `linesInPlace`): the lines' way stood in its place. Every bound on the route, the lines' way's and a tighter
+    reach's (§4.3 R3d), bounds the whole route: the search between the handovers keeps to it less
+    the harbour parts' length, by its mode's costs and by length alone alike (`innerBounds`,
+    decision, 2026-12-08). It kept to the whole bound, so a way between that fit only alone was
+    taken where a shorter one with the harbour parts fit the reach. The search between, stuck at
+    a handover with the lines' way in hand, takes that way between, joined to the harbour parts
+    and eased at the handovers as its own route is, and proved with the rest (decision,
+    2026-12-08): its refusal dropped the way, and the plan was refused. Taking the lines' way at once had a trip that started within 2 km
+    of a line reach a quay up an inlet by one straight leg off the lines, never compared with the
+    harbour stage's way. An end is joined to the lines' points within 2 km
     (`LINE_REACH`), each joining leg checked. Lines join where they share a point, where a point
     of one lies within 5 m of a leg of the other (a T), and, where the lines give no way
     otherwise, where two legs cross at no point of either (an X), as a boat turns from one
@@ -431,10 +491,28 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     costs less at the search's own price (the reach, the detour ratio and the splice rule are in
     `src/plan/second-look.ts`). That trip: 17 190 m where it was 18 939 m. It is not a search for
     the shortest route: a detour away from both ends is not looked at again. Each look draws on
-    the plan's one budget, counted whether its way is taken or not; a look that reaches the work
-    limit refuses the plan with it, as the taut stage's does (step 4). Invariants: the route is
-    proved as every route is (1); a stretch only a fallback finds never replaces one that passes
-    (2); a look out of work answers with the reason, never the route it set out to improve (5).
+    the plan's one budget, counted whether its way is taken or not.
+
+    Decided, 2026-12-07 (this reverses "a look out of work answers with the reason, never the
+    route it set out to improve"): a plan's work is one `Budget` (`src/plan/stages.ts`), handed
+    down the stages. The searches may spend all of `maxWork` and refuse at it (invariant 5); the
+    passes that draw a found route tighter (step 4's taut string, the joints, the narrows'
+    straightening) stop `optionalShare` (15 %) of it short, which the optional passes after the
+    route is found keep: the second look and the shorter route (§4.4). An optional pass never
+    refuses: a look that runs out of work, or finds no way, is dropped and the route stands,
+    proved as every route is. On the review's 9 km trip with an islet and a wall the drawing took
+    half the work left several times over, and the look then refused every budget from 0.9 M to
+    2.0 M work where the route without it was found from 0.9 M. A look from a point that is the
+    trip's other end is not run: it would plan the whole trip again on less work. A look whose way
+    starts at the cut in a harbour part is dropped: its berth leg would lie mid-route. Every part
+    at the harbour corridor is priced alike, harbour parts as narrows, their berth legs at their
+    length. A route searched with `riskWeight` or `preferLines` is not looked at: its parts carry
+    length and narrow water, not the risk or line price both ways were searched by, so a look
+    compared them on terms neither was found by. After a splice the route is drawn tight across
+    the cut where the parts there are of one kind and corridor (`easedAcross`, `joint.ts`), as at
+    a handover. Invariants: the route is proved as every route is (1); a stretch only a fallback
+    finds never replaces one that passes (2); a search out of work still refuses the plan, only
+    the optional look is dropped (5).
 
 ### 4.2 R2: planning beyond the chart box
 
@@ -476,6 +554,12 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
      region holds it, one in progress or a new one, never the held index or a corridor, and
      planned on only when it covers ground the last index did not. A 413 for a larger region
      leaves the smaller region's answer standing; a build still running answers 503 (below).
+     Decided, 2026-12-07: any other failure of a larger region's build (a download that fails
+     offline) leaves a route already proved on the smaller index standing too, with
+     `region: { widened: false, reason }` naming the failure, which the panel says. A 503
+     replaced a route whose legs had passed; the route offered is proved (invariant 1) and the
+     failure is said (5), though a shorter way past the smaller index was not looked for. A
+     refusal on the smaller index is still the failure's answer.
 
   Underkeel answers each `prepare` with the chart box when it covers the region, the whole index
   when there is no box, or a planning box built for it. The search and the proof run on that
@@ -485,12 +569,22 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   any way leaving it.
 
 - A build can take minutes on a Pi. `/plan` waits 20 s for it, then answers 503 with
-  `preparing: true` and `Retry-After: 3` while the build runs on until the plugin stops. The
+  `preparing: true` and `Retry-After: 3` while the build runs on past the request. The
   panel plans again while the build continues, then asks to plan again later if it is still
   unfinished; it writes the plan only into a route unchanged since it was read. A trip whose
   least region lies inside a build's region waits for that build; others start their own, and
   every build is kept until it settles. A build a 413 turned to its own trip's least region is
-  no longer shared past it: a trip it no longer holds asks for its own.
+  no longer shared past it: a trip it no longer holds asks for its own. A trip whose own build
+  runs joins it when asked again, not the index held it was planned on: each retry planned the
+  whole trip on that index again before waiting. Two builds run at most (`MAX_BUILDS`, decided
+  2026-12-07): a trip that needs a third is answered 503 with `Retry-After: 30` and no
+  `preparing`, building nothing. Each build ran until the plugin stopped, whoever asked, and
+  unbounded, `/plan` requests for distinct trips queued a build each, every one releasing the box
+  a plan was using. Decided (2026-12-07): a build no request has waited on or asked for in 90 s
+  (`IDLE_BUILD_MS`) is aborted, as the plugin stopping aborts every build; it held back every
+  build after it. The panel asks again every 23 s or less while it plans; a build given up on
+  starts again at the next request, and one a `/prepare` at a pick asked for is lost when no plan
+  follows within 90 s.
 - A trip `plan()` refuses (over `maxDistance`, or start and destination the same point) builds
   nothing; a region larger than underkeel builds on the machine, even the least, is 413 with its
   reason. How large that is is underkeel's policy.
@@ -498,7 +592,9 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
 - A trip too long for even its least region is planned in a corridor (`src/plan/corridor.ts`,
   which holds its values), when underkeel serves `survey` and `corridor` (its plan §4.11). The
   planner asks for the depth survey of a region around the trip. On it, A\* finds the cheapest
-  coarse route over cells that take the draft (the request's, else `COARSE_DRAFT`), each end
+  coarse route over cells that take the draft (the request's, else the vessel's the sessions
+  take, else `COARSE_DRAFT`; the vessel's before 2 m since 2026-12-07: a 0.9 m boat's corridor
+  kept out of water 0.9–2 m deep that its sessions pass), each end
   joined to the nearest such cell. A cell whose least charted bound does not take the draft
   costs more, so the route keeps to water deep enough all over where it can: such a cell may
   hold a shoal or an island the cells blur, and on Turku to Utö a route through them missed the
@@ -557,6 +653,22 @@ windows, at the lowest water in each.
    and the gated legs); else the refusal carries `gate.reason`, why no departure qualified: legs
    no state of the water level passes, or gated legs whose windows each pass but at no common
    departure.
+6. Decided (2026-12-07): when the timing finds no departure for the candidate (not when it
+   stopped for its work limit or an error), the plan runs once more without `latestDeparture`,
+   on the work left, as R3d plans it, and its route is offered with `gate.waitMinutes: 0` when it
+   passes as planned. The candidate is the fallback's route when the search over the whole
+   horizon found none, and the fallback crosses the shortest failing stretch, which may be a
+   shoal no water level opens rather than the bar open at the boat's own timing: a request that
+   allowed a 6 h wait was refused where the same request leaving now was offered a route.
+   Leaving now is the earliest departure the gate looks for. A `latestDeparture` equal to
+   `departure` waits for nothing and is planned as R3d plans a request without one. The plan
+   leaving now cut short by the work limit, or left unrun for want of work, answers the work
+   limit, and one the planning API fails its error, never the first plan's route (invariant 5;
+   CodeRabbit on PR #48: a fallback route was offered in its place).
+7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
+   answers with that limit in `gate.reason`, and one the planning API fails answers with its
+   error; timing that does not finish answers with its reason alone, never a route, as waiting
+   en route does (R3b). The reply said "close every way" with no `gate` before.
 
 The work of step 3 draws on what the search left of `maxWork`.
 
@@ -566,7 +678,9 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
 
 - **Where it may wait:** at points along the candidate route, outside its berth legs, where the
   planning API finds water with room to swing at anchor `ok` (verified and passing) at the
-  lowest water of the whole horizon, so any wait there is safe. Flags the request accepts for its
+  lowest water of the whole horizon, so any wait there is safe. The places and the detours to
+  them are judged at the request's corridor, the one its route parts are proved at (2026-12-07;
+  before, at the provider's default). Flags the request accepts for its
   legs never make a waiting place: a wait is in verified water or not at all. The spacing of the
   points tried and the room to swing are plan options (`waitSpacing`, `waitSwing` in
   `src/plan/options.ts`).
@@ -608,7 +722,10 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   the start to it takes, and no later than the latest departure plus the reach less the straight
   line from the point to the destination. String pulling only shortens a route, so every point of
   the pulled route keeps to the same bounds. A square or leg is asked about that window alone,
-  widened for a boat somewhat faster or slower (`timingSlack`), within the session's.
+  widened for a boat somewhat faster or slower (`timingSlack`), within the session's. Where that
+  clamp leaves no window (a short trip at a low speed, a box reached only after the session's
+  window ends), the session's whole window is asked: a reversed one, which signalk-underkeel
+  refuses, was asked (2026-12-07).
 - The window lies within the trip's, so the water there is never lower: a square the trip-wide
   question passed passes, and a bar the tide covers while the boat crosses it passes too, though
   it dries later in the window.
@@ -616,19 +733,51 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   keeps to its timing (`timing.holds: "trip"`). When it finds none, not for want of work, and some
   water it met could pass at another time, it runs again at a shorter reach near the straight
   distance. A route found there is kept only when it fits that reach, for which its windows hold;
-  else the search runs once more at a reach from that route's length, at most the verdict
-  window's (`timing.holds: "now"`: plan again before leaving later).
+  else the search runs again at that route's length, until a route fits its reach, the reach is
+  the verdict window's, or the work is spent (`timing.holds: "now"`: plan again before leaving
+  later). Decided (2026-12-07): the ladder of reaches has no count. It stopped after two reaches
+  and answered with the first search's refusal: on the review's two-gap chart the higher water
+  was refused "land, shoals or obstacles close every way" where 1 m less water was offered a
+  route (`__tests__/plan/now-monotonic.test.ts`). A wider reach only closes water, so no route
+  between a reach and the length of the shortest route that passes there fits; stepping to that
+  length never steps past the least reach at which one does. Decided (2026-12-08): the step is
+  that shortest route's length, not the length of the route found first. Under narrow water,
+  lines, a risk cost or weighted A* the search's first route can be longer than a shorter one
+  that passes, and stepping to it stepped past the reach that one fits: on a wall with two tidal
+  gaps and a risk cost on the short way, the ladder stepped to the long way's length, where both
+  had dried, and refused a plan that less water at the long way's gap was offered. So a reach
+  whose route is longer than it is asked once more, bounded by the reach: at the mode's costs a
+  route under it, which fits; else, the bound having refused every such way, A* orders by length
+  alone up to the trip's reach (`plainBound`), and its route is the shortest that passes there.
+  That is one more search on each reach that does not fit, not a ladder of fine steps, and a
+  reach whose first route fits is answered as before. It is exact in the search's own measure of
+  length, along its squares; a route is measured as drawn, which is no longer, and where the
+  harbour stages or the lines' way supply the route, it is the shortest among the ways they
+  offer.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).
 - The later searches ask again only about water: a verdict no water level changes (passing water,
   land, no chart, a closed area) is the first search's, since water that passes over a window
   passes over any part of it.
+- Decided (2026-12-07): one request asks each question once. Every search of a request records
+  each box and leg verdict with the window it asked at, and every later search of the request,
+  its own later stages included, answers from it: at the same window (same corridor, same
+  timing) any verdict, the same one signalk-underkeel would give; at a window within it, only a
+  verdict no water level changes (`reusable` in `src/plan/timing.ts`). The gate's fallback
+  search asks the first search's windows, and its plan leaving now (R3a step 6) windows within
+  them. Before, the fallback search asked the first search's questions again, a harbour stage's
+  fallback pass its strict pass's squares, and the plan leaving now every question again: with
+  step 6 added, the Miami Meloy Channel trial took 6.32 M work against its 4 M budget (3.31 M in
+  0.7.0, without step 6) and now takes 3.84 M. A
+  verdict reused across reaches is now checked against the window it was met at: before, a box
+  past a tighter reach was answered with the wider reach's verdict over a shorter window.
 - Monotonic: each window depends on the geometry and timing alone, never on the water, so more
   water passes every square at least as well, and a tighter reach gives windows within a wider
   one's. Refused at the tightest, no route is passable now.
 - The proof stays the authority: every offered leg is the route check's at its own arrival
-  (invariant 1). A request with `latestDeparture` is timed by the gate (R3a) instead.
+  (invariant 1). A request with `latestDeparture` after its `departure` is timed by the gate
+  (R3a) instead.
 
 Waiting farther off the route than a detour is not planned: the plan is the route passable now,
 or a wait the request asks for.
@@ -674,6 +823,12 @@ or a wait the request asks for.
   derived fairway lines: Parainen–Nauvo passes round the south, 18.22 nm; the shorter route
   past Sattmark is 13.6 nm, 29 legs, one of them 98 m across Parainen harbour, charted only as a
   0–3 m depth area between two swept parts of the Haverö–Högen fairway.
+  The way joins lines where they cross at no point of either only where they give no way
+  otherwise, as the fairway stage does (§4.1 step 15; decision, 2026-12-07): 0.7.0 joined them
+  there always, by `lineGraph`'s default, and a marked way could turn at a crossing where the
+  lines gave a way before. It is an optional pass (§4.1 step 18, 2026-12-07): it runs on the work the plan left, none when
+  the plan spent it all, and its work counts in the reply's `work`. Before, it ran on a second
+  full `maxWork` the reply did not count.
 - **Air draft** from the request's `airHeight`, else signalk-underkeel's vessel (its Air height
   setting or `design.airHeight`): blocked under a bridge or an overhead cable or pipe whose
   clearance minus the water level rise above its datum is below air height plus
@@ -789,7 +944,13 @@ or a wait the request asks for.
   from the host), the legs from the point before it to it and from it to the point after are
   planned again, each as a plan of its own, and spliced in; the dragged point stays where it was
   left. Each leg is checked at the time the boat sails it, without waiting for the tide: the leg
-  after the point from the first one's `arrival`. A leg that cannot be planned so, needing a wait
+  before the point from when the boat reaches its first point under the written plan's timing
+  (its departure, the gate's when it waits, or now when that has passed, its speed and its waits
+  on the way: `reachedAt` in `public/planner-shared.js`; 2026-12-07, it was checked leaving now),
+  the leg after the point from the first one's `arrival`. A later planning aborts the earlier
+  one's requests, which ran on the server to their end, and its retries while an index builds
+  stop and show nothing; a host or planner that does not answer leaves the drag with that
+  reason, never "Planning…". A leg that cannot be planned so, needing a wait
   among other reasons, leaves the drag as it is, with the reason, and a route changed again
   meanwhile is not written. The panel notes the whole route is then to be planned
   again for its check.
@@ -887,6 +1048,8 @@ Reply 200:
     ]
   },
   "berths": [{ "end": "start", "leg": 0, "length": 12 }],
+  // When a larger region's index failed to build after this route was proved (§4.2):
+  "region": { "widened": false, "reason": "planning box build failed: …" },
   "direct": { "status": "fail", "worst": [22.21, 60.24] }, // the straight line's check
   // With alternatives: which was offered, and each with its length and risk or its reason.
   "chosen": "shortest",
@@ -921,6 +1084,8 @@ Reply 200:
 }
 ```
 
+Reply 415 for a body not sent as `application/json` (decided 2026-12-07: a web page can send
+any other type across sites with no CORS preflight), 400 for one that is not JSON or not a plan.
 Reply 422 when no route exists, with `reason` and, when the search met water the check cannot
 verify, `unverifiedSquares`: how many one-unit squares it was. Reply 503 when the planning API
 is missing or the index is not ready, and with `preparing: true` and `Retry-After` while

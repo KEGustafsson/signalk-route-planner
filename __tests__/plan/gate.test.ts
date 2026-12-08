@@ -243,3 +243,58 @@ describe("the departure gate's legs", () => {
     expect({ ok: t.ok, calls: calls.n }).toEqual({ ok: false, calls: 0 });
   });
 });
+
+describe("a request that may wait is offered what the same request leaving now is", () => {
+  const MIN = 60_000;
+  /** A wall at x = 2500 with a bar open for the first 40 minutes and a shoal no tide opens. */
+  function twoGaps(): Chart {
+    const wall = Array.from({ length: 81 }, (_, i) => ({
+      x: 2500,
+      y: -8000 + i * 200,
+      r: 110
+    })).filter((c) => Math.abs(c.y - 1500) > 300 && Math.abs(c.y - 2700) > 100);
+    return {
+      obstacles: wall,
+      tidal: [
+        { x: 2500, y: 1500, r: 450, needs: 1 },
+        { x: 2500, y: 2700, r: 130, needs: 99 }
+      ],
+      tide: (t) => (t < NOW + 40 * MIN ? 1.2 : 0)
+    };
+  }
+  const run = (extra: object) =>
+    plan(
+      syntheticApi(twoGaps()),
+      { from: at(0, 0), to: at(5000, 0), departure: NOW, narrows: false, speed: 3, ...extra },
+      NEVER,
+      NOW
+    );
+
+  test("leaving now, the bar open at the boat's timing passes", async () => {
+    const r = await run({});
+    expect(r.status).toBe(200);
+    expect((r.body as Body).timing?.holds).toBe("now");
+  });
+
+  test("allowed to wait, the gate's route (the fallback's, over the shoal) finds no departure: the route leaving now is offered", async () => {
+    const r = await run({ latestDeparture: NOW + 6 * HOUR });
+    const body = r.body as Body;
+    expect(r.status).toBe(200);
+    expect(body.fallback).toBeUndefined();
+    expect(body.check.legs.every((l) => l.status === "ok")).toBe(true);
+    expect(body.gate).toMatchObject({ requested: body.timing?.departure, waitMinutes: 0 });
+  });
+
+  test("allowed to wait on the way too, the same", async () => {
+    const r = await run({ latestDeparture: NOW + 6 * HOUR, waitEnRoute: true });
+    expect(r.status).toBe(200);
+    expect((r.body as Body).gate?.waitMinutes).toBe(0);
+  });
+
+  test("a latest departure at the departure waits for nothing: as leaving now, with no gate", async () => {
+    const r = await run({ latestDeparture: NOW });
+    expect(r.status).toBe(200);
+    expect((r.body as Body).gate).toBeUndefined();
+    expect((r.body as Body).timing?.holds).toBe("now");
+  });
+});

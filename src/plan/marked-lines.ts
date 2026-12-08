@@ -3,7 +3,8 @@ import { haversine } from "../foundation/geo";
 import type { Session } from "../oracle/contract";
 import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
-import { lineGraph, shortest } from "./fairway";
+import type { Graph } from "./fairway";
+import { LINE_GRAPHS, lineGraph, shortest } from "./fairway";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
 
@@ -114,11 +115,27 @@ export function markedFairway(
     exhausted: () => boolean;
   }
 ): MarkedWay | undefined {
-  const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge);
-  if (!g) {
-    return undefined;
+  // Each graph of the lines in turn, as the fairway stage asks (`LINE_GRAPHS`, plan §4.4).
+  for (const how of LINE_GRAPHS) {
+    const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge, how);
+    if (!g) {
+      return undefined;
+    }
+    const way = markedOn(session, g, [g.node(a), g.node(b)], c);
+    if (way || c.exhausted()) {
+      return way;
+    }
   }
-  const [from, to] = [g.node(a), g.node(b)];
+  return undefined;
+}
+
+/** `markedFairway` on one graph of the lines, between its nodes `from` and `to`. */
+function markedOn(
+  session: Session,
+  g: Graph,
+  [from, to]: [number, number],
+  c: Parameters<typeof markedFairway>[2]
+): MarkedWay | undefined {
   const strict = strictMode(c.rule);
   /** Each checked leg's factor: 1 passing, 1 + weight failing but crossable, else Infinity. */
   const priced = new Map<string, number>();

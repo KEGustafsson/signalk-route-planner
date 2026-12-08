@@ -141,7 +141,8 @@ fairway there. A request with `narrows: false` turns this off.
 
 ## REST API
 
-Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users.
+Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users. `POST` bodies are
+JSON sent as `application/json`; any other type is answered 415.
 
 | Route           | Answer                                                                                        |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -183,7 +184,11 @@ While signalk-underkeel builds the chart index for a trip's region, `/plan` answ
 starts that build without planning and answers at once (`state`: `ready`, `preparing`, or `none`
 for a trip no index is built ahead for, as while another trip's is built); the panel asks it when you pick a route or a start, so
 the index is built while you choose the route's options. A region too large to build on the
-machine is 413 with underkeel's reason.
+machine is 413 with underkeel's reason. Two indexes are built at most at once: a trip that needs
+a third is answered 503 with `Retry-After` and no `preparing`. A build no request has waited on
+or asked for in 90 s is stopped, and starts again when the trip is asked for. When a route is
+planned on the index at hand and building a larger region's fails, the route is offered with
+`region: { widened: false, reason }`.
 
 A fairway narrower than the search can resolve is followed along its charted navigation line.
 Under a bridge, where the fairway's swept areas leave a gap, a leg on the line is held to the
@@ -197,7 +202,8 @@ crossed too), such as a harbour passage charted only as 0–3 m
 between two swept parts of a fairway: the reply lists it as `shorter` (its route, `length`,
 `saves`, `failing` metres and legs, the failing ones `fail`) when it saves at least 1 km and 10 %
 and fails over at most 300 m of water the fallback may cross. The panel offers it with a button
-and writes it only when you pick it. It is never the plan's route.
+and writes it only when you pick it. It is never the plan's route. It is looked for on the work
+the plan left, and its work counts in the reply's `work`.
 
 `narrows: false` keeps every leg but a harbour stage's to the request's corridor; by default a
 passage narrower than it is planned at the harbour corridor (above), in parts the reply marks

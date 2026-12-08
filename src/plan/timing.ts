@@ -62,10 +62,17 @@ export function arrivalWindow(t: Timing, sw: LonLat, ne: LonLat, margin: number)
     // No route within the reach passes here: the trip's own question, as before.
     return t.whole;
   }
-  return {
+  const w = {
     start: Math.max(t.whole.start, Math.floor(start / MINUTE) * MINUTE),
     end: Math.min(t.whole.end, Math.ceil(end / MINUTE) * MINUTE)
   };
+  // Clamped to the session's window, a box the boat reaches only after it ends (a short trip at
+  // a low speed) gave a reversed window, which signalk-underkeel refuses (2026-12-07): the
+  // session's whole window, as for a box beyond the reach.
+  if (!(Number.isFinite(w.start) && Number.isFinite(w.end) && w.start <= w.end)) {
+    return t.whole;
+  }
+  return w;
 }
 
 const boundsOf = (a: LonLat, b: LonLat): [LonLat, LonLat] => [
@@ -84,22 +91,37 @@ export const waterBound = (v: Verdict): boolean =>
 
 /**
  * What timed sessions met: how many verdicts another time's water could change, and each
- * question's verdict by the question (a box or a leg, the corridor's half-width and its two
- * points). A later, tighter search reuses the verdicts no water changes: water that passed over
- * a window passes over any part of it, and land stays land.
+ * question's verdict and the window it was asked at, by the question (a box or a leg, the
+ * corridor's half-width and its two points). A later search of the same request answers from it
+ * (`reusable`): its sessions differ only in their corridor, which the key holds, and their whole
+ * window, which reaches a verdict only as the window it was asked at.
  */
 export interface Met {
   waterBound: number;
-  known: TupleMap<Verdict>;
+  known: TupleMap<Asked>;
+}
+
+interface Asked {
+  v: Verdict;
+  w: Window;
 }
 
 export const newMet = (): Met => ({ waterBound: 0, known: new TupleMap(6) });
+
+/**
+ * Whether a verdict met at `a.w` answers the same question at `w`: at the same window it is the
+ * same verdict; within it, a verdict no water changes holds (water that passed over a window
+ * passes over any part of it, and land stays land).
+ */
+export const reusable = (a: Asked, w: Window): boolean =>
+  (a.w.start === w.start && a.w.end === w.end) ||
+  (a.w.start <= w.start && w.end <= a.w.end && !waterBound(a.v));
 
 const BOX = 0;
 const LEG = 1;
 
 /** The question's key, set in `known`. */
-function ask(known: TupleMap<Verdict>, kind: number, r: number, a: LonLat, b: LonLat): void {
+function ask(known: TupleMap<Asked>, kind: number, r: number, a: LonLat, b: LonLat): void {
   const key = known.key;
   key[0] = kind;
   key[1] = r;
@@ -111,41 +133,53 @@ function ask(known: TupleMap<Verdict>, kind: number, r: number, a: LonLat, b: Lo
 
 /**
  * `s` asking each box and leg it is not given a window for at its arrival window under `t`,
- * recording in `met` what it was told, and answering from `reuse` a question it already holds
- * a verdict for that no water changes.
+ * recording in `met` what it was told or reused, and answering from `reuse` a question one of
+ * them holds a `reusable` verdict for.
  */
-export function timedSession(s: Session, t: Timing, met?: Met, reuse?: Met): Session {
+export function timedSession(
+  s: Session,
+  t: Timing,
+  met?: Met,
+  reuse: readonly Met[] = []
+): Session {
   const r = s.halfWidth;
-  /** The verdict `reuse` holds for the question, when no water changes it. */
-  const held = (kind: number, a: LonLat, b: LonLat): Verdict | undefined => {
-    if (!reuse) {
-      return undefined;
+  const asked = (kind: number, a: LonLat, b: LonLat, w: Window, fresh: () => Verdict): Verdict => {
+    let v: Verdict | undefined;
+    for (const m of reuse) {
+      ask(m.known, kind, r, a, b);
+      const held = m.known.get();
+      if (held && reusable(held, w)) {
+        v = held.v;
+        break;
+      }
     }
-    ask(reuse.known, kind, r, a, b);
-    const v = reuse.known.get();
-    return v && !waterBound(v) ? v : undefined;
-  };
-  const told = (kind: number, a: LonLat, b: LonLat, v: Verdict): Verdict => {
+    v ??= fresh();
     if (met) {
       ask(met.known, kind, r, a, b);
-      met.known.set(v);
+      met.known.set({ v, w });
       if (waterBound(v)) {
         met.waterBound++;
       }
     }
     return v;
   };
+  const legWindow = (a: LonLat, b: LonLat): Window => arrivalWindow(t, ...boundsOf(a, b), r);
   return {
     halfWidth: r,
-    box: (sw, ne, window) =>
-      window
-        ? s.box(sw, ne, window)
-        : (held(BOX, sw, ne) ?? told(BOX, sw, ne, s.box(sw, ne, arrivalWindow(t, sw, ne, r)))),
-    segment: (a, b, window) =>
-      window
-        ? s.segment(a, b, window)
-        : (held(LEG, a, b) ??
-          told(LEG, a, b, s.segment(a, b, arrivalWindow(t, ...boundsOf(a, b), r)))),
+    box: (sw, ne, window) => {
+      if (window) {
+        return s.box(sw, ne, window);
+      }
+      const w = arrivalWindow(t, sw, ne, r);
+      return asked(BOX, sw, ne, w, () => s.box(sw, ne, w));
+    },
+    segment: (a, b, window) => {
+      if (window) {
+        return s.segment(a, b, window);
+      }
+      const w = legWindow(a, b);
+      return asked(LEG, a, b, w, () => s.segment(a, b, w));
+    },
     ...(s.objects && { objects: s.objects.bind(s) }),
     // The raster is the session's own, over its whole window: a cell that passes there passes
     // over any arrival window within it.
@@ -161,7 +195,7 @@ export function timedApi(
   api: PlanningApiV1,
   t: Omit<Timing, "whole">,
   met?: Met,
-  reuse?: Met
+  reuse: readonly Met[] = []
 ): PlanningApiV1 {
   return {
     version: 1,

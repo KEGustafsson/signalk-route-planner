@@ -1,6 +1,6 @@
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
-import { eased, JOINT_REACH } from "../../src/plan/joint";
+import { eased, easedAcross, JOINT_REACH } from "../../src/plan/joint";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { joined, same } from "../../src/plan/proof";
 import type { Part, Stage } from "../../src/plan/stages";
@@ -207,5 +207,30 @@ describe("a harbour part's joint with the route", () => {
     expect(parts[0]?.coordinates[0]).toEqual(at(0, 0));
     expect(parts[2]?.coordinates[(parts[2]?.coordinates.length ?? 1) - 1]).toEqual(at(3300, 0));
     expect(lengthOf(joined(parts))).toBeLessThan(lengthOf(joined([s0, mid, e0])) - 100);
+  });
+});
+
+describe("the joint a second look spliced in (`easedAcross`)", () => {
+  // Two route parts at one corridor meet at (1000, 400), a turn placed for the old way round.
+  const head: Part = { kind: "route", xteLimit: 30, coordinates: [at(0, 0), at(1000, 400)] };
+  const tail: Part = { kind: "route", xteLimit: 30, coordinates: [at(1000, 400), at(2000, 0)] };
+
+  test("in open water the turn at the splice is drawn out, the parts one", async () => {
+    const st = stage({ obstacles: [] });
+    const r = await easedAcross(st, [head, tail], at(1000, 400), 1_000_000);
+    const parts = r.ok ? r.value.parts : [];
+    expect(parts).toHaveLength(1);
+    const c = joined(parts);
+    expect(lengthOf(c)).toBeLessThan(lengthOf(joined([head, tail])) - 100);
+    expect(same(c[0] as LonLat, at(0, 0)) && same(c[c.length - 1] as LonLat, at(2000, 0))).toBe(
+      true
+    );
+  });
+
+  test("parts of different corridors stay as they are", async () => {
+    const st = stage({ obstacles: [] });
+    const narrows: Part = { ...tail, kind: "narrows", xteLimit: 0 };
+    const r = await easedAcross(st, [head, narrows], at(1000, 400), 1_000_000);
+    expect(r.ok && r.value).toEqual({ parts: [head, narrows], work: 0 });
   });
 });

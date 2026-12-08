@@ -32,6 +32,20 @@ let written;
  * still the latest, so a slow one never undoes what a later one did.
  */
 let latestOp = 0;
+/** The latest planning's abort: a later one aborts its requests (`nextOp`). */
+let latestAbort = new AbortController();
+/** The plan of a whole route running, its op; 0 for none. The Plan button stays off meanwhile. */
+let planning = 0;
+
+/**
+ * The next planning's number and the signal its requests take. The one before is aborted: its
+ * requests stop on the server too, which ran each superseded plan to its end (2026-12-07).
+ */
+function nextOp() {
+  latestAbort.abort();
+  latestAbort = new AbortController();
+  return { op: ++latestOp, signal: latestAbort.signal };
+}
 /** The writes to the route: what the panel shows is the last written route's. */
 const routeWrites = P.writes();
 
@@ -62,7 +76,10 @@ async function listRoutes() {
   if (routes.some((r) => r.routeId === keep)) {
     select.value = keep;
   }
-  button.disabled = routes.length === 0;
+  // A plan running keeps the button off: a route shown or hidden meanwhile must not turn it on.
+  if (!planning) {
+    button.disabled = routes.length === 0;
+  }
   if (routes.length === 0) {
     show("muted", "Draw a route from where you are to where you want to go, then plan it here.");
   }
@@ -125,8 +142,12 @@ function requestFor(ends, params, fallback = false) {
   };
 }
 
-/** POST /plan, asked again while signalk-underkeel builds the trip's chart index. */
-async function planRequest(request) {
+/**
+ * POST /plan for the planning `op`, asked again while signalk-underkeel builds the trip's chart
+ * index. Once a later planning took over it stops, its request aborted by `signal`, and shows
+ * nothing: its "building" line wrote over the later plan's result.
+ */
+async function planRequest(request, op, signal) {
   let res;
   let body;
   for (let attempt = 0; ; attempt++) {
@@ -134,24 +155,29 @@ async function planRequest(request) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request),
+      signal
     });
     body = await res.json().catch(() => ({}));
     const wait = P.preparingWait(res.status, body, res.headers.get("Retry-After"));
-    if (wait === null || attempt >= P.MAX_PREPARING) {
+    if (wait === null || attempt >= P.MAX_PREPARING || op !== latestOp) {
       return { status: res.status, body };
     }
     const s = P.summary(res.status, body);
     show(s.kind, s.text);
     await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+    if (op !== latestOp) {
+      return { status: res.status, body };
+    }
   }
 }
 
 /**
  * Writes `coordinates` into the route, unless it changed since `route` was read or a later
  * planning (`op`) took over. The points it wrote when they stand on the chart, else false.
+ * `written` takes the points and the plan's `timing` at once: a drag reads one version of both.
  */
-async function write(routeId, route, coordinates, op) {
+async function write(routeId, route, coordinates, op, timing) {
   // Planning can wait minutes for the chart index: a route edited meanwhile is not overwritten.
   const now = await client.call("route.get", { routeId });
   if (op !== latestOp) {
@@ -163,7 +189,7 @@ async function write(routeId, route, coordinates, op) {
   }
   const points = P.planPoints(coordinates, route.points);
   // Set first: the host's event for this write must not read as a drag of the old points.
-  written = { routeId, points };
+  written = { routeId, points, timing };
   const ticket = routeWrites.take();
   await client.call("route.replace", { routeId, points });
   // Shown unless a later write completed meanwhile; a later write that fails, or a plan that
@@ -228,7 +254,8 @@ async function planSelected(fallback = false) {
   }
   // Reserved before the settings are read: a waypoint dragged meanwhile takes over, as it does
   // during the plan.
-  const op = ++latestOp;
+  const { op, signal } = nextOp();
+  planning = op;
   button.disabled = true;
   try {
     // The route check's settings as they are now: a blank field takes them, and the plan is
@@ -263,7 +290,7 @@ async function planSelected(fallback = false) {
       return;
     }
     const request = requestFor(ends, params, fallback);
-    const { status, body } = await planRequest(request);
+    const { status, body } = await planRequest(request, op, signal);
     if (op !== latestOp) {
       return;
     }
@@ -274,7 +301,9 @@ async function planSelected(fallback = false) {
     }
     const s = P.summary(status, body);
     show(s.kind, s.text);
-    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op));
+    // A drag's legs are checked for when the boat sails them, by this plan's timing.
+    const timing = status === 200 ? P.timingOf(body) : undefined;
+    const wrote = status === 200 && (await write(routeId, route, body.route.coordinates, op, timing));
     if (wrote) {
       showLegs(body.check.legs);
       showCredits(P.credits(body.attributions));
@@ -282,7 +311,7 @@ async function planSelected(fallback = false) {
       // Not after a drag took over while it was written: the offer was for the route before it.
       if (body.shorter && op === latestOp) {
         // The points as the plan wrote them: a route edited since is not overwritten by it.
-        offeredShorter = { routeId, shorter: body.shorter, points: wrote };
+        offeredShorter = { routeId, shorter: body.shorter, points: wrote, timing };
         shorterButton.textContent = P.shorterOffer(body.shorter);
         shorterButton.hidden = false;
       }
@@ -293,7 +322,11 @@ async function planSelected(fallback = false) {
     }
     console.warn("route planner", err);
   } finally {
-    button.disabled = false;
+    // A plan asked after this one keeps the button off until it ends itself.
+    if (planning === op) {
+      planning = 0;
+      button.disabled = select.options.length === 0;
+    }
   }
 }
 
@@ -313,15 +346,22 @@ function showPlannedWith(params, legs) {
  * passed: it asks for a plan of the whole route.
  */
 async function replanDrag(routeId) {
-  if (!written || written.routeId !== routeId) {
+  // One version of the route written: its points and its timing together.
+  const base = written;
+  if (!base || base.routeId !== routeId) {
     return;
   }
+  const timing = base.timing;
   const now = await client.call("route.get", { routeId });
-  const i = P.movedPoint(written.points, now && now.points);
+  // A plan wrote the route meanwhile: this drag's points and timing are another version's.
+  if (written !== base) {
+    return;
+  }
+  const i = P.movedPoint(base.points, now && now.points);
   if (i < 0) {
     return;
   }
-  const op = ++latestOp;
+  const { op, signal } = nextOp();
   const pts = now.points;
   // What was shown was for the route before the drag, and so was the shorter route offered.
   table.hidden = true;
@@ -329,9 +369,32 @@ async function replanDrag(routeId) {
   lowest.hidden = true;
   shorterButton.hidden = true;
   offeredShorter = undefined;
-  // Each leg is checked at the time the boat sails it, without waiting for the tide: a drag
-  // that would need a wait is refused, never written with the wait left unsaid. The leg after
-  // the waypoint is checked from when the boat reaches it.
+  // The moved waypoint stays as the user left it, with the reason; the next drag is planned
+  // from it, at the whole route's timing.
+  const unplanned = (reason) => {
+    written = { routeId, points: pts, timing };
+    show("unverified", "The moved waypoint stays as you left it, the legs beside it unchecked: " + reason);
+  };
+  try {
+    await plannedLegs({ routeId, pts, i, timing, op, signal }, unplanned);
+  } catch (err) {
+    // A host or a planner that did not answer: said, never left at "Planning…".
+    if (op === latestOp) {
+      unplanned("the chart host or the planner did not answer.");
+    }
+    console.warn("route planner re-plan", err);
+  }
+}
+
+/**
+ * The legs either side of the waypoint `d.i` of `d.pts` planned again and spliced into the
+ * route (`replanDrag`). Each leg is checked at the time the boat sails it (plan §4.5): from
+ * when it reaches the leg's first point under the whole route's timing (`d.timing`, from the
+ * plan written; none, leaving now), without waiting for the tide: a drag that would need a wait
+ * is refused, never written with the wait left unsaid.
+ */
+async function plannedLegs(d, unplanned) {
+  const { routeId, pts, i, op, signal } = d;
   const leg = async (a, b, departure) => {
     const ends = { from: pts[a].position, to: pts[b].position };
     // The legs either side of a drag: a shorter route is offered only for the whole route.
@@ -342,7 +405,7 @@ async function replanDrag(routeId) {
       latestDeparture: undefined,
       waitEnRoute: undefined
     };
-    const { status, body } = await planRequest(request);
+    const { status, body } = await planRequest(request, op, signal);
     if (status !== 200) {
       return P.summary(status, body).text;
     }
@@ -355,10 +418,6 @@ async function replanDrag(routeId) {
     };
   };
   const none = { coordinates: [], status: "ok", legs: [], attributions: [] };
-  const unplanned = (reason) => {
-    written = { routeId, points: pts };
-    show("unverified", "The moved waypoint stays as you left it, the legs beside it unchecked: " + reason);
-  };
   // A parameter out of range plans nothing, as for the whole route. Both legs are asked with
   // these parameters, as validated here, whatever the controls change to while they plan. The
   // route check's settings are read again first, as for a plan of the whole route.
@@ -372,13 +431,14 @@ async function replanDrag(routeId) {
     return;
   }
   show("muted", "Planning the legs beside the moved waypoint…");
-  const left = i > 0 ? await leg(i - 1, i) : none;
+  const at = (k) => (d.timing ? new Date(P.reachedAt(d.timing, pts, k, Date.now())).toISOString() : undefined);
+  const left = i > 0 ? await leg(i - 1, i, at(i - 1)) : none;
   const right =
     i === pts.length - 1 || typeof left === "string"
       ? none
       : left.arrival === undefined && i > 0
         ? "the planner did not say when the boat reaches the moved waypoint."
-        : await leg(i, i + 1, left.arrival);
+        : await leg(i, i + 1, i > 0 ? left.arrival : at(0));
   if (op !== latestOp) {
     return;
   }
@@ -389,10 +449,16 @@ async function replanDrag(routeId) {
   }
   const points = P.spliceLegs(pts, i, left.coordinates, right.coordinates);
   const again = await client.call("route.get", { routeId });
-  if (op !== latestOp || !P.samePoints(pts, again && again.points)) {
+  if (op !== latestOp) {
     return;
   }
-  written = { routeId, points };
+  if (!P.samePoints(pts, again && again.points)) {
+    // Moved again while its legs were planned: said, and the next drag is planned from it.
+    written = { routeId, points: (again && again.points) || pts, timing: d.timing };
+    show("unverified", "Not written: the route changed while its legs were planned. Plan the whole route.");
+    return;
+  }
+  written = { routeId, points, timing: d.timing };
   const ticket = routeWrites.take();
   await client.call("route.replace", { routeId, points });
   if (!routeWrites.done(ticket)) {
@@ -526,13 +592,13 @@ async function useShorter() {
   if (!offer) {
     return;
   }
-  const op = ++latestOp;
+  const { op } = nextOp();
   shorterButton.hidden = true;
   offeredShorter = undefined;
   try {
     // Checked against the points the plan wrote: an edit since then is not overwritten.
     const route = { points: offer.points };
-    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op)) {
+    if (await write(offer.routeId, route, offer.shorter.route.coordinates, op, offer.timing)) {
       showLegs(offer.shorter.check.legs);
       showCredits(P.credits(offer.shorter.attributions));
       show("fail", P.shorterWritten(offer.shorter));

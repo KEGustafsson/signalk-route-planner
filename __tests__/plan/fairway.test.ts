@@ -353,3 +353,84 @@ describe("no pilotage", () => {
     expect(checks.every((c) => !("pilotage" in c))).toBe(true);
   });
 });
+
+describe("the stage's joins and rounds (planner-lines review, 2026-12-07)", () => {
+  // A local plane at (21, 60), metres.
+  const mLat = 111_320;
+  const mLon = 111_320 * Math.cos((60 * Math.PI) / 180);
+  const ll = (x: number, y: number): LonLat => [21 + x / mLon, 60 + y / mLat];
+  const xyOf = (p: LonLat): [number, number] => [(p[0] - 21) * mLon, (p[1] - 60) * mLat];
+  const ok = { status: "ok" as const, risk: 0, flags: [] };
+  const fail = { status: "fail" as const, risk: 1, flags: ["SHOAL"] };
+  const session = (lines: LonLat[][], fails: (p: LonLat, q: LonLat) => boolean): Session => ({
+    halfWidth: 10,
+    box: () => ok,
+    segment: (p, q) => (fails(p, q) ? fail : ok),
+    objects: () =>
+      lines.map((coordinates) => ({
+        class: "NAVLINE",
+        geometry: { type: "LineString" as const, coordinates }
+      })),
+    work: () => 0,
+    pause: () => Promise.resolve()
+  });
+
+  test("an end is joined to the nearest point of each line, so close points of one hide no other", () => {
+    // Line A north–south 300 m east of the start, a point every 30 m; B 600 m west, meeting A at
+    // its northern end. A wall at x = 150, y ±400 closes every join to A.
+    const a: LonLat[] = [];
+    for (let y = -600; y <= 3000; y += 30) {
+      a.push(ll(300, y));
+    }
+    const b: LonLat[] = [ll(-600, -600), ll(-600, 3000), a[a.length - 1] as LonLat];
+    const wall = (p: LonLat, q: LonLat): boolean => {
+      const [x1, y1] = xyOf(p);
+      const [x2, y2] = xyOf(q);
+      if ((x1 - 150) * (x2 - 150) >= 0) {
+        return false;
+      }
+      const y = y1 + ((150 - x1) / (x2 - x1)) * (y2 - y1);
+      return y > -400 && y < 400;
+    };
+    for (const crossed of [false, true]) {
+      const way = fairwayRoute(session([a, b], wall), [ll(0, 0), ll(300, 2400)], {
+        rule: OK_ONLY,
+        reach: 2000,
+        exhausted: () => false,
+        crossed
+      });
+      expect(way).toBeDefined();
+    }
+  });
+
+  test("every failing leg of a round's way is closed: a line beside one that fails is found", () => {
+    // Rail 1 on y = 0 fails from its second piece to its last but one; rail 2 beside it, a rung
+    // every 100 m, passes whole. 58 failing pieces: past the 40 rounds that closed one each.
+    const pieces = 60;
+    const rail1: LonLat[] = [];
+    const rail2: LonLat[] = [];
+    const rungs: LonLat[][] = [];
+    for (let i = 0; i <= pieces; i++) {
+      rail1.push(ll(i * 100, 0));
+      rail2.push(ll(i * 100, 40));
+      if (i < pieces) {
+        rail2.push(ll(i * 100 + 50, 55));
+      }
+      rungs.push([ll(i * 100, 0), ll(i * 100, 40)]);
+    }
+    const shoal = (p: LonLat, q: LonLat): boolean => {
+      const [x1, y1] = xyOf(p);
+      const [x2, y2] = xyOf(q);
+      const along = Math.abs(y1) < 1 && Math.abs(y2) < 1;
+      return along && Math.min(x1, x2) > 50 && Math.max(x1, x2) < pieces * 100 - 50;
+    };
+    const way = fairwayRoute(
+      session([rail1, rail2, ...rungs], shoal),
+      [ll(0, 0), ll(pieces * 100, 0)],
+      { rule: OK_ONLY, reach: 1, exhausted: () => false, crossed: false }
+    );
+    expect(way).toBeDefined();
+    const legs = (way as LonLat[]).slice(1).map((q, i) => [(way as LonLat[])[i] as LonLat, q]);
+    expect(legs.some(([p, q]) => shoal(p as LonLat, q as LonLat))).toBe(false);
+  });
+});

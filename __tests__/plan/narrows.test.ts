@@ -296,6 +296,44 @@ describe("narrows", () => {
     }
   });
 
+  test("with lines preferred, a way found by length alone must be shorter than the lines' way", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): the lines' way earns the search its slack, the price
+    // of keeping to lines; the pass by length alone has no such price, so its bound is the lines'
+    // way's own length, never the slack over it.
+    const line = {
+      class: "NAVLINE",
+      points: [
+        [0, 0],
+        [3000, 0],
+        [6000, 0]
+      ] as [number, number][]
+    };
+    const chart: Chart = { ...sound(300), lines: [line] };
+    const real = search.searchRoute;
+    const asked: { lengthBound?: number; plainBound?: number }[] = [];
+    const spy = jest.spyOn(search, "searchRoute").mockImplementation((s, a, b, opts, ...rest) => {
+      asked.push({
+        ...(opts.lengthBound !== undefined && { lengthBound: opts.lengthBound }),
+        ...(opts.plainBound !== undefined && { plainBound: opts.plainBound })
+      });
+      return real(s, a, b, opts, ...rest);
+    });
+    try {
+      const { r } = await planned(chart, { preferLines: true });
+      expect(r.status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    const bounded = asked.filter((o) => o.lengthBound !== undefined);
+    expect(bounded.length).toBeGreaterThan(0);
+    // The lines' way runs 6000 m: the slack bound is 6000 / 0.9, the plain one 6000.
+    expect(bounded[0]?.lengthBound).toBeCloseTo(6000 / 0.9, 0);
+    expect(bounded[0]?.plainBound).toBeCloseTo(6000, 0);
+    expect(bounded.every((o) => (o.plainBound ?? Infinity) <= (o.lengthBound as number))).toBe(
+      true
+    );
+  });
+
   test("a sound the tide opens is timed by the gate, its legs still at the harbour corridor", async () => {
     const HOUR = 3_600_000;
     // The sound the only way through, its bar needing 1 m of water: below it for six hours.

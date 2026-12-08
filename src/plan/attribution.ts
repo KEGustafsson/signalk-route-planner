@@ -195,6 +195,13 @@ interface Credited {
   check: { legs: readonly { flags?: readonly string[] }[] };
 }
 
+/** `opts` for a route that ran along the charted lines: the lines it keeps to are credited. */
+export const keptToLines = (opts: PlanOptions): PlanOptions => ({
+  ...opts,
+  preferLines: true,
+  preferWeight: Math.max(opts.preferWeight, 1)
+});
+
 /**
  * The offered route's reply `body` with the data its route leaned on credited (`attributions`).
  * `opts` are the options its search ran with: the FTIA's lines are kept to only with lines on

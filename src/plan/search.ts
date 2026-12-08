@@ -9,15 +9,12 @@ import {
   berthable,
   crossable,
   fallbackWeight,
-  costShortcut,
   riskyShortcut,
-  strictWeight,
-  verdictWeight
+  strictWeight
 } from "../search/fallback";
 import type { Narrow } from "../search/narrow";
-import { narrowJoins, narrowPerMetre } from "../search/narrow";
 import type { Preferred, PreferredLine } from "../search/prefer";
-import { offLine, offShare, preferredIn, splitsForLines } from "../search/prefer";
+import { offLine, preferredIn, splitsForLines } from "../search/prefer";
 import type { Priced, Shortcut } from "../search/pull";
 import { pull } from "../search/pull";
 import { tautRule, tautWithin } from "../search/taut";
@@ -30,6 +27,7 @@ import { between } from "./between";
 import { stuckEnds } from "./handover";
 import type { Mode } from "./modes";
 import { fallbackMode, narrowing, preferring, riskCostOf, strictMode } from "./modes";
+import { pricedPull } from "./priced";
 import { keepsDirect, treeFor } from "./region";
 import { guides } from "./steer";
 
@@ -119,6 +117,11 @@ export const NO_WAY =
   "no route the check passes connects the points: land, shoals or obstacles close every way";
 export const UNVERIFIED_WAY =
   "no route the check passes connects the points; the search met water the check cannot verify (no chart coverage or unassessed survey), which a route may need";
+/**
+ * A search bounded by a route in hand (`PlanOptions.lengthBound`) found none shorter: the route
+ * in hand stands, and no fallback is looked for.
+ */
+export const BOUNDED = "no route shorter than the route in hand";
 
 /**
  * The square the search leaves from or arrives at for point `p`: the one holding
@@ -306,8 +309,9 @@ async function attempt(
   }
   const found = await between(tree, session, [start, goal], opts, { mode, exhausted, guide });
   if (!found.found) {
+    const none = tree.unverified > 0 ? UNVERIFIED_WAY : NO_WAY;
     return {
-      reason: found.reason === "work" ? WORK_LIMIT : tree.unverified > 0 ? UNVERIFIED_WAY : NO_WAY
+      reason: found.reason === "work" ? WORK_LIMIT : found.reason === "bound" ? BOUNDED : none
     };
   }
   return pathOf(tree, [start, goal], ends, found.points);
@@ -316,6 +320,13 @@ async function attempt(
 type Searched =
   | { path: LonLat[]; berths: Berths; shortcut?: Shortcut; priced?: Priced; fallback?: string }
   | { reason: string; stuck?: Stuck };
+
+/** May a search fall back: after its strict attempt, or at once after one refused for `after`. */
+export type Fallback = boolean | { after: string };
+
+/** A strict search cut short, or bounded by a route in hand, looks for no fallback. */
+const fallsBack = (how: Fallback, reason: string): boolean =>
+  how !== false && reason !== WORK_LIMIT && reason !== BOUNDED;
 
 /**
  * The strict attempt, then with `fallback` the fallback over the same squares. A refusal at an
@@ -326,45 +337,25 @@ async function searchTree(
   session: Session,
   ends: [LonLat, LonLat],
   opts: PlanOptions,
-  how: { rule: PassRule; fallback: boolean; berth: number; pref?: Preferred; narrow?: Narrow }
+  how: { rule: PassRule; fallback: Fallback; berth: number; pref?: Preferred; narrow?: Narrow }
 ): Promise<Searched> {
   const cost = riskCostOf(opts, how.rule);
   const { pref, narrow } = how;
   const strictWith = narrowing(preferring(strictMode(how.rule, cost), pref), narrow);
   const fallbackWith = narrowing(preferring(fallbackMode(cost), pref), narrow);
   const guide = guides(tree, session, how.rule, ends, opts);
-  const strict = await attempt(tree, session, ends, opts, strictWith, how.berth, guide(1));
-  // With a risk cost, lines or narrow water, pulling keeps to what the search paid for, by one
-  // price for all: a shortcut through narrow water costs what the squares it crosses cost.
-  const pulling = (path: LonLat[], mode: Mode, fallback: boolean) => {
-    // A fallback route is straightened by its own rule (`riskyShortcut`) unless it carries a
-    // risk cost: priced at a whole leg's verdict, its shortcuts through risky water never pass.
-    if (!cost && (fallback || (!pref && !narrow))) {
-      return {};
-    }
-    const stop = () => session.work() >= opts.maxWork;
-    const priced = costShortcut(
+  const strict: Attempt =
+    typeof how.fallback === "object"
+      ? { reason: how.fallback.after }
+      : await attempt(tree, session, ends, opts, strictWith, how.berth, guide(1));
+  const pulling = (path: LonLat[], mode: Mode, fallback: boolean) =>
+    pricedPull(
       tree,
-      path,
-      (n) => mode.weight?.(n) ?? 1,
-      (v, a, b) => {
-        const base = verdictWeight(v, how.rule, { fallback, cost });
-        // A leg the mode may not cross costs Infinity whatever lies along it: the squares it
-        // crosses, often an island's, are left unasked.
-        if (!Number.isFinite(base)) {
-          return base;
-        }
-        return (
-          base +
-          (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
-          (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b), stop) : 0)
-        );
-      },
-      cost,
-      narrowJoins(narrow, tree)
+      session,
+      opts,
+      { rule: how.rule, cost, pref, narrow },
+      { path, mode, fallback }
     );
-    return { priced };
-  };
   if ("path" in strict) {
     return {
       ...strict,
@@ -385,10 +376,9 @@ async function searchTree(
   if (handover) {
     return { reason: strict.reason, stuck: handover };
   }
-  const again =
-    how.fallback && strict.reason !== WORK_LIMIT
-      ? await attempt(tree, session, ends, opts, fallbackWith, how.berth, guide(opts.steerRisk))
-      : undefined;
+  const again = fallsBack(how.fallback, strict.reason)
+    ? await attempt(tree, session, ends, opts, fallbackWith, how.berth, guide(opts.steerRisk))
+    : undefined;
   if (again && "path" in again) {
     return {
       ...again,
@@ -421,7 +411,7 @@ export async function searchRoute(
   to: LonLat,
   opts: PlanOptions,
   rule: PassRule = OK_ONLY,
-  fallback = false,
+  fallback: Fallback = false,
   berth = 0
 ): Promise<SearchOutcome> {
   const session = memoBoxes(chart);
