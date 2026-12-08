@@ -18,7 +18,8 @@ All notable changes to signalk-route-planner are documented here.
   pricing narrow water at the plan's work limit. The reply's `work` falls by up to 2 % where it
   did; the routes are the same.
 - A trip planned in a corridor is not prepared again after its plan, and a request for the same
-  trip asks signalk-underkeel for the corridor it holds before surveying and building again.
+  trip asks signalk-underkeel for the corridor it holds before surveying and building again,
+  also when the corridor's build ended after the request that started it was answered 503.
 - Waiting en route builds its schedule between turns of the event loop, and past 3 million
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
   server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.
@@ -37,6 +38,8 @@ All notable changes to signalk-route-planner are documented here.
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
   before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
   in pieces of at most 500 m.
+- A trip planned again in a wider region states the work of both its plans in `work`, not the
+  last plan's alone.
 - Two charted lines that run along one another are no longer joined at a point rounding chose,
   which differed by hundreds of metres with the order the chart listed them in.
 - A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422

@@ -11,8 +11,9 @@ export const abortedBy = (reason: unknown): string =>
  * searches' callers: each planning session adds its work when its job ends (`counting`), before
  * any proof of what it found, whichever stage, ladder, gate, wait or alternative ran it. A plan
  * run in the provider's thread adds the work its reply states when the reply comes back. Four
- * reviews in a row found a caller that dropped a search's work while callers added it. A reply
- * not stopped keeps its own `work`, which is the same sum; the tally answers for a stopped one.
+ * reviews in a row found a caller that dropped a search's work while callers added it. A plan's
+ * reply not stopped states the same sum as its `work`; the plugin's states the tally itself
+ * (`statingWork`), and a stopped one answers it (`stoppedReply`).
  */
 export class WorkTally {
   private sum = 0;
@@ -45,6 +46,18 @@ export const counting = (api: PlanningApiV1, tally: WorkTally): PlanningApiV1 =>
 
 /** The `work` a reply states, if it states one. */
 export const workOf = (r: Reply): unknown => (r.body as { work?: unknown } | null)?.work;
+
+/**
+ * `r`, where it states its work, stating the request's (`tally`): a request that planned more
+ * than once (a region widened, a box released under it) did each plan's work, where `r` states
+ * its last plan's alone (CodeRabbit on PR #49, 2026-12-08). A reply that states no work (a
+ * refusal before any plan, a provider's error) is as it is.
+ */
+export function statingWork(r: Reply, tally: WorkTally): Reply {
+  return typeof workOf(r) === "number"
+    ? { ...r, body: { ...(r.body as object), work: tally.work } }
+    : r;
+}
 
 /**
  * The reply of a plan whose signal was aborted (`stop()`, the client gone), whatever it came to:

@@ -163,13 +163,15 @@ function threaded(inner: PlanningApiV1): PlanningApiV1 {
 function regional(
   inner: PlanningApiV1,
   whole: Bbox,
-  wide: (signal: AbortSignal) => Promise<{ ok: false; status: number; error: string }>
+  wide?: (signal: AbortSignal) => Promise<{ ok: false; status: number; error: string }>,
+  asked: Bbox[] = []
 ): PlanningApiV1 {
   return {
     ...inner,
     features: ["prepare"],
     prepare: (region, signal) => {
-      if (region.every((v, i) => v === whole[i])) {
+      asked.push(region);
+      if (wide && region.every((v, i) => v === whole[i])) {
         return wide(signal);
       }
       const [w, s, e, n] = tripRegion([region[0], region[1]], [region[2], region[3]], 2000);
@@ -186,13 +188,47 @@ function regional(
   };
 }
 
-/** A route priced by its risk is planned again in the whole region; that build fails or stops. */
+/** A route priced by its risk, planned again in the whole region: a trip that widens. */
+const WIDE = {
+  trip: { from: at(0, 0), to: at(20_000, 0), riskWeight: 0.5 },
+  whole: searchRegion(at(0, 0), at(20_000, 0)),
+  chart: { obstacles: [{ x: 10_000, y: 0, r: 600 }] } as Chart
+};
+
+/**
+ * The trip planned in its snug region and again in the whole one: its reply states both plans'
+ * work, as the provider counted it. Stopped at its last route check, both plans' sessions ended.
+ */
+function widened(): Row {
+  const { trip, whole, chart } = WIDE;
+  let n = 0;
+  return {
+    async whole() {
+      const w = watched(syntheticApi(chart));
+      const asked: Bbox[] = [];
+      g[PLANNING_API] = regional(w.api, whole, undefined, asked);
+      const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(5));
+      const r = await api.plan(trip, new AbortController().signal);
+      expect(r.status).toBe(200);
+      // Planned in the whole region after the snug one: more than one plan's sessions.
+      expect(asked).toContainEqual(whole);
+      expect(workOf(r)).toBe(sum(w.works));
+      n = w.checks();
+      return workOf(r);
+    },
+    stopped() {
+      const stop = new AbortController();
+      const w = watched(syntheticApi(chart), { at: "check", n, stop });
+      g[PLANNING_API] = regional(w.api, whole);
+      const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(5));
+      return api.plan(trip, new AbortController().signal);
+    }
+  };
+}
+
+/** The trip planned in its snug region; the whole region's build fails, or runs on stopped. */
 function widening(): Row {
-  const from = at(0, 0);
-  const to = at(20_000, 0);
-  const whole = searchRegion(from, to);
-  const trip = { from, to, riskWeight: 0.5 };
-  const chart: Chart = { obstacles: [{ x: 10_000, y: 0, r: 600 }] };
+  const { trip, whole, chart } = WIDE;
   return {
     async whole() {
       // The whole region's build fails: the narrower route stands, its work its sessions'.
@@ -252,7 +288,8 @@ const PATHS: Record<string, Row> = {
         "/lib/plan/offloaded.js"
       )
   ),
-  "a region widened": widening()
+  "a region widened": widened(),
+  "a wider build that runs on": widening()
 };
 
 describe("a plan stopped answers the work of its sessions that ended", () => {

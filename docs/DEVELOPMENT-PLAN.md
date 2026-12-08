@@ -153,8 +153,10 @@ for the session. A route check is not a session and adds nothing. A plan run in 
 thread adds the work its reply states when the reply comes back. One exception: the provider may
 answer an aborted request 503 with no reply, and then the work done in its thread is not known
 and not counted. Four reviews in a row each found a caller that dropped a search's work while
-the searches' callers added it; at the sessions no caller can. A reply not stopped keeps its own
-`work`, which is the same sum.
+the searches' callers added it; at the sessions no caller can. A reply not stopped states the
+same sum: the plugin's `plan()` states the request's tally as its `work` (`statingWork`). Before,
+a trip planned again in a wider region (§4.2), or prepared again after its box was released,
+stated its last plan's work alone, though the request did both.
 A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
 whatever the thread answered. The guarantee is held where every plan reply passes, the
 plugin's `plan()` (`plugin-api.ts`): a plan stopped while its index was prepared had been
@@ -701,7 +703,8 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   own trip alone, at its own draft. A survey that fails, or joins the ends by none, leaves the
   least region's 413 as the reply. Decided (2026-12-07): the planner remembers the corridor
   each of the last trips asked for was given (`KEPT_CORRIDORS`; a corridor used again counts as
-  asked for then, 2026-12-08) and, when the trip is asked for again
+  asked for then, 2026-12-08; kept when its build ends, whether a request waited on it to
+  the end or was answered 503 while it ran on, 2026-12-08) and, when the trip is asked for again
   and no index held covers its least region, asks underkeel for that corridor as held before
   building anything. Each request went through the refused regions and the survey again, as a
   held corridor never covers the least region whole; a tiled survey downloaded every tile

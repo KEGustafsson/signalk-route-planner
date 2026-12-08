@@ -8,7 +8,7 @@ import { haversine } from "./foundation/geo";
 import type { PlanOptions } from "./plan/options";
 import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
 import { planOffThread } from "./plan/offloaded";
-import { unlessStopped, WorkTally } from "./plan/aborted";
+import { statingWork, unlessStopped, WorkTally } from "./plan/aborted";
 import type { PlanInput } from "./plan/plan";
 import type { Reach } from "./plan/prepare";
 import {
@@ -514,16 +514,18 @@ export function apiFor(
       // (`stoppedReply`, decided 2026-12-08). `plan()` and the provider's thread hold the same
       // rule for their own replies; this holds it for the preparing and widening around them.
       const signal = AbortSignal.any([client, a.stop]);
-      // The request's work, each of its plans' searches added as they end: what a stopped
-      // reply answers, whichever plan or build it was stopped in.
+      // The request's work, each of its plans' sessions added as they end: what its reply
+      // states, stopped or not, whichever plans it ran.
       const tally = new WorkTally();
       return await unlessStopped(signal, tally, async () => {
         // A planning box underkeel releases between preparing it and a session on it (a build
         // for another trip, or the box around the vessel, replaced it) is prepared again, once.
-        const reply = await planOnce(a.found, a.req, a.stop, client, tally);
-        return !signal.aborted && boxReleased(reply)
-          ? planOnce(a.found, a.req, a.stop, client, tally)
-          : reply;
+        const first = await planOnce(a.found, a.req, a.stop, client, tally);
+        const reply =
+          !signal.aborted && boxReleased(first)
+            ? await planOnce(a.found, a.req, a.stop, client, tally)
+            : first;
+        return statingWork(reply, tally);
       });
     },
     prepare(body: unknown): Promise<Reply> {
