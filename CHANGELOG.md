@@ -28,8 +28,9 @@ All notable changes to signalk-route-planner are documented here.
 - Two charted lines that run along one another are no longer joined at a point rounding chose,
   which differed by hundreds of metres with the order the chart listed them in.
 - A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
-  with why it stopped, never a route the provider still gave it nor the provider's own error;
-  the plugin stopping no longer answers the plan 503.
+  with why it stopped and the work done, never a route the provider still gave it nor the
+  provider's own error, also when stopped while its chart index is prepared or widened; the
+  plugin stopping no longer answers the plan 503.
 - A plan not over a prepared chart index lists the charted lines again in each search session,
   so its shorter route sees the lines of the index it runs on, not an older one's.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a

@@ -146,11 +146,16 @@ Every plan below answers to its signal, which `stop()` and a client that leaves 
 answer to an aborted session or an error thrown included, `plan()` answers it stopped: 422 with
 the abort's reason and the work done, no route (`plan/aborted.ts`; invariant 5, the lifecycle
 rule). The work is the plan's own count, or where what it came to has none (a route check that
-threw or answered an error), the work of the searches it finished, counted before each proof. A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
-whatever the thread answered. A provider that goes on answering an aborted session could have
-had a stopped plan offer a route, and one that answers an error of its own had the plan name
-that error: before this, a plan `stop()` ended was answered the provider's 503. The wait
-schedule also stops at its own boundary (§4.3), so a plan aborted there plans nothing further.
+threw or answered an error), the work of the searches it finished, counted before each proof.
+A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
+whatever the thread answered. The guarantee is held where every plan reply passes, the
+plugin's `plan()` (`plugin-api.ts`): a plan stopped while its index was prepared had been
+answered the provider's 503 for the aborted build, and one stopped while a wider region was
+built (§4.2) the narrower route it had kept; a box released under a stopped plan is not
+prepared again. A provider that goes on answering an aborted session could have had a stopped
+plan offer a route, and one that answers an error of its own had the plan name that error:
+before this, a plan `stop()` ended was answered the provider's 503. The wait schedule also
+stops at its own boundary (§4.3), so a plan aborted there plans nothing further.
 
 ### 4.1 R1: static search
 

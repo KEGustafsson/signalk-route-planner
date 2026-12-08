@@ -8,6 +8,7 @@ import { haversine } from "./foundation/geo";
 import type { PlanOptions } from "./plan/options";
 import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
 import { planOffThread } from "./plan/offloaded";
+import { stoppedReply } from "./plan/aborted";
 import type { PlanInput } from "./plan/plan";
 import type { Reach } from "./plan/prepare";
 import {
@@ -505,13 +506,27 @@ export function apiFor(
       if ("status" in a) {
         return a;
       }
-      // A planning box underkeel releases between preparing it and a session on it (a build for
-      // another trip, or the box around the vessel, replaced it) is prepared again, once.
-      let reply = await planOnce(a.found, a.req, a.stop, client);
-      if (boxReleased(reply)) {
+      // Every reply of a plan passes here: once the plan is stopped (the plugin stopped or
+      // restarted, the client gone), whatever it came to is answered stopped, a route kept
+      // after a wider build failed or a provider's error for an aborted build included
+      // (`stoppedReply`, decided 2026-12-08). `plan()` and the provider's thread hold the same
+      // rule for their own replies; this holds it for the preparing and widening around them.
+      const signal = AbortSignal.any([client, a.stop]);
+      let reply: Reply;
+      try {
+        // A planning box underkeel releases between preparing it and a session on it (a build
+        // for another trip, or the box around the vessel, replaced it) is prepared again, once.
         reply = await planOnce(a.found, a.req, a.stop, client);
+        if (!signal.aborted && boxReleased(reply)) {
+          reply = await planOnce(a.found, a.req, a.stop, client);
+        }
+      } catch (err) {
+        if (signal.aborted) {
+          return stoppedReply(signal);
+        }
+        throw err;
       }
-      return reply;
+      return signal.aborted ? stoppedReply(signal, reply) : reply;
     },
     prepare(body: unknown): Promise<Reply> {
       const a = admitted(clock, running, body);
