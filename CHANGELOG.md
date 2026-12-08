@@ -12,7 +12,7 @@ All notable changes to signalk-route-planner are documented here.
   a route fits, the reach is the whole verdict window's, or the work is spent.
 - Allowing a wait for the tide no longer turns an offered route into a refusal. When the gate
   finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
-  when it passes. A `latestDeparture` equal to the departure is planned as no wait.
+  when it passes; when it runs out of work it answers the work limit, never a route. A `latestDeparture` equal to the departure is planned as no wait.
 - The tide gate says why it timed nothing: a search for its route that reaches the work limit
   answers that limit in `gate.reason`, one the planning API fails answers its error, and
   timing that does not finish answers with its reason alone, never a route.

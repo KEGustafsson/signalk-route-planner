@@ -643,7 +643,10 @@ windows, at the lowest water in each.
    shoal no water level opens rather than the bar open at the boat's own timing: a request that
    allowed a 6 h wait was refused where the same request leaving now was offered a route.
    Leaving now is the earliest departure the gate looks for. A `latestDeparture` equal to
-   `departure` waits for nothing and is planned as R3d plans a request without one.
+   `departure` waits for nothing and is planned as R3d plans a request without one. The plan
+   leaving now cut short by the work limit, or left unrun for want of work, answers the work
+   limit, and one the planning API fails its error, never the first plan's route (invariant 5;
+   CodeRabbit on PR #48: a fallback route was offered in its place).
 7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
    answers with that limit in `gate.reason`, and one the planning API fails answers with its
    error; timing that does not finish answers with its reason alone, never a route, as waiting
