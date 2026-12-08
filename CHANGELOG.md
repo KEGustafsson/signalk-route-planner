@@ -37,6 +37,9 @@ All notable changes to signalk-route-planner are documented here.
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
   before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
   in pieces of at most 500 m.
+- A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
+  with why it stopped, never a route the provider still gave it nor the provider's own error;
+  the plugin stopping no longer answers the plan 503.
 - A plan not over a prepared chart index lists the charted lines again in each search session,
   so its shorter route sees the lines of the index it runs on, not an older one's.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a

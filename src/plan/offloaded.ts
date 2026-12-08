@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import type { Bbox, Host, PlanningApiV1, Reply } from "../oracle/contract";
 import { canOffload } from "../oracle/contract";
+import { stoppedReply } from "./aborted";
 import type { PlanOptions } from "./options";
 import type { PlanInput } from "./plan";
 import { plan } from "./plan";
@@ -65,7 +66,8 @@ export function hostedModule(): string | undefined {
 /**
  * `plan`, in the provider's request thread where it has one, else here. A plan the thread did
  * not take (501) runs here; one it lost, or that was aborted there, is answered 503 and not
- * run again.
+ * run again. Once `signal` is aborted, whatever the thread answered is the stopped reply, as
+ * `plan`'s is (`stoppedReply`, decided 2026-12-08).
  */
 export async function planOffThread(
   on: PlanningApiV1,
@@ -77,6 +79,9 @@ export async function planOffThread(
     const prepared = preparedOf(on);
     const job: OffloadedPlan = { input, started, limits, ...(prepared && { prepared }) };
     const r = await on.offload<Reply>({ module, args: job }, signal);
+    if (signal.aborted) {
+      return stoppedReply(signal, r.ok ? r.value : undefined);
+    }
     if (r.ok) {
       return r.value;
     }

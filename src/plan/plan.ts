@@ -14,6 +14,7 @@ import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
+import { stoppedReply } from "./aborted";
 import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
@@ -222,12 +223,36 @@ async function proved(
   return { status: 200, body: await credited(api, input, signal, body, opts) };
 }
 
+/**
+ * The plan of `input`. Once `signal` is aborted, whatever it came to, a route, a provider's
+ * answer to an aborted session or an error thrown included, it answers stopped with the abort's
+ * reason (`stoppedReply`, decided 2026-12-08): a plan `stop()` ends never returns a route.
+ */
 export async function plan(
   api: PlanningApiV1,
   input: PlanInput,
   signal: AbortSignal,
   now: number,
   opts: PlanOptions = DEFAULT_PLAN
+): Promise<Reply> {
+  let r: Reply;
+  try {
+    r = await planOf(api, input, signal, now, opts);
+  } catch (err) {
+    if (signal.aborted) {
+      return stoppedReply(signal);
+    }
+    throw err;
+  }
+  return signal.aborted ? stoppedReply(signal, r) : r;
+}
+
+async function planOf(
+  api: PlanningApiV1,
+  input: PlanInput,
+  signal: AbortSignal,
+  now: number,
+  opts: PlanOptions
 ): Promise<Reply> {
   const d = haversine(input.from, input.to);
   if (d > opts.maxDistance) {
