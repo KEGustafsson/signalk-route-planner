@@ -133,20 +133,38 @@ describe("a plan its signal aborts", () => {
     expect(await stopped(api, {}, 1)).toEqual(STOPPED);
   });
 
-  test("that the provider then fails with an error thrown", async () => {
+  test("in its proof, with the work of its search, the check failing either way", async () => {
     const inner = syntheticApi({ obstacles: [{ x: 3000, y: 0, r: 400 }] });
-    const throwing = (stop: AbortController): PlanningApiV1 => ({
-      ...abortingAfter(inner, 1, stop),
-      routeCheck: () => Promise.reject(new Error("the provider broke"))
+    // The route check aborts the plan, then fails: thrown, or a provider's reply with no work.
+    const failing = (
+      stop: AbortController | undefined,
+      how: "throws" | "answers"
+    ): PlanningApiV1 => ({
+      ...inner,
+      routeCheck: () => {
+        stop?.abort(new Error("plugin stopped"));
+        return how === "throws"
+          ? Promise.reject(new Error("the provider broke"))
+          : Promise.resolve({ status: 503, body: { errors: ["the request was aborted"] } });
+      }
     });
-    // Not aborted, the error is thrown as before.
-    const running = new AbortController();
+    const running = new AbortController().signal;
+    const searched = await plan(inner, TRIP, running, NOW, DEFAULT_PLAN);
+    const work = (searched.body as { work: number }).work;
+    expect(work).toBeGreaterThan(0);
+    // Not aborted, each failure is the plan's as before.
     await expect(
-      plan(throwing(new AbortController()), TRIP, running.signal, NOW, DEFAULT_PLAN)
+      plan(failing(undefined, "throws"), TRIP, running, NOW, DEFAULT_PLAN)
     ).rejects.toThrow("the provider broke");
-    const stop = new AbortController();
-    const r = await plan(throwing(stop), TRIP, stop.signal, NOW, DEFAULT_PLAN);
-    expect(r).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+    expect(await plan(failing(undefined, "answers"), TRIP, running, NOW, DEFAULT_PLAN)).toEqual({
+      status: 503,
+      body: { errors: ["the request was aborted"] }
+    });
+    for (const how of ["throws", "answers"] as const) {
+      const stop = new AbortController();
+      const r = await plan(failing(stop, how), TRIP, stop.signal, NOW, DEFAULT_PLAN);
+      expect(r).toEqual({ status: 422, body: { reason: "plugin stopped", work } });
+    }
   });
 
   test("handed to the provider's thread", async () => {

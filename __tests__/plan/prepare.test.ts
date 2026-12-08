@@ -629,6 +629,48 @@ describe("/plan with prepare", () => {
     expect(r.body).toMatchObject({ status: "ok" });
   });
 
+  test("stopped while the trip's index is prepared: 422 with why, not the provider's 503", async () => {
+    const inner = syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] });
+    const stop = new AbortController();
+    const asked: AbortSignal[] = [];
+    // The plugin stops during the build, and the provider answers the aborted build its error.
+    g[PLANNING_API] = {
+      ...inner,
+      features: ["prepare"],
+      prepare: (_region: unknown, signal: AbortSignal) => {
+        asked.push(signal);
+        stop.abort(new Error("plugin stopped"));
+        return Promise.resolve({ ok: false, status: 503, error: "the build was aborted" });
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(5));
+    const r = await api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(r).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+  });
+
+  test("stopped while prepared, then an error thrown: 422 with why, not the error", async () => {
+    const p = preparing(syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] }));
+    const stop = new AbortController();
+    const defaults = p.api.defaults.bind(p.api);
+    // Once the plugin stops, the provider throws where it is next asked.
+    g[PLANNING_API] = {
+      ...p.api,
+      defaults: () => {
+        if (stop.signal.aborted) {
+          throw new Error("the provider broke");
+        }
+        return defaults();
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(1000));
+    const asked = api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
+    await flush();
+    stop.abort(new Error("plugin stopped"));
+    p.settle();
+    expect(await asked).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+  });
+
   test("start and destination at one point build nothing: plan() answers 400", async () => {
     const p = preparing(syntheticApi({ obstacles: [] }));
     g[PLANNING_API] = p.api;
@@ -919,6 +961,35 @@ describe("/plan in a part of the search region", () => {
       region: { widened: false, reason: "planning box build failed (see the server log)" }
     });
     expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
+  });
+
+  test("stopped while a wider region is built after a route: 422 with why, not that route", async () => {
+    const p = regional({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    const whole = searchRegion(from, to);
+    const prepare = p.api.prepare as NonNullable<PlanningApiV1["prepare"]>;
+    const client = new AbortController();
+    // The client leaves while the whole region is built, and the build fails.
+    g[PLANNING_API] = {
+      ...p.api,
+      prepare: (region, signal, corridor, how) => {
+        if (!region.every((v, i) => v === whole[i])) {
+          return prepare(region, signal, corridor, how);
+        }
+        client.abort(new Error("client disconnected"));
+        return Promise.resolve({ ok: false as const, status: 503, error: "build failed" });
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(1000));
+    const trip = { from, to, riskWeight: 0.5 };
+    // Not stopped, the narrower route stands (above); stopped, the plan answers why, with the
+    // work of the narrower plan.
+    const r = await api.plan(trip, client.signal);
+    expect(client.signal.aborted).toBe(true);
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ reason: "client disconnected", work: expect.any(Number) });
+    expect((r.body as { work: number }).work).toBeGreaterThan(0);
   });
 
   test("a route in a corridor is not planned again: a wider region would only give the corridor again", async () => {

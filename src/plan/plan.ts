@@ -130,6 +130,11 @@ export interface Planned {
   met?: Met;
 }
 
+/** The work of the searches a plan has finished, kept for its reply if it is stopped. */
+interface Done {
+  work: number;
+}
+
 async function planAt(
   api: PlanningApiV1,
   input: PlanInput,
@@ -137,7 +142,8 @@ async function planAt(
   now: number,
   opts: PlanOptions,
   reuse: readonly Met[] = [],
-  lines: LineMemo = new LineMemo()
+  lines: LineMemo = new LineMemo(),
+  done: Done = { work: 0 }
 ): Promise<Planned> {
   const d = haversine(input.from, input.to);
   const window = Math.ceil(
@@ -161,6 +167,8 @@ async function planAt(
   const { riskWeight } = own;
   const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true, lines };
   const { found, holds, met } = await nowStages(st, input, window, reuse);
+  // Counted before the proof: a plan stopped during it still answers the search's work.
+  done.work += "error" in found ? 0 : found.work;
   if ("error" in found) {
     return {
       reply: { status: found.status, body: { errors: [found.error] } },
@@ -235,16 +243,17 @@ export async function plan(
   now: number,
   opts: PlanOptions = DEFAULT_PLAN
 ): Promise<Reply> {
+  const done: Done = { work: 0 };
   let r: Reply;
   try {
-    r = await planOf(api, input, signal, now, opts);
+    r = await planOf(api, input, signal, now, opts, done);
   } catch (err) {
     if (signal.aborted) {
-      return stoppedReply(signal);
+      return stoppedReply(signal, undefined, done.work);
     }
     throw err;
   }
-  return signal.aborted ? stoppedReply(signal, r) : r;
+  return signal.aborted ? stoppedReply(signal, r, done.work) : r;
 }
 
 async function planOf(
@@ -252,7 +261,8 @@ async function planOf(
   input: PlanInput,
   signal: AbortSignal,
   now: number,
-  opts: PlanOptions
+  opts: PlanOptions,
+  done: Done
 ): Promise<Reply> {
   const d = haversine(input.from, input.to);
   if (d > opts.maxDistance) {
@@ -272,15 +282,15 @@ async function planOf(
   // ends: shared by all its sessions only when they are on one prepared index.
   const lines = new LineMemo(preparedOf(api) !== undefined);
   if (input.alternatives === true) {
-    return alternatives(api, input, signal, now, opts, lines);
+    return alternatives(api, input, signal, now, opts, lines, done);
   }
-  const first = await planAt(api, input, signal, now, opts, [], lines);
+  const first = await planAt(api, input, signal, now, opts, [], lines, done);
   const latest = input.latestDeparture;
   if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
     return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
   }
   const planner: Planner = {
-    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines),
+    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines, done),
     proved
   };
   return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);
@@ -298,7 +308,8 @@ async function alternatives(
   signal: AbortSignal,
   now: number,
   opts: PlanOptions,
-  lines: LineMemo
+  lines: LineMemo,
+  done: Done
 ): Promise<Reply> {
   const weights: [string, number][] = [
     ["shortest", 0],
@@ -309,7 +320,7 @@ async function alternatives(
   const listed: object[] = [];
   let work = 0;
   for (const [name, riskWeight] of weights) {
-    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
+    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines, done);
     work += p.work;
     if (p.reply.status !== 200 && p.reply.status !== 422) {
       return p.reply;
