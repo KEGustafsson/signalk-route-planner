@@ -145,7 +145,8 @@ Every plan below answers to its signal, which `stop()` and a client that leaves 
 (2026-12-08): whatever a plan came to while its signal was aborted, a route, a provider's
 answer to an aborted session or an error thrown included, `plan()` answers it stopped: 422 with
 the abort's reason and the work done, no route (`plan/aborted.ts`; invariant 5, the lifecycle
-rule). A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
+rule). The work is the plan's own count, or where what it came to has none (a route check that
+threw or answered an error), the work of the searches it finished, counted before each proof. A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
 whatever the thread answered. A provider that goes on answering an aborted session could have
 had a stopped plan offer a route, and one that answers an error of its own had the plan name
 that error: before this, a plan `stop()` ended was answered the provider's 503. The wait
