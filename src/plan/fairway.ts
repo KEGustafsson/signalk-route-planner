@@ -25,6 +25,17 @@ import { keyOf, PointKeys } from "./line-grid";
  * the legs between them. Each link is an edge each way; every link between the same two points
  * shares one `pair`, which is what a leg check opens or closes.
  */
+/** Nodes a graph may number: a pair's key is exact below this many. */
+const MAX_NODES = 2 ** 26;
+
+/** The key of the pair between nodes a and b, the same either way round. */
+const pairKey = (a: number, b: number): number => {
+  if (a >= MAX_NODES || b >= MAX_NODES) {
+    throw new RangeError(`a line graph of more than ${MAX_NODES} nodes`);
+  }
+  return a < b ? a * MAX_NODES + b : b * MAX_NODES + a;
+};
+
 export class Graph {
   readonly points: LonLat[] = [];
   /** Each node's edges, by number, in the order linked. */
@@ -38,6 +49,8 @@ export class Graph {
   private readonly nodes: Int32Array;
   /** The nodes of points `keys` does not number, by text. */
   private readonly others = new Map<string, number>();
+  /** Each pair by its two nodes (`pairKey`). */
+  private readonly pairBy = new Map<number, number>();
 
   constructor(private readonly keys: PointKeys = new PointKeys()) {
     this.nodes = new Int32Array(keys.size).fill(-1);
@@ -74,21 +87,13 @@ export class Graph {
   }
 
   /**
-   * The pair of the link between nodes a and b, -1 when there is none. Each link is an edge each
-   * way with one pair, so the shorter of the two nodes' lists is looked through: a junction many
-   * legs start at is not, for each new leg (CodeRabbit on PR #49, 2026-12-08: 1 000 spokes from
-   * one point looked at 499 500 edges).
+   * The pair of the link between nodes a and b, -1 when there is none: looked up by the two
+   * nodes, either way round, not by looking through their edges. A junction many legs start
+   * at, or two linked to each other again and again, looked through their edges for each new
+   * link (CodeRabbit on PR #49, 2026-12-08: 1 000 spokes from one point, 499 500 edges).
    */
   pairOf(a: number, b: number): number {
-    const ea = this.edges[a] as number[];
-    const eb = this.edges[b] as number[];
-    const [list, far] = ea.length <= eb.length ? [ea, b] : [eb, a];
-    for (const e of list) {
-      if (this.to[e] === far) {
-        return this.pair[e] as number;
-      }
-    }
-    return -1;
+    return this.pairBy.get(pairKey(a, b)) ?? -1;
   }
 
   link(a: number, b: number): void {
@@ -96,8 +101,12 @@ export class Graph {
       return;
     }
     const length = haversine(this.points[a] as LonLat, this.points[b] as LonLat);
-    const known = this.pairOf(a, b);
-    const pair = known < 0 ? this.pairs++ : known;
+    const key = pairKey(a, b);
+    let pair = this.pairBy.get(key);
+    if (pair === undefined) {
+      pair = this.pairs++;
+      this.pairBy.set(key, pair);
+    }
     for (const [from, to] of [
       [a, b],
       [b, a]
