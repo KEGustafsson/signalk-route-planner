@@ -88,6 +88,11 @@ export const budgetOf = (opts: PlanOptions): Budget => ({
 const lined = (o: { alongLines?: true }): { alongLines?: true } =>
   o.alongLines ? { alongLines: true } : {};
 
+/** The lines' way a refusal carries, marked as kept to the lines; none when it carries none. */
+const linesOf = (o: Refusal): MainFound | undefined => o.lines && { ...o.lines, alongLines: true };
+
+type Refusal = Extract<Main, { ok: false }>;
+
 /** The parts of a main search's route: its narrows and the rest, or one route part. */
 const mainParts = (o: MainFound, xteLimit?: number): Part[] => o.parts ?? [routePart(o, xteLimit)];
 
@@ -351,25 +356,38 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
 }
 
 /**
- * With the lines' way in hand, what a way between the harbour stages keeps to: `length`, the
- * lines' way's length times its slack, the longest that stands against it; `search`, that within
- * the stage's own bound (a tighter reach's, `now.ts`); and `plain`, the lines' way's own length
- * within the stage's, which a way found by length alone must be under (`SearchLimits.byLength`).
+ * With the lines' way in hand, what a way with harbour parts stands against: `length`, the lines'
+ * way's length times its slack, the longest that stands; `own`, its own length, which a way found
+ * by length alone must be under (`SearchLimits.byLength`).
  */
 interface Bounds {
   length: number;
-  search: number;
-  plain: number;
+  own: number;
 }
 
 function boundsOf(st: Stage, lines: MainFound, xteLimit: number | undefined): Bounds {
   const own = lengthOf(joined(mainParts(lines, xteLimit)));
-  const length = slack(st) * own;
-  const { lengthBound, plainBound } = st.opts;
+  return { length: slack(st) * own, own };
+}
+
+/**
+ * The bounds the search between the handovers keeps to, in one place so that the mode's bound and
+ * the bound by length alone cannot part: the stage's own (a tighter reach's, `now.ts`) and the
+ * lines' way's, each less the harbour parts' `harbours` metres. They bound the whole route; a
+ * way between that keeps to them only alone could miss a reach by the harbour parts while a
+ * shorter way fits (CodeRabbit on PR #48, 2026-12-08).
+ */
+function innerBounds(
+  opts: Pick<PlanOptions, "lengthBound" | "plainBound">,
+  bounds: Bounds | undefined,
+  harbours: number
+): Pick<PlanOptions, "lengthBound" | "plainBound"> {
+  const search = Math.min(opts.lengthBound ?? Infinity, bounds?.length ?? Infinity);
+  const plain = Math.min(opts.plainBound ?? opts.lengthBound ?? Infinity, bounds?.own ?? Infinity);
+  const less = (bound: number): number => Math.max(0, bound - harbours);
   return {
-    length,
-    search: Math.min(lengthBound ?? Infinity, length),
-    plain: Math.min(plainBound ?? lengthBound ?? Infinity, own)
+    ...(Number.isFinite(search) && { lengthBound: less(search) }),
+    ...(Number.isFinite(plain) && { plainBound: less(plain) })
   };
 }
 
@@ -410,21 +428,21 @@ async function between(
   if (h.ends.start && h.ends.end && same(a, b)) {
     return { ok: true, parts: harbourParts([]), direct: o.direct, work, squares: h.squares };
   }
-  // A way found by length alone must be shorter than the lines' way with the harbour parts.
   const harbours = harbourParts([]).reduce((sum, p) => sum + lengthOf(p.coordinates), 0);
   const inner = await run(a, b, {
     maxWork: st.opts.maxWork - work,
-    ...(bounds && {
-      lengthBound: bounds.search,
-      plainBound: Math.max(0, bounds.plain - harbours)
-    })
+    ...innerBounds(st.opts, bounds, harbours)
   });
   if (!inner.ok) {
     return inner;
   }
   work += inner.value.work;
-  if (!inner.value.ok) {
-    return { ok: false, refusal: { ...inner.value, work }, direct: o.direct, work };
+  // Stuck at a handover with the lines' way in hand, that way between: as the main search's
+  // stands when a harbour stage refuses (`stagesOnce`), proved with the rest (invariant 1).
+  const v = inner.value;
+  const found = v.ok ? v : linesOf(v);
+  if (!found) {
+    return { ok: false, refusal: { ...(v as Refusal), work }, direct: o.direct, work };
   }
   // Every stage draws on the one budget: the plan answers with the limit once it is spent.
   if (work >= st.opts.maxWork) {
@@ -433,7 +451,7 @@ async function between(
   // The harbour parts and the route between them meet at the handovers: eased there, a drawing
   // pass, on the work short of the reserve (`Budget`), refusing nothing.
   const drawing = Math.max(0, st.opts.maxWork - (st.reserve ?? 0) - work);
-  const easedParts = await eased(st, harbourParts(mainParts(inner.value, xteLimit)), drawing);
+  const easedParts = await eased(st, harbourParts(mainParts(found, xteLimit)), drawing);
   if (!easedParts.ok) {
     return easedParts;
   }
@@ -443,7 +461,7 @@ async function between(
     ok: true,
     parts,
     direct: o.direct,
-    ...lined(inner.value),
+    ...lined(found),
     work,
     squares: h.squares + inner.value.squares
   };
