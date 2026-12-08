@@ -1,7 +1,18 @@
 import fc from "fast-check";
+import fs from "fs";
+import path from "path";
 import { plan } from "../../src/plan/plan";
 import type { Session, Verdict, Window } from "../../src/oracle/contract";
-import { arrivalWindow, newMet, reusable, timedSession, waterBound } from "../../src/plan/timing";
+import { DEFAULT_PLAN, TIMING_SLACK } from "../../src/plan/options";
+import {
+  arrivalWindow,
+  newMet,
+  reusable,
+  speedRange,
+  speedRangeText,
+  timedSession,
+  waterBound
+} from "../../src/plan/timing";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -272,5 +283,39 @@ describe("verdicts a later search of the request answers from", () => {
       { numRuns: 2000 }
     );
     expect(bad).toEqual([]);
+  });
+});
+
+describe("the speeds the boat's own timing allows (`speedRange`)", () => {
+  const words = (file: string): string =>
+    fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8").replace(/\s+/g, " ");
+
+  test("are the speed times and over 1 + the slack, a leg's time within that factor", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0.1, max: 20, noNaN: true }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.double({ min: 1, max: 1e5, noNaN: true }),
+        (speed, slack, metres) => {
+          const { fast, slow } = speedRange(speed, slack);
+          const at = metres / speed;
+          const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * b;
+          return close(metres / fast, at / (1 + slack)) && close(metres / slow, at * (1 + slack));
+        }
+      )
+    );
+    const { fast, slow } = speedRange(3, TIMING_SLACK);
+    expect([fast, slow].map((v) => Number(v.toFixed(12)))).toEqual([3.6, 2.5]);
+  });
+
+  test("are stated in the README and the plan as the code allows them", () => {
+    expect(DEFAULT_PLAN.timingSlack).toBe(TIMING_SLACK);
+    const stated = speedRangeText(DEFAULT_PLAN.timingSlack);
+    expect(stated).toBe("16.7 % slower to 20 % faster");
+    expect(speedRangeText(0.25)).toBe("20 % slower to 25 % faster");
+    for (const file of ["README.md", "docs/DEVELOPMENT-PLAN.md"]) {
+      expect({ file, states: words(file).includes(stated) }).toEqual({ file, states: true });
+    }
+    expect(words("README.md")).not.toMatch(/give or take 20 %/);
   });
 });

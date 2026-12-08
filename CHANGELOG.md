@@ -38,6 +38,8 @@ All notable changes to signalk-route-planner are documented here.
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
   before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
   in pieces of one length along it, at most 500 m, each over the time the boat sails it.
+- The README states the speeds a route offered at the boat's own timing holds for as the check
+  allows them: from 16.7 % slower to 20 % faster than the boat's speed, not "give or take 20 %".
 - A route found near the work limit is no longer refused at the limit for comparing it with
   the lines' way: the comparison draws only on the work the route left short of the reserve,
   and without enough the route stands.

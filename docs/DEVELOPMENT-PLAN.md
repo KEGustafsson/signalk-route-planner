@@ -845,7 +845,9 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   the start to it takes, and no later than the latest departure plus the reach less the straight
   line from the point to the destination. String pulling only shortens a route, so every point of
   the pulled route keeps to the same bounds. A square or leg is asked about that window alone,
-  widened for a boat somewhat faster or slower (`timingSlack`), within the session's. Where that
+  widened for a boat from 16.7 % slower to 20 % faster (`timingSlack`, 0.2: the speed / 1.2 to
+  the speed × 1.2, `speedRange`; 2026-12-08, CodeRabbit on #50: the README said "give or take
+  20 %", which the code never checked), within the session's. Where that
   clamp leaves no window (a short trip at a low speed, a box reached only after the session's
   window ends), the session's whole window is asked: a reversed one, which signalk-underkeel
   refuses, was asked (2026-12-07).
@@ -902,7 +904,7 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   of the route's length kept the gap to 6 550 s, was refused "also at the water the boat meets
   on the way" with the gap drying at 6 200 s, and the boat leaves it by 3 300 s
   (`__tests__/plan/own-timing.test.ts`). `holds: "now"` so means: the route passes leaving at the
-  departure at the boat's speed, within `timingSlack`, along this route; before, it meant the
+  departure at any speed from 16.7 % slower to 20 % faster than the boat's (`timingSlack`), along this route; before, it meant the
   windows of any route within a reach. Pieces, because a whole leg's window runs from a bar at
   its start to the time the boat ends the leg: checked whole, a property test found 0.31 m more
   water refused where less was offered, its route having a 6.4 km leg from the gap where the

@@ -27,7 +27,7 @@ import type { Part } from "./stages";
  * at least that line. String pulling only shortens a route, so it keeps every point inside
  * those bounds. A square or leg is asked about the water over that window alone, which lies
  * within the trip's, so it passes wherever the trip-wide question passed it, and more often.
- * The bounds widen by `slack`, a boat that much faster or slower than planned.
+ * The bounds widen by `slack` to a boat as fast and as slow as `speedRange` allows.
  */
 export interface Timing {
   from: LonLat;
@@ -45,6 +45,21 @@ export interface Timing {
 }
 
 const MINUTE = 60_000;
+
+/**
+ * The fastest and the slowest a boat at `speed` may sail with `slack`: `speed` × (1 + `slack`)
+ * and `speed` / (1 + `slack`), so a leg takes from 1 / (1 + `slack`) to (1 + `slack`) times its
+ * time at `speed`. The range is not symmetric in speed: 0.2 allows 20 % faster, 16.7 % slower.
+ */
+export function speedRange(speed: number, slack: number): { fast: number; slow: number } {
+  return { fast: speed * (1 + slack), slow: speed / (1 + slack) };
+}
+
+/** `speedRange` in words, as the README and the plan state it: "16.7 % slower to 20 % faster". */
+export function speedRangeText(slack: number): string {
+  const percent = (share: number): string => String(Number((100 * share).toFixed(1)));
+  return `${percent(1 - 1 / (1 + slack))} % slower to ${percent(slack)} % faster`;
+}
 
 /** The point of the box sw–ne nearest `p`; a box across the antimeridian has none. */
 function nearestIn(p: LonLat, sw: LonLat, ne: LonLat): LonLat | undefined {
@@ -66,8 +81,7 @@ export function arrivalWindow(t: Timing, sw: LonLat, ne: LonLat, margin: number)
   }
   const fromStart = Math.max(0, haversine(t.from, nearFrom) - margin);
   const toEnd = Math.max(0, haversine(t.to, nearTo) - margin);
-  const fast = t.speed * (1 + t.slack);
-  const slow = t.speed / (1 + t.slack);
+  const { fast, slow } = speedRange(t.speed, t.slack);
   const start = t.departure + (fromStart / fast) * 1000;
   const end = t.latest + ((t.reach - toEnd) / slow) * 1000;
   if (end <= start) {
@@ -302,6 +316,8 @@ export async function passesAtOwnTiming(
   c: { departure: number; speed: number; slack: number; rule: PassRule; signal: AbortSignal },
   maxWork: number
 ): Promise<SessionResult<{ passes: boolean; parts: Part[]; work: number }>> {
+  // A time at `c.speed` over `scale` is the fastest boat's, times `scale` the slowest's
+  // (`speedRange`).
   const scale = 1 + c.slack;
   const legs = legsOf(parts, c.speed);
   const joins = strictMode(c.rule).joins;

@@ -223,7 +223,8 @@ The plan is the route passable now: each stretch is checked at the water the boa
 leaving at the departure at its speed, so a bar the tide covers while you cross it is used though
 it dries later. When the route holds only for that timing, the reply says so
 (`timing.holds: "now"`) and the panel says to plan again if you leave later: every leg passes
-as the boat sails it along this route from the departure, at its speed give or take 20 %.
+as the boat sails it along this route from the departure, at any speed from 16.7 % slower to
+20 % faster than its own (the speed divided by 1.2 to the speed times 1.2).
 
 With `latestDeparture` (ISO 8601, at most 24 h after the departure), a route that passes only at
 some states of the tide is offered leaving at the earliest departure up to then at which the
