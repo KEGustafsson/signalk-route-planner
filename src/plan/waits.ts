@@ -10,6 +10,7 @@ import type { PassPlace, Place } from "./wait-places";
 import { hasDesignated, nearestDiffers, passPlaces, placesAlong } from "./wait-places";
 import type { Wait, WaitAt } from "./wait-table";
 import { TABLE_FULL, timetable } from "./wait-table";
+import { abortedBy } from "./aborted";
 
 /**
  * Waiting en route (plan §4.3, R3b): when no single departure passes every gated leg, the
@@ -54,10 +55,6 @@ const nextTurn = (signal: AbortSignal) => (): Promise<void> =>
   new Promise((resolve, reject) =>
     setImmediate(() => (signal.aborted ? reject(signal.reason) : resolve()))
   );
-
-/** Why an aborted plan stopped, as an aborted session answers it: the abort's own message. */
-const abortedBy = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err ?? "aborted");
 
 /**
  * `timetable`, paused between legs; `aborted` with why when `signal` is aborted before it starts
