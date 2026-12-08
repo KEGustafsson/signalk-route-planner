@@ -88,8 +88,19 @@ export const budgetOf = (opts: PlanOptions): Budget => ({
 const lined = (o: { alongLines?: true }): { alongLines?: true } =>
   o.alongLines ? { alongLines: true } : {};
 
-/** The lines' way a refusal carries, marked as kept to the lines; none when it carries none. */
-const linesOf = (o: Refusal): MainFound | undefined => o.lines && { ...o.lines, alongLines: true };
+/**
+ * The lines' way that may stand in place of a refusal for `reason`: none for want of work, which
+ * answers the plan (invariant 5: a search that hit its work limit answers with the reason, never
+ * a route), else `lines`. Every refusal the lines' way replaces in the stages goes through here.
+ */
+const linesInPlace = <T>(reason: string, lines: T | undefined): T | undefined =>
+  reason === WORK_LIMIT ? undefined : lines;
+
+/** The lines' way a refusal carries, marked as kept to the lines; none when it may not stand. */
+const linesOf = (o: Refusal): MainFound | undefined => {
+  const way = linesInPlace(o.reason, o.lines);
+  return way && { ...way, alongLines: true };
+};
 
 type Refusal = Extract<Main, { ok: false }>;
 
@@ -332,9 +343,12 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
     work,
     squares: (lines as MainFound).squares
   });
+  // The lines' way in place of a stage's refusal, never of one for want of work.
+  const orAlong = (r: Extract<Staged, { refusal: unknown }>): Staged =>
+    linesInPlace(r.refusal.reason, lines) ? along(r.work) : r;
   if (!("ends" in h)) {
     if (lines) {
-      return along(h.work);
+      return orAlong(h);
     }
     // A harbour stage cut short may have missed a way out: the limit, never a fallback.
     const cut = h.refusal.reason === WORK_LIMIT;
@@ -346,7 +360,7 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
     return b;
   }
   if (!b.ok) {
-    return along(b.work);
+    return orAlong(b);
   }
   // The harbour's way takes the lines' way's place only when it passes and costs less, within
   // the slack the lines' way leaves a way off them (`choice.ts`).
