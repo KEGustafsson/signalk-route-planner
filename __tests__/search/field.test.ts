@@ -4,7 +4,7 @@ import { frameAt, haversine } from "../../src/foundation/geo";
 import type { Raster, Session, Verdict } from "../../src/oracle/contract";
 import { RASTER } from "../../src/oracle/contract";
 import { Field, fieldOf, hasRaster, rasterOf, settledCheck } from "../../src/search/field";
-import { bowOf, cellsOf } from "../../src/search/field-geometry";
+import { bowOf, boxCorridor, cellSide, cellsOf } from "../../src/search/field-geometry";
 import type { PassRule } from "../../src/search/passes";
 import { OK_ONLY } from "../../src/search/passes";
 
@@ -253,8 +253,12 @@ describe("a box on the raster", () => {
         (width, x, y) => {
           const bad = x === undefined ? {} : { [`${x},${y}`]: land };
           const f = field(session(but(bad), { halfWidth: 0 }));
-          const v = f.box(at(2, 12), at(2 + width, 2));
-          if (x === undefined || x <= 0 || x >= width + 4) {
+          const [sw, ne] = [at(2, 12), at(2 + width, 2)];
+          const v = f.box(sw, ne);
+          // The box reads cells as far as its corridor grows past it, more as it widens: a
+          // closed cell there may keep it from passing, so only one past that is asserted.
+          const grow = Math.ceil(boxCorridor(sw, ne, 0, { n: N, cell: cellSide(Z) })?.grow ?? 0);
+          if (x === undefined || x >= 2 + width + grow + 1) {
             return v === true;
           }
           // A cell wholly inside the box fails it; one at its edge is left as it falls.
