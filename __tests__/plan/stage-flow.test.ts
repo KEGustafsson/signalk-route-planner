@@ -206,6 +206,49 @@ describe("a search stuck at an end with the way along the lines in hand", () => 
     expect(parts.map((p) => p.coordinates)).toEqual([lines.coordinates]);
   });
 
+  // CodeRabbit on PR #48 (2026-12-08): a stage cut short by the work limit answers the plan
+  // with it, never with the lines' way in its place (invariant 5).
+  const refusedFor = (reason: string, more: object = {}) => ({
+    ok: true as const,
+    value: { ok: false as const, reason, direct, squares: 1, unverified: 0, work: 100, ...more }
+  });
+  const reasonOf = (r: Staged) => (r.ok === false && "refusal" in r ? r.refusal.reason : "");
+
+  test("a harbour stage out of work refuses with the work limit, the lines' way in hand", async () => {
+    jest.spyOn(narrows, "mainSearch").mockResolvedValueOnce(stuck);
+    jest.spyOn(search, "searchRoute").mockResolvedValue({
+      ok: false,
+      reason: WORK_LIMIT,
+      direct,
+      squares: 1,
+      unverified: 0,
+      work: 0
+    });
+    const r = await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0));
+    expect(reasonOf(r)).toBe(WORK_LIMIT);
+  });
+
+  test("a search between the handovers out of work refuses with the work limit", async () => {
+    for (const inner of [
+      refusedFor(WORK_LIMIT),
+      refusedFor(WORK_LIMIT, { stuck: { end: [at(900, 0)] }, lines })
+    ]) {
+      jest.spyOn(narrows, "mainSearch").mockResolvedValueOnce(stuck).mockResolvedValueOnce(inner);
+      const r = await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0));
+      expect(reasonOf(r)).toBe(WORK_LIMIT);
+      jest.restoreAllMocks();
+    }
+  });
+
+  test("a search between the handovers that finds no way gives way to the lines' way", async () => {
+    jest
+      .spyOn(narrows, "mainSearch")
+      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce(refusedFor(NO_WAY));
+    const parts = partsOf(await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0)));
+    expect(parts.map((p) => p.coordinates)).toEqual([lines.coordinates]);
+  });
+
   test("the lines' way stands when the harbour stage finds no way out", async () => {
     jest.spyOn(narrows, "mainSearch").mockResolvedValueOnce(stuck);
     // Land all round the handover.

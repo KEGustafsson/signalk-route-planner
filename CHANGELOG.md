@@ -54,6 +54,8 @@ All notable changes to signalk-route-planner are documented here.
   The search between the harbour stages keeps to the bound less the harbour parts, so at a
   tide-timed reach it finds the way that fits with them, not one that fits only alone. Stuck at
   a handover beside the way along the lines, it takes that way instead of refusing the plan.
+  A harbour stage or a search between them that runs out of work refuses the plan with the work
+  limit; the way along the lines was offered in its place.
   With the lines' way in hand no fallback search runs; a search bounded by a route in hand that
   finds none shorter says so instead of searching for a fallback.
 - The shorter route's way joins two lines where they cross only where the lines give no way
