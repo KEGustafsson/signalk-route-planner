@@ -30,7 +30,7 @@ interface Trip {
  * A strict search at `reach`; `bounded`, under the reach at the mode's costs, else the shortest
  * route up to the trip's reach (`tighter`).
  */
-export type Run = (reach: number, maxWork: number, bounded: boolean) => Promise<Staged>;
+type Run = (reach: number, maxWork: number, bounded: boolean) => Promise<Staged>;
 type Refused = Extract<Staged, { refusal: unknown }>;
 
 /**
@@ -171,7 +171,7 @@ function asRefused(found: Extract<Staged, { ok: true }>): Refused {
  * which is no longer. Where the harbour stages or the lines' way supply the route, it is the
  * shortest only among the ways they offer.
  */
-export async function tighter(
+async function tighter(
   run: Run,
   first: Refused,
   r: { reach: number; tripReach: number; maxWork: number }
