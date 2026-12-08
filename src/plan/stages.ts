@@ -347,17 +347,25 @@ async function stagesOnce(st: Stage, from: LonLat, to: LonLat, xteLimit?: number
 
 /**
  * With the lines' way in hand, what a way between the harbour stages keeps to: `length`, the
- * lines' way's length times its slack, and `plain`, its own length, which a way found by length
- * alone must be under (`SearchLimits.byLength`).
+ * lines' way's length times its slack, the longest that stands against it; `search`, that within
+ * the stage's own bound (a tighter reach's, `now.ts`); and `plain`, the lines' way's own length
+ * within the stage's, which a way found by length alone must be under (`SearchLimits.byLength`).
  */
 interface Bounds {
   length: number;
+  search: number;
   plain: number;
 }
 
 function boundsOf(st: Stage, lines: MainFound, xteLimit: number | undefined): Bounds {
-  const plain = lengthOf(joined(mainParts(lines, xteLimit)));
-  return { length: slack(st) * plain, plain };
+  const own = lengthOf(joined(mainParts(lines, xteLimit)));
+  const length = slack(st) * own;
+  const { lengthBound, plainBound } = st.opts;
+  return {
+    length,
+    search: Math.min(lengthBound ?? Infinity, length),
+    plain: Math.min(plainBound ?? lengthBound ?? Infinity, own)
+  };
 }
 
 type Run = (a: LonLat, b: LonLat, opts: Partial<PlanOptions>) => Promise<SessionResult<Main>>;
@@ -402,7 +410,7 @@ async function between(
   const inner = await run(a, b, {
     maxWork: st.opts.maxWork - work,
     ...(bounds && {
-      lengthBound: bounds.length,
+      lengthBound: bounds.search,
       plainBound: Math.max(0, bounds.plain - harbours)
     })
   });

@@ -8,8 +8,10 @@ All notable changes to signalk-route-planner are documented here.
 
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
   route. The searches at the boat's own timing stopped after two reaches and answered "land,
-  shoals or obstacles close every way"; they now step the reach up to each route's length until
-  a route fits, the reach is the whole verdict window's, or the work is spent.
+  shoals or obstacles close every way"; they now step the reach up to the length of the shortest
+  route that passes at it until a route fits, the reach is the whole verdict window's, or the
+  work is spent. A route the search's costs (narrow water, lines, risk) found first, longer than
+  a shorter one, no longer steps the reach past where the shorter one fits.
 - Allowing a wait for the tide no longer turns an offered route into a refusal. When the gate
   finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
   when it passes; when it runs out of work it answers the work limit, never a route. A `latestDeparture` equal to the departure is planned as no wait.

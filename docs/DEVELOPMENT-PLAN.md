@@ -730,8 +730,21 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   and answered with the first search's refusal: on the review's two-gap chart the higher water
   was refused "land, shoals or obstacles close every way" where 1 m less water was offered a
   route (`__tests__/plan/now-monotonic.test.ts`). A wider reach only closes water, so no route
-  between a reach and the length of the route found there fits; stepping to the length never
-  steps past the least reach at which one does.
+  between a reach and the length of the shortest route that passes there fits; stepping to that
+  length never steps past the least reach at which one does. Decided (2026-12-08): the step is
+  that shortest route's length, not the length of the route found first. Under narrow water,
+  lines, a risk cost or weighted A* the search's first route can be longer than a shorter one
+  that passes, and stepping to it stepped past the reach that one fits: on a wall with two tidal
+  gaps and a risk cost on the short way, the ladder stepped to the long way's length, where both
+  had dried, and refused a plan that less water at the long way's gap was offered. So a reach
+  whose route is longer than it is asked once more, bounded by the reach: at the mode's costs a
+  route under it, which fits; else, the bound having refused every such way, A* orders by length
+  alone up to the trip's reach (`plainBound`), and its route is the shortest that passes there.
+  That is one more search on each reach that does not fit, not a ladder of fine steps, and a
+  reach whose first route fits is answered as before. It is exact in the search's own measure of
+  length, along its squares; a route is measured as drawn, which is no longer, and where the
+  harbour stages or the lines' way supply the route, it is the shortest among the ways they
+  offer.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).

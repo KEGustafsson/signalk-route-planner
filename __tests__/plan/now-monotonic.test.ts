@@ -9,8 +9,8 @@ import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 /**
  * Invariant 3 through `plan()` (plan §4.3, R3d): more water never refuses a route that less
- * water is offered. The searches at the boat's own timing step their reach up to each route's
- * length (`now.ts`, `tighter`), so the ladder of reaches cannot end sooner at higher water.
+ * water is offered. The searches at the boat's own timing step their reach up to the shortest
+ * passing route's length (`now.ts`, `tighter`), so the ladder cannot end sooner at higher water.
  */
 
 const NEVER = new AbortController().signal;
@@ -135,6 +135,69 @@ describe("more water never refuses what less water is offered, through plan()", 
         }
       ),
       { numRuns: 15 }
+    );
+  }, 300_000);
+});
+
+describe("a weighted search's first route longer than a shorter one that passes", () => {
+  // CodeRabbit on PR #48 (2026-12-08): a wall across x = 2000 with two tidal gaps, the short way
+  // through the first at y = 0 across water at P(UKC < 0) 0.008, the long way through the second
+  // at y = 1900. With a risk cost the search's first route is the long one, longer than the
+  // tighter reach; at that route's length both gaps have dried. The short way fits the reach.
+  function walled(dries: { short: number; long: number }): Chart {
+    const wall: Circle[] = [];
+    for (let y = -15_000; y <= 15_000; y += 200) {
+      if (Math.abs(y) > 300 && Math.abs(y - 1900) > 300) {
+        wall.push({ x: 2000, y, r: 110 });
+      }
+    }
+    return {
+      obstacles: wall,
+      risky: [{ x: 2000, y: 0, r: 700, risk: 0.008 }],
+      // Each gap dries that many seconds after the departure: the tide falls 1 m per 1000 s.
+      tidal: [
+        { x: 2000, y: 0, r: 400, needs: 10 - dries.short / 1000 },
+        { x: 2000, y: 1900, r: 400, needs: 10 - dries.long / 1000 }
+      ],
+      tide: (t) => 10 - (t - NOW) / 1_000_000
+    };
+  }
+
+  async function weighted(chart: Chart) {
+    const r = await plan(
+      syntheticApi(chart),
+      { from: at(0, 0), to: at(4000, 0), departure: NOW, speed: 3, riskWeight: 3 },
+      NEVER,
+      NOW,
+      { ...DEFAULT_PLAN, maxWork: 20_000_000 }
+    );
+    return { r, body: r.body as Body };
+  }
+
+  test("the short way is offered, though the long way the search found first has dried", async () => {
+    const { r, body } = await weighted(walled({ short: 1400, long: 1000 }));
+    expect(r.status).toBe(200);
+    expect(body.timing?.holds).toBe("now");
+    expect(body.check?.legs.every((l) => l.status === "ok")).toBe(true);
+    expect(lengthOf(body.route?.coordinates ?? [])).toBeLessThan(4500);
+  });
+
+  test("property: more water at the long way's gap never refuses what less is offered", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1350, max: 1550 }),
+        fc.integer({ min: 800, max: 1200 }),
+        fc.integer({ min: 20, max: 300 }),
+        async (short, long, later) => {
+          const low = await weighted(walled({ short, long }));
+          if (low.r.status !== 200) {
+            return true;
+          }
+          const high = await weighted(walled({ short, long: long + later }));
+          return high.r.status === 200 || high.body.reason === WORK_LIMIT;
+        }
+      ),
+      { numRuns: 20 }
     );
   }, 300_000);
 });
