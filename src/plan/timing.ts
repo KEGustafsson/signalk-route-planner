@@ -291,7 +291,8 @@ function cutsOf(
  * over a window within the one it passed at. A cut leg is sailed along its pieces, which may be a
  * little longer than the leg: each leg's window ends as late as every leg before it, cut, makes
  * the boat, so it holds whichever were. A window past the
- * session's end does not pass, nor does any leg once the work reaches `maxWork`. One session
+ * session's end does not pass, nor does any leg once the work reaches `maxWork`, which the
+ * ladder answers as its work limit, not as a leg that fails (`now.ts`). One session
  * per corridor, `params` with the part's `xteLimit`.
  */
 export async function passesAtOwnTiming(

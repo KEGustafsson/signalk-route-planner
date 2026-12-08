@@ -216,6 +216,23 @@ interface Tally {
   first: Refused;
 }
 
+/**
+ * Adds a step's work to the ladder's, every search's and every check's alike; the ladder's answer
+ * once that reaches `maxWork`: the work limit, never a route (invariant 5). A check the limit cut
+ * short reads as a leg that does not pass, and a route found on the last of the work was found by
+ * a search that may have stopped short of a better one: neither is an answer (CodeRabbit on PR
+ * #50, 2026-12-08).
+ */
+function spend(t: Tally, work: number, maxWork: number): Done | undefined {
+  t.work += work;
+  return t.work >= maxWork ? exhausted(t) : undefined;
+}
+
+/** The ladder's answer when its work is spent. */
+const exhausted = (t: Tally): Done => ({
+  done: { found: limited(t.first, t.work, t.squares), holds: "trip" }
+});
+
 type Done = { done: { found: Staged; holds: Holds } };
 type Found = Extract<Staged, { ok: true }>;
 
@@ -283,13 +300,16 @@ async function rungAt(
 async function ownTiming(r: Ladder, route: Found, t: Tally): Promise<Found | Done | undefined> {
   const left = r.maxWork - t.work;
   if (left <= 0) {
-    return undefined;
+    return exhausted(t);
   }
   const checked = await r.own(route, left);
   if (!checked.ok) {
     return { done: { found: checked, holds: "trip" } };
   }
-  t.work += checked.value.work;
+  const over = spend(t, checked.value.work, r.maxWork);
+  if (over) {
+    return over;
+  }
   return checked.value.passes ? { ...route, parts: checked.value.parts } : undefined;
 }
 
@@ -306,19 +326,22 @@ async function asked(
 ): Promise<Done | { route: Found; length: number } | { refused: Refused }> {
   const left = maxWork - t.work;
   if (left <= 0) {
-    return { done: { found: limited(t.first, t.work, t.squares), holds: "trip" } };
+    return exhausted(t);
   }
   const again = await run(reach, left, bounded);
   if ("error" in again) {
     return { done: { found: again, holds: "trip" } };
   }
-  t.work += again.work;
-  if (again.ok) {
-    t.squares += again.squares;
-    return { route: again, length: lengthOf(joined(again.parts)) };
+  t.squares += again.ok ? again.squares : again.refusal.squares;
+  const over = spend(t, again.work, maxWork);
+  // A search's own work-limit refusal says it with its own refusal.
+  if (!again.ok && again.refusal.reason === WORK_LIMIT) {
+    return refusal(again, t);
   }
-  t.squares += again.refusal.squares;
-  return again.refusal.reason === WORK_LIMIT ? refusal(again, t) : { refused: again };
+  if (over) {
+    return over;
+  }
+  return again.ok ? { route: again, length: lengthOf(joined(again.parts)) } : { refused: again };
 }
 
 /** A strict search's refusal as the ladder's answer: the work limit, or why, at its timing. */

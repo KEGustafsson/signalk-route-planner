@@ -886,7 +886,11 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   toward the pole, and CodeRabbit found piece 92 of 111 of a 55 km leg at 60° N sailed 6.5 s past
   its window (`__tests__/plan/own-timing.test.ts` holds every piece's window over its sailing
   time at any latitude). The pieces are a little longer than the leg, so each leg's window also
-  ends as late as every leg before it, were it cut, makes the boat. When every leg passes the route is offered, `timing.holds: "now"`. That window lies
+  ends as late as every leg before it, were it cut, makes the boat. The check's work is the
+  ladder's, and the ladder ends with the work limit once its work reaches `maxWork`, by a search
+  or by this check alike (`spend` in `src/plan/now.ts`, 2026-12-08): a route found on the last
+  of the work is not offered, and a check the limit cut short does not read as a leg that fails,
+  which after a fallback route had the fallback offered (invariant 5). When every leg passes the route is offered, `timing.holds: "now"`. That window lies
   within the window of a reach of the route's own length, which holds for any route that long,
   so the check passes what the next reach would and more where the route runs round from the
   straight line: a wall with a tidal gap and the only way on 7 km north of it, where the reach
