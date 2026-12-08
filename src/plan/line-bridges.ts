@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { Heap } from "../search/heap";
+import { LegGrid, PointKeys } from "./line-grid";
 
 /** Where a line graph's ends and its lines' dead ends join other lines (`fairway.ts`). */
 
@@ -31,19 +32,37 @@ export function nearestOn(p: LonLat, a: LonLat, b: LonLat): LonLat {
 }
 
 /**
+ * Legs whose angle has a sine below this, as their degrees lie, run parallel. Closer to parallel,
+ * where they meet is lost in rounding: legs along one another within a few ulps were found to
+ * cross at points hundreds of metres apart, and up to half a metre off a leg, by which leg came
+ * first (2026-12-08). At this angle two legs 25 km long part by a quarter of a millimetre.
+ */
+const PARALLEL = 1e-8;
+
+/**
  * Where segments a–b and c–d cross, strictly inside both, in a local plane at a (short
- * distances); none when they do not cross or run parallel. Longitudes are taken as they lie,
- * within half a turn of a's.
+ * distances); none when they do not cross or run parallel (`PARALLEL`). Longitudes are taken as
+ * they lie, within half a turn of a's. The same legs either way round answer alike within
+ * rounding, but where they touch at an end one way round may find a crossing there and the other
+ * not: `crossings` takes such a point, within SNAP of the end, for a T.
  */
 export function crossingOf(a: LonLat, b: LonLat, c: LonLat, d: LonLat): LonLat | undefined {
   const k = Math.cos((a[1] * Math.PI) / 180);
   const b0 = unwrapped(b[0], a[0]);
   const c0 = unwrapped(c[0], a[0]);
   const d0 = unwrapped(d[0], c0);
-  const rx = (b0 - a[0]) * k;
+  const rl = b0 - a[0];
   const ry = b[1] - a[1];
-  const sx = (d0 - c0) * k;
+  const sl = d0 - c0;
   const sy = d[1] - c[1];
+  // In degrees, the same whichever leg comes first, so both ways round call the legs parallel
+  // alike.
+  const cross = rl * sy - ry * sl;
+  if (cross * cross <= PARALLEL * PARALLEL * (rl * rl + ry * ry) * (sl * sl + sy * sy)) {
+    return undefined;
+  }
+  const rx = rl * k;
+  const sx = sl * k;
   const qx = (c0 - a[0]) * k;
   const qy = c[1] - a[1];
   const den = rx * sy - ry * sx;
@@ -89,134 +108,193 @@ function perLine<T extends { i: number; at: LonLat; d: number }>(
   return out;
 }
 
-/** The joins of `e` within `reach` to the legs `which` allows (`perLine`). */
+/** Degrees of latitude a distance spans at most: a degree is at least 110 km. */
+const latSpan = (metres: number): number => metres / 110_000;
+
+/** Degrees of longitude `dLat` degrees of distance span at most, at latitude `lat` give or take `dLat`. */
+const lonSpan = (dLat: number, lat: number): number =>
+  dLat / Math.max(Math.cos((Math.abs(lat) + dLat) * (Math.PI / 180)), 1e-6);
+
+/**
+ * The joins of `e` within `reach` to the legs of `grid` that `which` allows (`perLine`). Only
+ * the legs whose box lies within `reach` of `e` are measured: the others' nearest points lie
+ * farther.
+ */
 export function nearest(
-  legs: [LonLat, LonLat][],
+  grid: LegGrid,
   e: LonLat,
   reach: number,
   lineOf?: readonly number[],
   which: (i: number) => boolean = () => true
 ): { i: number; at: LonLat }[] {
-  const found = legs
-    .map(([a, b], i) => ({ i, at: nearestOn(e, a, b) }))
-    .filter((j) => which(j.i))
-    .map((j) => ({ ...j, d: haversine(e, j.at) }))
-    .filter((j) => j.d <= reach);
+  const dLat = latSpan(reach);
+  const dLon = lonSpan(dLat, e[1]);
+  const found: { i: number; at: LonLat; d: number }[] = [];
+  for (const i of grid.around(e[0] - dLon, e[1] - dLat, e[0] + dLon, e[1] + dLat)) {
+    if (!which(i)) {
+      continue;
+    }
+    const [a, b] = grid.legs[i] as [LonLat, LonLat];
+    const at = nearestOn(e, a, b);
+    const d = haversine(e, at);
+    if (d <= reach) {
+      found.push({ i, at, d });
+    }
+  }
   return perLine(found, lineOf).map(({ i, at }) => ({ i, at }));
 }
 
 /** How much farther along the lines than straight a bridged point must be: a shortcut, no detour. */
 const BRIDGE_DETOUR = 2;
 
-type Adjacent = Map<string, [string, number][]>;
+/**
+ * The legs' endpoints as a graph by point number (`PointKeys`): each endpoint's neighbours and
+ * the legs' lengths, in leg order, and how many leg ends each point is.
+ */
+class Endpoints {
+  readonly ends: Int32Array;
+  readonly uses: Int32Array;
+  private readonly start: Int32Array;
+  private readonly next: Int32Array;
+  private readonly lengths: Float64Array;
+  private readonly dist: Float64Array;
+  private readonly heap = new Heap<number>();
 
-/** Each endpoint's neighbours along the legs, with the leg's length, by endpoint key. */
-function adjacency(legs: [LonLat, LonLat][], keys: readonly [string, string][]): Adjacent {
-  const next: Adjacent = new Map();
-  const add = (p: string, q: string, d: number): void => {
-    const list = next.get(p);
-    if (list) {
-      list.push([q, d]);
-    } else {
-      next.set(p, [[q, d]]);
+  constructor(legs: readonly (readonly [LonLat, LonLat])[], keys: PointKeys) {
+    const n = legs.length;
+    this.ends = new Int32Array(2 * n);
+    legs.forEach(([a, b], i) => {
+      this.ends[2 * i] = keys.of(a);
+      this.ends[2 * i + 1] = keys.of(b);
+    });
+    const count = keys.size;
+    this.uses = new Int32Array(count);
+    for (const k of this.ends) {
+      (this.uses[k] as number)++;
     }
-  };
-  legs.forEach(([a, b], i) => {
-    const [ka, kb] = keys[i] as [string, string];
-    const d = haversine(a, b);
-    add(ka, kb, d);
-    add(kb, ka, d);
-  });
-  return next;
-}
+    this.start = new Int32Array(count + 1);
+    for (let k = 0; k < count; k++) {
+      this.start[k + 1] = (this.start[k] as number) + (this.uses[k] as number);
+    }
+    const fill = this.start.slice(0, count);
+    this.next = new Int32Array(2 * n);
+    this.lengths = new Float64Array(2 * n);
+    legs.forEach(([a, b], i) => {
+      const d = haversine(a, b);
+      const ka = this.ends[2 * i] as number;
+      const kb = this.ends[2 * i + 1] as number;
+      this.next[fill[ka] as number] = kb;
+      this.lengths[(fill[ka] as number)++] = d;
+      this.next[fill[kb] as number] = ka;
+      this.lengths[(fill[kb] as number)++] = d;
+    });
+    this.dist = new Float64Array(count).fill(Infinity);
+  }
 
-/** Distance along the legs from the endpoint `from` to every endpoint within `limit` metres, by endpoint key. */
-function alongLegs(next: Adjacent, from: string, limit: number): Map<string, number> {
-  const dist = new Map<string, number>([[from, 0]]);
-  const open = new Heap<string>();
-  open.push(from, 0);
-  while (open.size > 0) {
-    const k = open.pop();
-    const here = dist.get(k) as number;
-    for (const [to, d] of next.get(k) ?? []) {
-      const there = here + d;
-      if (there <= limit && there < (dist.get(to) ?? Infinity)) {
-        dist.set(to, there);
-        open.push(to, there);
+  /**
+   * Distance along the legs from endpoint `from` to every endpoint within `limit` metres, by
+   * point number, Infinity beyond; valid until the next call.
+   */
+  along(from: number, limit: number, reached: number[]): Float64Array {
+    const { dist, heap, start, next, lengths } = this;
+    for (const k of reached) {
+      dist[k] = Infinity;
+    }
+    reached.length = 0;
+    dist[from] = 0;
+    reached.push(from);
+    heap.push(from, 0);
+    while (heap.size > 0) {
+      const k = heap.pop();
+      const here = dist[k] as number;
+      for (let e = start[k] as number; e < (start[k + 1] as number); e++) {
+        const to = next[e] as number;
+        const there = here + (lengths[e] as number);
+        if (there <= limit && there < (dist[to] as number)) {
+          if (dist[to] === Infinity) {
+            reached.push(to);
+          }
+          dist[to] = there;
+          heap.push(to, there);
+        }
       }
     }
+    return dist;
   }
-  return dist;
 }
 
 /**
  * The dead ends of the lines, each with the nearest points within `bridge` that the lines reach
  * only BRIDGE_DETOUR times farther round, if at all: lines drawn from fairway areas end where the
  * areas leave a gap, and a way on across the gap is a leg like any other, checked as they are.
+ * `on` is the legs' grid and point numbers, made for them when not given.
  */
 export function bridges(
-  legs: [LonLat, LonLat][],
+  legs: readonly (readonly [LonLat, LonLat])[],
   bridge: number,
-  lineOf?: readonly number[]
+  lineOf?: readonly number[],
+  on: { grid: LegGrid; keys: PointKeys } = { grid: new LegGrid(legs, 0), keys: new PointKeys() }
 ): { e: LonLat; near: { i: number; at: LonLat }[] }[] {
-  // Each leg's two endpoint keys, made once: every step below reads them.
-  const key = (p: LonLat): string => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
-  const keys = legs.map(([a, b]): [string, string] => [key(a), key(b)]);
-  const seen = new Map<string, number>();
-  for (const pair of keys) {
-    for (const k of pair) {
-      seen.set(k, (seen.get(k) ?? 0) + 1);
-    }
-  }
-  const dead: { e: LonLat; k: string }[] = [];
-  legs.forEach((leg, i) => {
-    const pair = keys[i] as [string, string];
-    leg.forEach((e, end) => {
-      const k = pair[end] as string;
-      if (seen.get(k) === 1) {
-        dead.push({ e, k });
-      }
-    });
-  });
-  const next = adjacency(legs, keys);
-  // A leg whose bounds lie farther than `bridge` from a dead end is not looked at: degrees of
-  // latitude are at least 110 km, so the margin is never short.
-  const dLat = bridge / 110_000;
+  const { grid } = on;
+  const points = new Endpoints(legs, on.keys);
+  // A leg whose bounds lie farther than `bridge` from a dead end is not looked at.
+  const dLat = latSpan(bridge);
   // A leg's longitudes as it lies, b's within half a turn of a's: across the antimeridian its
   // bounds run past 180.
-  const bounds = legs.map(([a, b]) => {
+  const bounds = new Float64Array(4 * legs.length);
+  legs.forEach(([a, b], i) => {
     const b0 = unwrapped(b[0], a[0]);
-    return [Math.min(a[0], b0), Math.min(a[1], b[1]), Math.max(a[0], b0), Math.max(a[1], b[1])];
+    bounds[4 * i] = Math.min(a[0], b0);
+    bounds[4 * i + 1] = Math.min(a[1], b[1]);
+    bounds[4 * i + 2] = Math.max(a[0], b0);
+    bounds[4 * i + 3] = Math.max(a[1], b[1]);
   });
-  return dead.map(({ e, k }) => {
-    const dLon = dLat / Math.max(Math.cos((Math.abs(e[1]) + dLat) * (Math.PI / 180)), 1e-6);
-    const within = (i: number): boolean => {
-      const [x0, y0, x1, y1] = bounds[i] as [number, number, number, number];
-      // The dead end's longitude taken nearest the leg's middle, so a leg across the
-      // antimeridian, or on its far side, is looked at as it lies.
-      const x = unwrapped(e[0], (x0 + x1) / 2);
-      return x >= x0 - dLon && x <= x1 + dLon && e[1] >= y0 - dLat && e[1] <= y1 + dLat;
-    };
-    const round = alongLegs(next, k, 2 * BRIDGE_DETOUR * bridge);
-    const viaLines = (i: number, at: LonLat): number => {
-      const [a, b] = legs[i] as [LonLat, LonLat];
-      const [ka, kb] = keys[i] as [string, string];
-      return Math.min(
-        (round.get(ka) ?? Infinity) + haversine(a, at),
-        (round.get(kb) ?? Infinity) + haversine(b, at)
-      );
-    };
-    const found: { i: number; at: LonLat; d: number }[] = [];
-    legs.forEach(([a, b], i) => {
-      if (!within(i)) {
+  const reached: number[] = [];
+  const out: { e: LonLat; near: { i: number; at: LonLat }[] }[] = [];
+  legs.forEach((leg, li) => {
+    leg.forEach((e, end) => {
+      const k = points.ends[2 * li + end] as number;
+      if (points.uses[k] !== 1) {
         return;
       }
-      const at = nearestOn(e, a, b);
-      const d = haversine(e, at);
-      if (d > 0 && d <= bridge && viaLines(i, at) > BRIDGE_DETOUR * d) {
-        found.push({ i, at, d });
+      const dLon = lonSpan(dLat, e[1]);
+      const within = (i: number): boolean => {
+        const x0 = bounds[4 * i] as number;
+        const x1 = bounds[4 * i + 2] as number;
+        // The dead end's longitude taken nearest the leg's middle, so a leg across the
+        // antimeridian, or on its far side, is looked at as it lies.
+        const x = unwrapped(e[0], (x0 + x1) / 2);
+        return (
+          x >= x0 - dLon &&
+          x <= x1 + dLon &&
+          e[1] >= (bounds[4 * i + 1] as number) - dLat &&
+          e[1] <= (bounds[4 * i + 3] as number) + dLat
+        );
+      };
+      // Distances along the lines from the dead end, found on the first leg near enough.
+      let round: Float64Array | undefined;
+      const viaLines = (i: number, at: LonLat): number => {
+        round ??= points.along(k, 2 * BRIDGE_DETOUR * bridge, reached);
+        const [a, b] = legs[i] as [LonLat, LonLat];
+        return Math.min(
+          (round[points.ends[2 * i] as number] as number) + haversine(a, at),
+          (round[points.ends[2 * i + 1] as number] as number) + haversine(b, at)
+        );
+      };
+      const found: { i: number; at: LonLat; d: number }[] = [];
+      for (const i of grid.around(e[0] - dLon, e[1] - dLat, e[0] + dLon, e[1] + dLat)) {
+        if (!within(i)) {
+          continue;
+        }
+        const [a, b] = legs[i] as [LonLat, LonLat];
+        const at = nearestOn(e, a, b);
+        const d = haversine(e, at);
+        if (d > 0 && d <= bridge && viaLines(i, at) > BRIDGE_DETOUR * d) {
+          found.push({ i, at, d });
+        }
       }
+      out.push({ e, near: perLine(found, lineOf) });
     });
-    return { e, near: perLine(found, lineOf) };
   });
+  return out;
 }

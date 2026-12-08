@@ -5,6 +5,7 @@ import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import type { Graph } from "./fairway";
 import { LINE_GRAPHS, lineGraph, shortest } from "./fairway";
+import { LineMemo } from "./line-base";
 import { strictMode } from "./modes";
 import { checkLeg } from "./search";
 
@@ -113,11 +114,14 @@ export function markedFairway(
     bridge: number;
     weight: number;
     exhausted: () => boolean;
+    /** The plan's line bases (`LineMemo`); absent, this call's own. */
+    lines?: LineMemo;
   }
 ): MarkedWay | undefined {
+  const memo = c.lines ?? new LineMemo();
   // Each graph of the lines in turn, as the fairway stage asks (`LINE_GRAPHS`, plan §4.4).
   for (const how of LINE_GRAPHS) {
-    const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge, how);
+    const g = lineGraph(session, [a, b], c.draft, c.reach, c.bridge, how, memo);
     if (!g) {
       return undefined;
     }
@@ -137,18 +141,21 @@ function markedOn(
   c: Parameters<typeof markedFairway>[2]
 ): MarkedWay | undefined {
   const strict = strictMode(c.rule);
-  /** Each checked leg's factor: 1 passing, 1 + weight failing but crossable, else Infinity. */
-  const priced = new Map<string, number>();
-  const key = (p: number, q: number): string => (p < q ? `${p}-${q}` : `${q}-${p}`);
+  /**
+   * Each checked pair's factor: 1 passing, 1 + weight failing but crossable, else Infinity; 0
+   * not checked yet, priced as passing.
+   */
+  const priced = new Float64Array(g.pairs);
+  const key = (p: number, q: number): number => g.pairOf(p, q);
   for (let round = 0; round < MARKED_ROUNDS; round++) {
-    const path = shortest(g, from, to, (kk) => priced.get(kk) ?? 1);
+    const path = shortest(g, from, to, (pair) => priced[pair] || 1);
     if (!path) {
       return undefined;
     }
     let fresh = false;
     for (let i = 1; i < path.length; i++) {
       const kk = key(path[i - 1] as number, path[i] as number);
-      if (priced.has(kk)) {
+      if (priced[kk] !== 0) {
         continue;
       }
       if (c.exhausted()) {
@@ -159,13 +166,13 @@ function markedOn(
         g.points[path[i - 1] as number] as LonLat,
         g.points[path[i] as number] as LonLat
       );
-      priced.set(kk, strict.joins(v) ? 1 : crossable(v) ? 1 + c.weight : Infinity);
+      priced[kk] = strict.joins(v) ? 1 : crossable(v) ? 1 + c.weight : Infinity;
       fresh = true;
     }
     if (!fresh) {
       const points = path.map((n) => g.points[n] as LonLat);
       const fails = (i: number): boolean =>
-        priced.get(key(path[i - 1] as number, path[i] as number)) !== 1;
+        priced[key(path[i - 1] as number, path[i] as number)] !== 1;
       return narrowed(points, fails, (p, q) => strict.joins(checkLeg(session, p, q)), c.exhausted);
     }
   }

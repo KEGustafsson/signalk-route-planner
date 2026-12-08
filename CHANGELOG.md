@@ -4,8 +4,38 @@ All notable changes to signalk-route-planner are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Plans take less of the server's time, with the same routes: a plan lists and cuts each
+  region's charted lines once an index, builds each graph of them from that, and looks their
+  legs up by a grid; A\* finds a square's neighbours without a record each; the steered search's
+  guide takes one square root where it took two a segment; pricing a leg's narrow water and line
+  distance makes no array a square; a raster block takes 128 kB instead of 197 kB. GK
+  Port–Stenskär takes 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
+- The shorter route is not looked for beside a route that lies so near the straight line between
+  its ends that no way could save enough (Parainen–Nauvo: 166 000 work less).
+- Drawing a route tight no longer prices a leg its check closes, nor a leg twice, and stops
+  pricing narrow water at the plan's work limit. The reply's `work` falls by up to 2 % where it
+  did; the routes are the same.
+- A trip planned in a corridor is not prepared again after its plan, and a request for the same
+  trip asks signalk-underkeel for the corridor it holds before surveying and building again,
+  also when the corridor's build ended after the request that started it was answered 503.
+- Waiting en route builds its schedule between turns of the event loop, and past 3 million
+  leave times refuses with "the wait schedule reached its size limit" instead of holding the
+  server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.
+
 ### Fixed
 
+- A trip planned again in a wider region states the work of both its plans in `work`, not the
+  last plan's alone.
+- Two charted lines that run along one another are no longer joined at a point rounding chose,
+  which differed by hundreds of metres with the order the chart listed them in.
+- A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
+  with why it stopped and the work done, never a route the provider still gave it nor the
+  provider's own error, also when stopped while its chart index is prepared or widened; the
+  plugin stopping no longer answers the plan 503.
+- A plan not over a prepared chart index lists the charted lines again in each search session,
+  so its shorter route sees the lines of the index it runs on, not an older one's.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
   route. The searches at the boat's own timing stopped after two reaches and answered "land,
   shoals or obstacles close every way"; they now step the reach up to the length of the shortest

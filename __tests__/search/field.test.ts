@@ -4,7 +4,7 @@ import { frameAt, haversine } from "../../src/foundation/geo";
 import type { Raster, Session, Verdict } from "../../src/oracle/contract";
 import { RASTER } from "../../src/oracle/contract";
 import { Field, fieldOf, hasRaster, rasterOf, settledCheck } from "../../src/search/field";
-import { bowOf, cellsOf } from "../../src/search/field-geometry";
+import { bowOf, boxCorridor, cellSide, cellsOf } from "../../src/search/field-geometry";
 import type { PassRule } from "../../src/search/passes";
 import { OK_ONLY } from "../../src/search/passes";
 
@@ -241,6 +241,32 @@ describe("a box on the raster", () => {
     const f = field(session(but({ "50,50": land })));
     expect(f.box(at(10, 30), at(30, 10))).toBe(true);
     expect(f.box(at(40, 60), at(60, 40))).toBe(false);
+  });
+
+  test("property: a row of open water longer than a byte counts is passed, a closed cell past it found", () => {
+    // Boxes 12 cells tall and up to 900 wide: rows run across up to five blocks of 256 cells.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 900 }),
+        fc.option(fc.integer({ min: 0, max: 900 }), { nil: undefined }),
+        fc.integer({ min: 4, max: 9 }),
+        (width, x, y) => {
+          const bad = x === undefined ? {} : { [`${x},${y}`]: land };
+          const f = field(session(but(bad), { halfWidth: 0 }));
+          const [sw, ne] = [at(2, 12), at(2 + width, 2)];
+          const v = f.box(sw, ne);
+          // The box reads cells as far as its corridor grows past it, more as it widens: a
+          // closed cell there may keep it from passing, so only one past that is asserted.
+          const grow = Math.ceil(boxCorridor(sw, ne, 0, { n: N, cell: cellSide(Z) })?.grow ?? 0);
+          if (x === undefined || x >= 2 + width + grow + 1) {
+            return v === true;
+          }
+          // A cell wholly inside the box fails it; one at its edge is left as it falls.
+          return x < 2 || x > width ? true : v === false;
+        }
+      ),
+      { numRuns: 300 }
+    );
   });
 
   test("is not known with a closed cell in the ring its verdict reads past it", () => {

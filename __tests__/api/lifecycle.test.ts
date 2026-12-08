@@ -80,7 +80,7 @@ describe("a running plan is aborted", () => {
     delete g[PLANNING_API];
   });
 
-  test("when the plugin stops: 503, its session's signal aborted", async () => {
+  test("when the plugin stops: 422 with why, its session's signal aborted", async () => {
     const w = waiting();
     g[PLANNING_API] = w.api;
     const { plugin, plan } = mounted();
@@ -90,7 +90,8 @@ describe("a running plan is aborted", () => {
     expect(w.signals).toHaveLength(1);
     plugin.stop();
     const r = await p.answered;
-    expect(r.code).toBe(503);
+    // The stopped reply (decided 2026-12-08), not the provider's 503 for its aborted session.
+    expect(r).toEqual({ code: 422, body: { reason: "plugin stopped" } });
     expect(w.signals[0]?.aborted).toBe(true);
   });
 
@@ -102,7 +103,7 @@ describe("a running plan is aborted", () => {
     const first = plan(TRIP);
     await flush();
     plugin.start({}, () => undefined);
-    expect((await first.answered).code).toBe(503);
+    expect(await first.answered).toEqual({ code: 422, body: { reason: "plugin restarted" } });
     expect(w.signals[0]?.aborted).toBe(true);
     const second = plan(TRIP);
     await flush();

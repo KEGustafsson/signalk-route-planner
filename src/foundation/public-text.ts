@@ -15,7 +15,7 @@ const SEGMENT = String.raw`(?:[^\s'"\`;,()<>]|'(?=[^\s'"\`;,()<>]))*[^\s'"\`;,()
  * (`\\host\share`). It starts where no word, URL, relative path or `<path>` goes on
  * (`https://h/p`, `1/2`, `m/s` and `~/x` are left alone) and ends before a
  * space, quote, bracket, separator or a closing `.` or `:`, unless the word
- * after the space goes on with a path separator, as in `C:\Users\A Smith\x`.
+ * after the space goes on with a path separator, as in `D:\Charts\A Smith\x`.
  */
 const FILE_PATH = new RegExp(
   String.raw`(?<![\w:/.~\\>-])(?:[A-Za-z]:)?[\\/]${SEGMENT}(?:\s+[^\s'"\`;,()<>\\/]*[\\/]${SEGMENT})*`,
@@ -26,7 +26,7 @@ const FILE_PATH = new RegExp(
  * An absolute path in quotes, as Node's errors give one, hidden to its closing
  * quote: the first one followed by the end or a space, perhaps after
  * punctuation, where the next word holds no path separator. A quote inside a
- * name (`'/home/O'Reilly/x'`, `'/srv/Jones' files/x'`) does not close it.
+ * name (`'/srv/O'Reilly/x'`, `'/srv/Jones' files/x'`) does not close it.
  */
 const QUOTED_PATH = new RegExp(
   String.raw`(['"\`])((?:[A-Za-z]:)?[\\/][^\n]*?)\1(?=[,;:.)\]]*(?:$|\s(?![^\s'"\`]*[\\/])))`,

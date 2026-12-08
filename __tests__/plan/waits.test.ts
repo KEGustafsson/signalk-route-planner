@@ -3,6 +3,7 @@ import { parsePlanRequest } from "../../src/api/plan-request";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import { leaveTimes } from "../../src/plan/leave-times";
+import * as waitTable from "../../src/plan/wait-table";
 import type { PlanningApiV1 } from "../../src/oracle/contract";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi, xy } from "../helpers/synthetic-oracle";
@@ -68,6 +69,7 @@ interface Over {
   waitPoints?: LonLat[];
   areas?: Chart["areas"];
   api?: (a: PlanningApiV1) => PlanningApiV1;
+  signal?: AbortSignal;
 }
 
 async function planned(over: Over) {
@@ -91,7 +93,7 @@ async function planned(over: Over) {
       ...(over.fallback !== undefined && { fallback: over.fallback }),
       ...(over.notForNavigation && { accept: ["NOT_FOR_NAVIGATION"] })
     },
-    NEVER,
+    over.signal ?? NEVER,
     NOW,
     // The fallback's search around both bars, at a trip's worth of corridor work.
     { ...DEFAULT_PLAN, maxWork: 3_000_000 }
@@ -156,6 +158,155 @@ describe("waiting en route", () => {
     });
     expect(r.status).toBe(422);
     expect(body.gate?.reason).toMatch(/no place with room to swing/);
+  });
+
+  test("a plan aborted while its wait schedule is built stops there, as an aborted session does", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): the table went on being built a leg a turn after the
+    // plugin stopped. The plan is aborted once the schedule's sessions are done, before its table.
+    const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;
+    const stop = new AbortController();
+    let after = 0;
+    const stopping = (a: PlanningApiV1): PlanningApiV1 => {
+      let timing = 0;
+      return {
+        ...a,
+        routeCheck: (body, signal) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.routeCheck(body, signal);
+        },
+        session: async (params, signal, job) => {
+          after += stop.signal.aborted ? 1 : 0;
+          const r = await a.session(params, signal, job);
+          if (params.until > horizonEnd && params.until <= horizonEnd + 30 * 60_000) {
+            timing++;
+            // The gate's, the waiting places', then the wait schedule's pass windows.
+            if (timing === 3) {
+              stop.abort(new Error("the plan was stopped"));
+            }
+          }
+          return r;
+        }
+      };
+    };
+    const { r, body } = await planned({
+      latest: NOW + 24 * HOUR,
+      waitEnRoute: true,
+      api: stopping,
+      signal: stop.signal
+    });
+    expect(stop.signal.aborted).toBe(true);
+    expect(r.status).toBe(422);
+    expect(body.route).toBeUndefined();
+    expect(body.reason).toBe("the plan was stopped");
+    // Nothing more is asked of the planning API once the plan is aborted.
+    expect(after).toBe(0);
+  });
+
+  describe("aborted while the table is built", () => {
+    // CodeRabbit on PR #49 (2026-12-08): at a pause mid-table, and in a table that ends before
+    // its first pause. Either way the plan stops with the abort's reason, asking nothing more.
+    const real = waitTable.timetable;
+    async function aborting(table: (stop: AbortController) => typeof real) {
+      const stop = new AbortController();
+      let after = 0;
+      const counting = (a: PlanningApiV1): PlanningApiV1 => ({
+        ...a,
+        routeCheck: (body, signal) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.routeCheck(body, signal);
+        },
+        session: (params, signal, job) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.session(params, signal, job);
+        }
+      });
+      const spy = jest.spyOn(waitTable, "timetable").mockImplementation(table(stop));
+      try {
+        const { r, body } = await planned({
+          latest: NOW + 24 * HOUR,
+          waitEnRoute: true,
+          api: counting,
+          signal: stop.signal
+        });
+        return { r, body, after, aborted: stop.signal.aborted };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    test("at a pause after the table was begun", async () => {
+      let pauses = 0;
+      const got = await aborting(
+        (stop) => (g, legs, places, gated, pause, most) =>
+          real(
+            g,
+            legs,
+            places,
+            gated,
+            () => {
+              pauses++;
+              if (pauses === 2) {
+                stop.abort(new Error("the plan was stopped"));
+              }
+              return pause();
+            },
+            most
+          )
+      );
+      expect({ ...got, body: got.body.reason, r: got.r.status, pauses }).toEqual({
+        r: 422,
+        body: "the plan was stopped",
+        after: 0,
+        aborted: true,
+        pauses: 2
+      });
+    });
+
+    test("in a table that ends before its first pause, with no departure", async () => {
+      const got = await aborting((stop) => () => {
+        stop.abort(new Error("the plan was stopped"));
+        return Promise.resolve(undefined);
+      });
+      expect({ r: got.r.status, reason: got.body.reason, after: got.after }).toEqual({
+        r: 422,
+        reason: "the plan was stopped",
+        after: 0
+      });
+    });
+  });
+
+  test("a plan aborted in a session that answers an error of its own names the abort", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): the waiting places' session is aborted, "plugin
+    // stopped", and answers "the index is rebuilding"; the plan says why it stopped.
+    const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;
+    const stop = new AbortController();
+    const aborting = (a: PlanningApiV1): PlanningApiV1 => {
+      let timing = 0;
+      return {
+        ...a,
+        session: (params, signal, job) => {
+          if (params.until > horizonEnd && params.until <= horizonEnd + 30 * 60_000) {
+            timing++;
+            if (timing === 2) {
+              stop.abort(new Error("plugin stopped"));
+              return Promise.resolve({ ok: false, status: 503, error: "the index is rebuilding" });
+            }
+          }
+          return a.session(params, signal, job);
+        }
+      };
+    };
+    const { r, body } = await planned({
+      latest: NOW + 24 * HOUR,
+      waitEnRoute: true,
+      api: aborting,
+      signal: stop.signal
+    });
+    expect({ status: r.status, reason: body.reason, route: body.route }).toEqual({
+      status: 422,
+      reason: "plugin stopped",
+      route: undefined
+    });
   });
 
   test("timing that stops on the planning API's error answers with the reason, never a route", async () => {

@@ -1,4 +1,10 @@
-import type { PlanningApiV1, Prepared, PrepareResult } from "../../src/oracle/contract";
+import type {
+  Bbox,
+  PlanningApiV1,
+  Prepared,
+  PrepareResult,
+  Survey
+} from "../../src/oracle/contract";
 import { canPrepare, PLANNING_API } from "../../src/oracle/contract";
 import fc from "fast-check";
 import { haversine } from "../../src/foundation/geo";
@@ -15,11 +21,14 @@ import {
   snugRegion,
   tripLimits,
   tripDraft,
+  tripKey,
   tripRegion
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
 import { DEFAULT_PLAN } from "../../src/plan/options";
-import type { Synthetic } from "../helpers/synthetic-oracle";
+import { plan } from "../../src/plan/plan";
+import { boxOf, surveyRegion } from "../../src/plan/corridor";
+import type { Chart, Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 /** Charts for a trip past the chart box (plan §4.2, R2): signalk-underkeel's prepare. */
@@ -248,6 +257,39 @@ describe("Preparer", () => {
     asked.length = 0;
     await new Preparer(1000).forTrip(api, from, to, stop, undefined, "whole");
     expect(asked).toEqual([{ region: searchRegion(from, to), held: false }]);
+  });
+
+  test("a corridor used again is the latest kept: the next trip's drops the oldest unused", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): corridors A to H kept, A used again, I kept: B goes.
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      // Only a corridor is held: the trip's own region is not.
+      prepare: (_region, _signal, corridor, how) =>
+        Promise.resolve(
+          how?.held && corridor
+            ? { ok: true as const, value: p.prepared }
+            : { ok: false as const, status: 404, error: "none held" }
+        )
+    };
+    const prep = new Preparer(1000);
+    const own = prep as unknown as {
+      corridors: Map<string, readonly Bbox[]>;
+      keep(trip: string, parts: readonly Bbox[]): void;
+    };
+    const d = tripDraft(api);
+    const trip = (k: number) => [at(k * 10_000, 0), at(k * 10_000 + 5000, 0)] as const;
+    const keyOf = (k: number) => tripKey(...trip(k), d);
+    const parts: Bbox[] = [[21, 59, 23, 61]];
+    for (let k = 0; k < 8; k++) {
+      own.keep(keyOf(k), parts);
+    }
+    const stop = new AbortController().signal;
+    expect("version" in (await prep.forTrip(api, ...trip(0), stop))).toBe(true);
+    own.keep(keyOf(8), parts);
+    expect([own.corridors.has(keyOf(0)), own.corridors.has(keyOf(1))]).toEqual([true, false]);
+    expect(own.corridors.size).toBe(8);
   });
 
   test("builds two indexes at most at once; a trip that needs a third is refused busy, building nothing", async () => {
@@ -481,6 +523,61 @@ describe("Preparer", () => {
     expect(on.defaults()).toEqual(inner.defaults());
   });
 
+  test("a plan's fairway stages share a box's lines across sessions only over a prepared index", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): without a prepared index a plan's sessions may run on
+    // different indexes, so each lists its own lines (`LineMemo`). A gap through a wall that
+    // dries in the verdict window but not as the boat passes it: the search at the boat's own
+    // timing runs in a session of its own, its fairway stage asking for the same box.
+    const chart: Chart = {
+      obstacles: [
+        { x: 3000, y: 8300, r: 8000 },
+        { x: 3000, y: -8300, r: 8000 }
+      ],
+      tidal: [{ x: 3000, y: 0, r: 400, needs: 7.5 }],
+      tide: (t) => 10 - (t - NOW) / 1_000_000,
+      lines: [
+        {
+          class: "NAVLINE",
+          points: [
+            [0, 0],
+            [3000, 0],
+            [6000, 0]
+          ]
+        }
+      ]
+    };
+    /** The most a plan's line bases listed one box, over the provider's index or a prepared one. */
+    async function listings(prepared: boolean): Promise<{ status: number; most: number }> {
+      const inner = syntheticApi(chart, { features: ["objects"] });
+      const boxes = new Map<string, number>();
+      const session = inner.session.bind(inner);
+      inner.session = (params, signal, job) =>
+        session(params, signal, (s) =>
+          job({
+            ...s,
+            objects: (sw, ne) => {
+              // The fairway stages' listings, by their box: those a line base is made of.
+              if (new Error().stack?.includes("line-base") === true) {
+                boxes.set(`${sw} ${ne}`, (boxes.get(`${sw} ${ne}`) ?? 0) + 1);
+              }
+              return s.objects?.(sw, ne) ?? [];
+            }
+          })
+        );
+      const p = preparing(inner);
+      const api = prepared
+        ? onPrepared({ ...p.api, features: ["prepare", "objects"] }, p.prepared)
+        : inner;
+      const input = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+      const opts = { ...DEFAULT_PLAN, maxWork: 20_000_000 };
+      const r = await plan(api, input, new AbortController().signal, NOW, opts);
+      expect((r.body as { timing?: { holds?: string } }).timing?.holds).toBe("now");
+      return { status: r.status, most: Math.max(...boxes.values()) };
+    }
+    expect(await listings(true)).toEqual({ status: 200, most: 1 });
+    expect(await listings(false)).toEqual({ status: 200, most: 2 });
+  });
+
   test("a corridor's sessions list the chart objects the provider's do", async () => {
     const inner = syntheticApi({
       obstacles: [],
@@ -530,6 +627,48 @@ describe("/plan with prepare", () => {
     const r = await again;
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ status: "ok" });
+  });
+
+  test("stopped while the trip's index is prepared: 422 with why, not the provider's 503", async () => {
+    const inner = syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] });
+    const stop = new AbortController();
+    const asked: AbortSignal[] = [];
+    // The plugin stops during the build, and the provider answers the aborted build its error.
+    g[PLANNING_API] = {
+      ...inner,
+      features: ["prepare"],
+      prepare: (_region: unknown, signal: AbortSignal) => {
+        asked.push(signal);
+        stop.abort(new Error("plugin stopped"));
+        return Promise.resolve({ ok: false, status: 503, error: "the build was aborted" });
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(5));
+    const r = await api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(r).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+  });
+
+  test("stopped while prepared, then an error thrown: 422 with why, not the error", async () => {
+    const p = preparing(syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] }));
+    const stop = new AbortController();
+    const defaults = p.api.defaults.bind(p.api);
+    // Once the plugin stops, the provider throws where it is next asked.
+    g[PLANNING_API] = {
+      ...p.api,
+      defaults: () => {
+        if (stop.signal.aborted) {
+          throw new Error("the provider broke");
+        }
+        return defaults();
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(1000));
+    const asked = api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
+    await flush();
+    stop.abort(new Error("plugin stopped"));
+    p.settle();
+    expect(await asked).toEqual({ status: 422, body: { reason: "plugin stopped" } });
   });
 
   test("start and destination at one point build nothing: plan() answers 400", async () => {
@@ -822,6 +961,89 @@ describe("/plan in a part of the search region", () => {
       region: { widened: false, reason: "planning box build failed (see the server log)" }
     });
     expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
+  });
+
+  test("stopped while a wider region is built after a route: 422 with why, not that route", async () => {
+    const p = regional({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    const whole = searchRegion(from, to);
+    const prepare = p.api.prepare as NonNullable<PlanningApiV1["prepare"]>;
+    const client = new AbortController();
+    // The client leaves while the whole region is built, and the build fails.
+    g[PLANNING_API] = {
+      ...p.api,
+      prepare: (region, signal, corridor, how) => {
+        if (!region.every((v, i) => v === whole[i])) {
+          return prepare(region, signal, corridor, how);
+        }
+        client.abort(new Error("client disconnected"));
+        return Promise.resolve({ ok: false as const, status: 503, error: "build failed" });
+      }
+    } satisfies PlanningApiV1;
+    const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(1000));
+    const trip = { from, to, riskWeight: 0.5 };
+    // Not stopped, the narrower route stands (above); stopped, the plan answers why, with the
+    // work of the narrower plan.
+    const r = await api.plan(trip, client.signal);
+    expect(client.signal.aborted).toBe(true);
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ reason: "client disconnected", work: expect.any(Number) });
+    expect((r.body as { work: number }).work).toBeGreaterThan(0);
+  });
+
+  test("a route in a corridor is not planned again: a wider region would only give the corridor again", async () => {
+    const inner = syntheticApi({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
+    const from = at(0, 0);
+    const to = at(20_000, 0);
+    // Every region refused as too large; the corridor on a survey of deep water built.
+    const asked: { region: Bbox; corridor?: readonly Bbox[] }[] = [];
+    let surveys = 0;
+    const bbox = surveyRegion(from, to);
+    const cols = Math.ceil(haversine([bbox[0], bbox[1]], [bbox[2], bbox[1]]) / 100);
+    const rows = Math.ceil(haversine([bbox[0], bbox[1]], [bbox[0], bbox[3]]) / 100);
+    const survey: Survey = {
+      bbox,
+      cols,
+      rows,
+      cellMetres: 100,
+      depth: new Float32Array(cols * rows).fill(8)
+    };
+    const api: PlanningApiV1 = {
+      ...inner,
+      features: ["prepare", "corridor", "survey"],
+      prepare: (region, _signal, corridor) => {
+        asked.push({ region, ...(corridor && { corridor }) });
+        return Promise.resolve<PrepareResult>(
+          corridor
+            ? {
+                ok: true,
+                value: {
+                  coverage: boxOf(corridor),
+                  session: (q, sig, job) => inner.session(q, sig, job),
+                  routeCheck: (b, sig) => inner.routeCheck(b, sig),
+                  release: () => undefined
+                }
+              }
+            : { ok: false, status: 413, error: "too large" }
+        );
+      },
+      survey: () => {
+        surveys++;
+        return Promise.resolve({ ok: true as const, value: survey });
+      }
+    };
+    g[PLANNING_API] = api;
+    const plans = apiFor(
+      { now: () => NOW },
+      () => new AbortController().signal,
+      new Preparer(1000)
+    );
+    // Priced by its risk, the route could be beaten past an index short of the search region.
+    const r = await plans.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
+    expect(r.status).toBe(200);
+    expect(asked.map((a) => a.corridor !== undefined)).toEqual([false, false, true]);
+    expect(surveys).toBe(1);
   });
 
   test("a route one leaving the snug region could beat is planned again in the whole region", async () => {

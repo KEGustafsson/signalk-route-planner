@@ -463,7 +463,13 @@ export async function searchRoute(
     coordinates,
     (a, b) => checkLeg(session, a, b),
     { session, maxWork: opts.maxWork },
-    tautRule(tree, rule, { fallback: found.fallback !== undefined, cost, pref, narrow })
+    tautRule(tree, rule, {
+      fallback: found.fallback !== undefined,
+      cost,
+      pref,
+      narrow,
+      stop: () => session.work() >= opts.maxWork
+    })
   );
   // Refinement's last checked leg may have taken the work past the limit.
   if (session.work() >= opts.maxWork) {

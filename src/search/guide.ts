@@ -16,6 +16,14 @@ type XY = [number, number];
 export class Guide {
   /** The path's length from each vertex to the goal, units. */
   private readonly rest: number[];
+  /** Each segment's start, its step and one over its length squared, for `to`. */
+  private readonly seg: {
+    ax: Float64Array;
+    ay: Float64Array;
+    dx: Float64Array;
+    dy: Float64Array;
+    inv: Float64Array;
+  };
 
   /**
    * `cost` per metre of each segment of the path, 1 when absent: the fallback's guide counts the
@@ -27,6 +35,24 @@ export class Guide {
     private readonly cost: readonly number[] = []
   ) {
     this.rest = new Array<number>(path.length).fill(0);
+    const m = Math.max(0, path.length - 1);
+    this.seg = {
+      ax: new Float64Array(m),
+      ay: new Float64Array(m),
+      dx: new Float64Array(m),
+      dy: new Float64Array(m),
+      inv: new Float64Array(m)
+    };
+    for (let i = 0; i < m; i++) {
+      const [a, b] = [path[i] as XY, path[i + 1] as XY];
+      const [sx, sy] = [b[0] - a[0], b[1] - a[1]];
+      const l2 = sx * sx + sy * sy;
+      this.seg.ax[i] = a[0];
+      this.seg.ay[i] = a[1];
+      this.seg.dx[i] = sx;
+      this.seg.dy[i] = sy;
+      this.seg.inv[i] = l2 === 0 ? 0 : 1 / l2;
+    }
     for (let i = path.length - 2; i >= 0; i--) {
       const [a, b] = [path[i] as XY, path[i + 1] as XY];
       this.rest[i] =
@@ -42,30 +68,35 @@ export class Guide {
    */
   to(p: XY): number {
     const n = this.path.length;
-    let near = Infinity;
-    let along = 0;
-    for (let i = 0; i + 1 < n; i++) {
-      const a = this.path[i] as XY;
-      const b = this.path[i + 1] as XY;
-      const dx = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const len2 = dx * dx + dy * dy;
-      const t =
-        len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
-      const qx = a[0] + t * dx;
-      const qy = a[1] + t * dy;
-      const d = Math.hypot(p[0] - qx, p[1] - qy);
-      if (d < near) {
-        near = d;
-        along =
-          (this.rest[i + 1] as number) + Math.hypot(b[0] - qx, b[1] - qy) * (this.cost[i] ?? 1);
-      }
-    }
     if (n === 1) {
       const q = this.path[0] as XY;
       return Math.hypot(p[0] - q[0], p[1] - q[1]);
     }
-    return near + along;
+    const { ax, ay, dx, dy, inv } = this.seg;
+    const [px, py] = p;
+    let near = Infinity;
+    let best = 0;
+    let bt = 0;
+    for (let i = 0; i + 1 < n; i++) {
+      const ex = px - (ax[i] as number);
+      const ey = py - (ay[i] as number);
+      const sx = dx[i] as number;
+      const sy = dy[i] as number;
+      let t = (ex * sx + ey * sy) * (inv[i] as number);
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const rx = ex - t * sx;
+      const ry = ey - t * sy;
+      const d2 = rx * rx + ry * ry;
+      if (d2 < near) {
+        near = d2;
+        best = i;
+        bt = t;
+      }
+    }
+    const len = Math.sqrt((dx[best] as number) ** 2 + (dy[best] as number) ** 2);
+    return (
+      Math.sqrt(near) + (this.rest[best + 1] as number) + (1 - bt) * len * (this.cost[best] ?? 1)
+    );
   }
 
   /** This guide from `start` along the path to `goal`: the squares the ends join may lie off it. */

@@ -8,9 +8,17 @@ import { haversine } from "./foundation/geo";
 import type { PlanOptions } from "./plan/options";
 import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
 import { planOffThread } from "./plan/offloaded";
+import { statingWork, unlessStopped, WorkTally } from "./plan/aborted";
 import type { PlanInput } from "./plan/plan";
 import type { Reach } from "./plan/prepare";
-import { leavingAtLeast, longTrip, Preparer, searchRegion, tripLimits } from "./plan/prepare";
+import {
+  inCorridor,
+  leavingAtLeast,
+  longTrip,
+  Preparer,
+  searchRegion,
+  tripLimits
+} from "./plan/prepare";
 import { warmed } from "./plan/warm";
 import { WorkRate } from "./plan/work-rate";
 
@@ -280,7 +288,10 @@ async function widened(
   let on = api;
   let reply = await planOn(on);
   for (const reach of ["snug", "whole"] as const) {
+    // A corridor is built once the snug and least regions were refused as too large: a wider
+    // region would be refused too, and its preparation gives the same corridor again.
     if (
+      inCorridor(on) ||
       !beatable(
         reply,
         req,
@@ -443,7 +454,8 @@ export function apiFor(
     found: PlanningApiV1,
     req: PlanRequest,
     stop: AbortSignal,
-    client: AbortSignal
+    client: AbortSignal,
+    tally: WorkTally
   ): Promise<Reply> => {
     // A trip plan() refuses (too long, or no distance at all) builds no index.
     const dist = haversine(req.from, req.to);
@@ -468,7 +480,8 @@ export function apiFor(
           input: inputOf(req, started, d.speed, hooks.accept?.()),
           signal: AbortSignal.any([client, stop]),
           started,
-          limits
+          limits,
+          tally
         })
       );
       if (alone) {
@@ -495,13 +508,25 @@ export function apiFor(
       if ("status" in a) {
         return a;
       }
-      // A planning box underkeel releases between preparing it and a session on it (a build for
-      // another trip, or the box around the vessel, replaced it) is prepared again, once.
-      let reply = await planOnce(a.found, a.req, a.stop, client);
-      if (boxReleased(reply)) {
-        reply = await planOnce(a.found, a.req, a.stop, client);
-      }
-      return reply;
+      // Every reply of a plan passes here: once the plan is stopped (the plugin stopped or
+      // restarted, the client gone), whatever it came to is answered stopped, a route kept
+      // after a wider build failed or a provider's error for an aborted build included
+      // (`stoppedReply`, decided 2026-12-08). `plan()` and the provider's thread hold the same
+      // rule for their own replies; this holds it for the preparing and widening around them.
+      const signal = AbortSignal.any([client, a.stop]);
+      // The request's work, each of its plans' sessions added as they end: what its reply
+      // states, stopped or not, whichever plans it ran.
+      const tally = new WorkTally();
+      return await unlessStopped(signal, tally, async () => {
+        // A planning box underkeel releases between preparing it and a session on it (a build
+        // for another trip, or the box around the vessel, replaced it) is prepared again, once.
+        const first = await planOnce(a.found, a.req, a.stop, client, tally);
+        const reply =
+          !signal.aborted && boxReleased(first)
+            ? await planOnce(a.found, a.req, a.stop, client, tally)
+            : first;
+        return statingWork(reply, tally);
+      });
     },
     prepare(body: unknown): Promise<Reply> {
       const a = admitted(clock, running, body);

@@ -33,3 +33,41 @@ export class IdMap<T> {
     }
   }
 }
+
+/**
+ * `IdMap` of numbers, held as doubles: no number is boxed into an object as it would be in a
+ * list that also holds `undefined`. NaN stands for no entry, so NaN itself is never stored.
+ */
+export class NumIdMap {
+  private a = new Float64Array(64).fill(NaN);
+
+  constructor(entries: [number, number][] = []) {
+    for (const [k, v] of entries) {
+      this.set(k, v);
+    }
+  }
+
+  /** The value of `id`, NaN when it has none. */
+  get(id: number): number {
+    return id < this.a.length ? (this.a[id] as number) : NaN;
+  }
+
+  set(id: number, v: number): void {
+    if (id >= this.a.length) {
+      let n = this.a.length * 2;
+      while (n <= id) {
+        n *= 2;
+      }
+      const grown = new Float64Array(n).fill(NaN);
+      grown.set(this.a);
+      this.a = grown;
+    }
+    this.a[id] = v;
+  }
+
+  delete(id: number): void {
+    if (id < this.a.length) {
+      this.a[id] = NaN;
+    }
+  }
+}

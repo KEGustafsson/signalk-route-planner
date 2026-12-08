@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
+import { TupleMap } from "../foundation/tuple-map";
 import type { Verdict } from "../oracle/contract";
 import type { RiskCost } from "./fallback";
 import { verdictWeight } from "./fallback";
@@ -119,7 +120,8 @@ interface Cut {
 class Tightener {
   readonly pts: LonLat[];
   readonly legs: Leg[] = [];
-  private readonly cache = new Map<string, Verdict>();
+  /** Each leg asked, by its points: its verdict, length and cost, priced once. */
+  private readonly cache = new TupleMap<Omit<Leg, "a" | "b">>(4);
 
   constructor(
     points: readonly LonLat[],
@@ -130,19 +132,28 @@ class Tightener {
     this.pts = [...points];
   }
 
-  /** The leg a → b, checked once; undefined once the work is spent. */
+  /** The leg a → b, checked and priced once; undefined once the work is spent. */
   leg(a: LonLat, b: LonLat): Leg | undefined {
-    const key = `${a[0]},${a[1]};${b[0]},${b[1]}`;
-    let v = this.cache.get(key);
-    if (!v) {
+    const { cache } = this;
+    const fill = (): void => {
+      cache.key[0] = a[0];
+      cache.key[1] = a[1];
+      cache.key[2] = b[0];
+      cache.key[3] = b[1];
+    };
+    fill();
+    let held = cache.get();
+    if (!held) {
       if (this.spent()) {
         return undefined;
       }
-      v = this.check(a, b);
-      this.cache.set(key, v);
+      const v = this.check(a, b);
+      const length = haversine(a, b);
+      held = { v, length, cost: length * this.rule.cost(v, a, b) };
+      fill();
+      cache.set(held);
     }
-    const length = haversine(a, b);
-    return { a, b, v, length, cost: length * this.rule.cost(v, a, b) };
+    return { a, b, v: held.v, length: held.length, cost: held.cost };
   }
 
   /** The current legs, checked; false when the work ran out first. */
@@ -477,14 +488,29 @@ export function tautRule(
     cost: RiskCost | undefined;
     pref: Preferred | undefined;
     narrow?: Narrow | undefined;
+    /**
+     * When the search's work is spent, and the plan refuses at its limit: narrow water stops
+     * classifying squares then. A leg it underprices so is never kept, since the run is refused.
+     */
+    stop?: () => boolean;
   }
 ): TautRule {
   const { pref, narrow } = how;
+  const weigh = { fallback: how.fallback, ...(how.cost && { cost: how.cost }) };
   return {
-    cost: (v, a, b) =>
-      verdictWeight(v, rule, { fallback: how.fallback, ...(how.cost && { cost: how.cost }) }) +
-      (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
-      (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b)) : 0),
+    // A leg the verdict closes is closed whatever else it costs: the squares it crosses, often
+    // an island's, are left unclassified, as pulling leaves them (`plan/search.ts`).
+    cost: (v, a, b) => {
+      const base = verdictWeight(v, rule, weigh);
+      if (!Number.isFinite(base)) {
+        return base;
+      }
+      return (
+        base +
+        (pref ? pref.weight * offShare(pref, tree.units(a), tree.units(b), tree) : 0) +
+        (narrow ? narrowPerMetre(narrow, tree, a, b, haversine(a, b), how.stop) : 0)
+      );
+    },
     ...(narrowJoins(narrow, tree) && { joins: narrowJoins(narrow, tree) }),
     rank: (v) => (passes(v, rule) ? 0 : (STATUS_RANK[v.status] ?? 3)),
     // A strict route without a risk cost prices every passing leg alike, as A* did.

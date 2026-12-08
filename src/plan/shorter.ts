@@ -1,10 +1,12 @@
 import type { LonLat } from "../foundation/geo";
+import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, Session, SessionParams } from "../oracle/contract";
 import { pull } from "../search/pull";
 import { crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import type { MarkedWay } from "./marked-lines";
 import { markedFairway } from "./marked-lines";
+import type { LineMemo } from "./line-base";
 import { settled } from "./narrows";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
@@ -31,6 +33,27 @@ export const SHORTER_MAX_FAIL = 300;
 /** The least it must save, metres, and as a share of the passing route's length. */
 export const SHORTER_GAIN = 1000;
 export const SHORTER_GAIN_SHARE = 0.1;
+/**
+ * How much shorter than the straight line between the ends the proved length of a way may come
+ * out: a share of the line, as a provider measuring on the ellipsoid gives less than the sphere
+ * (under 0.5 %), and metres, as signalk-underkeel rounds each leg to the metre (0.5 m a leg).
+ */
+const STRAIGHT_SLACK_SHARE = 0.01;
+const STRAIGHT_SLACK = 300;
+
+/**
+ * Whether a way between `from` and `to` can save enough beside a route `length` metres long: its
+ * proved length must be at most the route's less the gain, and no way is shorter than the
+ * straight line less the slack. Parainen–Nauvo's 23.9 km route lies within 1.2 km of its 22.7 km
+ * line, so no way qualifies; the search for one took 2.7 s of a 7.6 s plan (planner-perf review,
+ * 2026-12-07).
+ */
+export function mayBeShorter(from: LonLat, to: LonLat, length: number): boolean {
+  const needed = length - Math.max(SHORTER_GAIN, SHORTER_GAIN_SHARE * length);
+  const straight = haversine(from, to);
+  return needed >= straight * (1 - STRAIGHT_SLACK_SHARE) - STRAIGHT_SLACK;
+}
+
 /** How far from the lines an end may lie, metres, as the fairway stage joins them. */
 const LINE_REACH = 2000;
 
@@ -96,6 +119,8 @@ export async function shorterRoute(
     rule: PassRule;
     opts: PlanOptions;
     riskBudget?: number;
+    /** The plan's line bases (`LineMemo`). */
+    lines?: LineMemo;
   },
   signal: AbortSignal
 ): Promise<{ shorter?: Shorter; work: number }> {
@@ -130,7 +155,8 @@ async function markedWay(
     // A gap between two lines' ends is crossed only as far as the way may fail.
     bridge: SHORTER_MAX_FAIL,
     weight: SHORTER_WEIGHT,
-    exhausted
+    exhausted,
+    ...(c.lines && { lines: c.lines })
   });
   if (!m || exhausted()) {
     return undefined;
@@ -192,7 +218,8 @@ export async function withShorter(
   api: PlanningApiV1,
   input: { from: LonLat; to: LonLat; riskBudget?: number } & ProofInput,
   signal: AbortSignal,
-  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number }
+  first: { reply: Reply; rule: PassRule; opts: PlanOptions; params?: SessionParams; work: number },
+  lines?: LineMemo
 ): Promise<Reply> {
   const body = first.reply.body as { length: number; fallback?: string; work?: number };
   // Only beside a route that passes as planned: a fallback's or a refusal has none. It runs on
@@ -200,6 +227,10 @@ export async function withShorter(
   const left = first.opts.maxWork - first.work;
   if (first.reply.status !== 200 || body.fallback !== undefined || !first.params || left <= 0) {
     return first.reply;
+  }
+  // A way that cannot save enough is not looked for: it would be dropped after its proof.
+  if (!mayBeShorter(input.from, input.to, body.length)) {
+    return { ...first.reply, body: { ...body, work: body.work ?? first.work } };
   }
   const { shorter, work } = await shorterRoute(
     api,
@@ -211,7 +242,8 @@ export async function withShorter(
       proof: input,
       rule: first.rule,
       opts: { ...first.opts, maxWork: left },
-      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget })
+      ...(input.riskBudget !== undefined && { riskBudget: input.riskBudget }),
+      ...(lines && { lines })
     },
     signal
   );

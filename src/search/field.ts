@@ -65,34 +65,33 @@ export function rasterOf(s: Session): Pick<Session, "rasterZoom" | "raster"> {
     : {};
 }
 
-/** Columns of a block's `before`, a row: one more than its cells. */
-const ACROSS = BLOCK + 1;
+/** The longest run a block's `free` holds: one byte. */
+const RUN_AT_MOST = 255;
 
 /** A block of the raster classed under a rule. */
 interface Classed {
   /** Each cell's class, FREE, BAD or MAYBE, row by row. */
   cells: Uint8Array;
   /**
-   * For each row and column, how many cells of the row west of that column are not free: a
-   * stretch of a row with none is passed without reading its cells.
+   * For each cell, how many cells of its row from it eastward are free, RUN_AT_MOST where there
+   * are more: a stretch of free cells is passed in a step or two, without reading them. One byte
+   * a cell; the count of cells not free before each column, which it replaces, took two a cell
+   * and one more a row (197 kB a block with `cells`, 128 kB now; planner-perf review, 2026-12-07).
    */
-  before: Uint16Array;
+  free: Uint8Array;
 }
 
 function classed(cells: Uint8Array): Classed {
-  const before = new Uint16Array(BLOCK * ACROSS);
+  const free = new Uint8Array(BLOCK * BLOCK);
   for (let j = 0; j < BLOCK; j++) {
-    let n = 0;
     const row = j * BLOCK;
-    const at = j * ACROSS;
-    for (let i = 0; i < BLOCK; i++) {
-      if (cells[row + i] !== FREE) {
-        n++;
-      }
-      before[at + i + 1] = n;
+    let run = 0;
+    for (let i = BLOCK - 1; i >= 0; i--) {
+      run = cells[row + i] === FREE ? Math.min(RUN_AT_MOST, run + 1) : 0;
+      free[row + i] = run;
     }
   }
-  return { cells, before };
+  return { cells, free };
 }
 
 /** A block nothing is known of: every cell MAYBE. */
@@ -321,19 +320,16 @@ export class Field {
       const b = this.block(x, y);
       const col = x % BLOCK;
       const end = Math.min(xe, x + BLOCK - 1 - col);
-      const at = row * ACROSS + col;
-      if (b.before[at + end - x + 1] === b.before[at]) {
-        x = end + 1;
-        continue;
-      }
-      const cells = b.cells;
       let k = row * BLOCK + col;
-      while (cells[k] === FREE) {
-        k++;
-        x++;
+      while (x <= end) {
+        const run = b.free[k] as number;
+        if (run === 0) {
+          this.hit = b.cells[k] as number;
+          return x;
+        }
+        x += run;
+        k += run;
       }
-      this.hit = cells[k] as number;
-      return x;
     }
     return xe + 1;
   }

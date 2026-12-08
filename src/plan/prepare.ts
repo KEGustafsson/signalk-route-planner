@@ -1,20 +1,13 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanOptions } from "./options";
 import { DEFAULT_PLAN, limitsFor } from "./options";
-import type {
-  Bbox,
-  PlanningApiV1,
-  Prepared,
-  PrepareResult,
-  Reply,
-  Session,
-  Survey
-} from "../oracle/contract";
+import type { Bbox, PlanningApiV1, PrepareResult, Reply, Survey } from "../oracle/contract";
 import { canPeek, canPrepare, canSurvey } from "../oracle/contract";
-import { rasterOf } from "../search/field";
+import { inCorridor, onPrepared } from "./prepared";
 import { boxOf, corridorsFor, mosaic, SURVEY_CELL, surveyRegion, surveyTiles } from "./corridor";
 import { holds, searchRegion, snugRegion, tripRegion } from "./regions";
 
+export { aroundSessions, inCorridor, onPrepared, preparedOf } from "./prepared";
 export {
   leavingAtLeast,
   PREPARE_MARGIN,
@@ -62,72 +55,6 @@ export function tripLimits(
 ): PlanOptions {
   return limitsFor(opts, d, longTrip(api, d, opts) || inCorridor(prepared));
 }
-
-/**
- * The features a session has on any index, as the provider's own: holding legs to bridges and
- * listing the chart objects, the lines a route keeps to among them.
- */
-const SESSION_FEATURES = new Set(["objects"]);
-
-/** The planning APIs over a prepared index (`onPrepared`), each with its corridor if it has one. */
-const PREPARED = new WeakMap<PlanningApiV1, { corridor?: readonly Bbox[] }>();
-
-/** Whether `api` is over a corridor's index: its trip is planned with a corridor's limits. */
-export function inCorridor(api: PlanningApiV1): boolean {
-  return PREPARED.get(api)?.corridor !== undefined;
-}
-
-/**
- * What `onPrepared` was given besides the index when it made `api`; undefined for an API it did
- * not make. `plan/offloaded.ts` makes the same API of it in the provider's thread.
- */
-export function preparedOf(api: PlanningApiV1): { corridor?: readonly Bbox[] } | undefined {
-  return PREPARED.get(api);
-}
-
-/**
- * `api` with its session and route check over the prepared index `p`; its sessions carry
- * `corridor`, the boxes `p` was built in when they are a corridor's (`Session.within`).
- */
-export function onPrepared(
-  api: PlanningApiV1,
-  p: Prepared,
-  corridor?: readonly Bbox[]
-): PlanningApiV1 {
-  // Of the provider's features, those a session over the prepared index still serves.
-  const features = api.features?.filter((f) => SESSION_FEATURES.has(f));
-  const over: PlanningApiV1 = {
-    version: 1,
-    provider: api.provider,
-    ...(features && { features }),
-    unavailable: () => api.unavailable(),
-    coverage: () => p.coverage,
-    defaults: () => api.defaults(),
-    session: (params, signal, job) =>
-      p.session(
-        params,
-        signal,
-        corridor === undefined ? job : (s) => job(withinCorridor(s, corridor))
-      ),
-    routeCheck: (body, signal) => p.routeCheck(body, signal),
-    // The index's own: a job handed over plans on this index, not the provider's.
-    ...(p.offload && { offload: (job, signal) => p.offload!(job, signal) })
-  };
-  PREPARED.set(over, corridor === undefined ? {} : { corridor });
-  return over;
-}
-
-/** `s` that says its index lies within `corridor`'s boxes. */
-const withinCorridor = (s: Session, corridor: readonly Bbox[]): Session => ({
-  halfWidth: s.halfWidth,
-  box: (sw, ne, window) => s.box(sw, ne, window),
-  segment: (a, b, window) => s.segment(a, b, window),
-  ...(s.objects && { objects: s.objects.bind(s) }),
-  ...rasterOf(s),
-  work: () => s.work(),
-  pause: () => s.pause(),
-  within: corridor
-});
 
 /** The 503 while the trip's index is built. */
 export const BUILDING: Reply = {
@@ -177,7 +104,7 @@ export const tripDraft = (api: PlanningApiV1, draft?: number): number =>
   draft ?? api.defaults().draft ?? COARSE_DRAFT;
 
 /** A trip's identity for its corridor: the ends and the draft the corridor is found for. */
-const tripKey = (from: LonLat, to: LonLat, draft: number): string =>
+export const tripKey = (from: LonLat, to: LonLat, draft: number): string =>
   `${from.join(",")} ${to.join(",")} ${draft}`;
 
 /** Whether `build` serves the trip `trip` with least region `least`. */
@@ -325,9 +252,18 @@ export const BUSY: Reply = {
 /** How much of a trip's search region an index is asked to cover (`Preparer.forTrip`). */
 export type Reach = "held" | "snug" | "whole";
 
+/** Trips whose corridor a `Preparer` remembers, at most: the latest asked for. */
+export const KEPT_CORRIDORS = 8;
+
 /** The trips' indexes being built, each carried on past the request that asked for it. */
 export class Preparer {
   private readonly builds = new Set<Build>();
+  /**
+   * Per trip (`tripKey`), the corridor its last build gave. The next request for the trip asks
+   * the provider for it as held before building: refused a region again, the build would only
+   * survey the trip and find the same corridor, which the provider holds (2026-12-07).
+   */
+  private readonly corridors = new Map<string, readonly Bbox[]>();
 
   constructor(
     private readonly waitMs = PREPARE_WAIT_MS,
@@ -402,6 +338,12 @@ export class Preparer {
         .catch((err: Error): Prepping => ({ ok: false, status: 503, error: err.message }))
         .then((r) => {
           this.builds.delete(build);
+          // Kept where the build ends, waited on or not: a request answered BUILDING before
+          // it ended left none for the trip asked again, which surveyed again (CodeRabbit on
+          // PR #49, 2026-12-08).
+          if (r.ok && r.corridor) {
+            this.keep(trip, r.corridor);
+          }
           return r;
         })
     };
@@ -486,8 +428,44 @@ export class Preparer {
       }
       return (await heldFor(api, tripRegion(from, to), stop)) ?? joined;
     }
-    const held = reach === "held" ? await heldFor(api, tripRegion(from, to), stop) : undefined;
+    const held =
+      reach === "held"
+        ? ((await heldFor(api, tripRegion(from, to), stop)) ??
+          (await this.heldCorridor(api, tripKey(from, to, d), stop)))
+        : undefined;
     return held ?? this.built(api, [from, to], stop, d, reach);
+  }
+
+  /** The planning API over the corridor the trip's last build gave, if the provider holds it. */
+  private async heldCorridor(
+    api: Preparing,
+    trip: string,
+    stop: AbortSignal
+  ): Promise<PlanningApiV1 | undefined> {
+    const parts = this.corridors.get(trip);
+    if (!parts || !canPeek(api)) {
+      return undefined;
+    }
+    const r = await api.prepare(boxOf(parts), stop, parts, { held: true });
+    if (!r.ok) {
+      this.corridors.delete(trip);
+      return undefined;
+    }
+    // Used again, the trip is the latest asked for: the next trip kept drops another first.
+    this.keep(trip, parts);
+    return onPrepared(api, r.value, parts);
+  }
+
+  /** Remembers the corridor `parts` the trip's build gave, the oldest trip's dropped past KEPT_CORRIDORS. */
+  private keep(trip: string, parts: readonly Bbox[]): void {
+    this.corridors.delete(trip);
+    this.corridors.set(trip, parts);
+    for (const old of this.corridors.keys()) {
+      if (this.corridors.size <= KEPT_CORRIDORS) {
+        break;
+      }
+      this.corridors.delete(old);
+    }
   }
 
   /** `forTrip` by a build: one that serves the trip, waited for `waitMs`. */

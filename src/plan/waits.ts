@@ -3,13 +3,14 @@ import { haversine, wrapLon } from "../foundation/geo";
 import type { PlanningApiV1, Window } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
 import type { GateInput, Leg } from "./gate";
-import { legsOf, passWindows, SLOT_MS, slotsOver, WORK } from "./gate";
+import { legsOf, passWindows, SLOT_MS, WORK } from "./gate";
 import { isBerth } from "./proof";
 import type { Part } from "./stages";
-import type { PassPlace, Place, PlaceKind } from "./wait-places";
+import type { PassPlace, Place } from "./wait-places";
 import { hasDesignated, nearestDiffers, passPlaces, placesAlong } from "./wait-places";
-import type { Leave } from "./leave-times";
-import { waitsAfter } from "./leave-times";
+import type { Wait, WaitAt } from "./wait-table";
+import { TABLE_FULL, timetable } from "./wait-table";
+import { abortedBy } from "./aborted";
 
 /**
  * Waiting en route (plan §4.3, R3b): when no single departure passes every gated leg, the
@@ -38,17 +39,48 @@ export interface WaitInput extends GateInput {
   xteLimit?: number;
 }
 
-export interface Wait {
-  at: LonLat;
-  place: PlaceKind;
-  arrive: number;
-  leave: number;
-}
+export type { Wait } from "./wait-table";
 
 export type Scheduled =
   | { ok: true; departure: number; waits: Wait[]; parts: Part[]; gated: number[]; work: number }
   /** `stopped`: the timing did not finish (its work limit, or the planning API's error). */
   | { ok: false; reason: string; work: number; stopped?: true };
+
+/**
+ * The event loop's next turn: the schedule's table is built a leg at a time between them. Once
+ * `signal` is aborted (the plugin stopped, the client gone) it throws the abort's reason, so the
+ * table is built no further (CodeRabbit on PR #49, 2026-12-08).
+ */
+const nextTurn = (signal: AbortSignal) => (): Promise<void> =>
+  new Promise((resolve, reject) =>
+    setImmediate(() => (signal.aborted ? reject(signal.reason) : resolve()))
+  );
+
+/**
+ * `timetable`, paused between legs; `aborted` with why when `signal` is aborted before it starts
+ * or stopped it at a pause. A table that ends without a pause is answered for at the schedule's
+ * boundary (`scheduleWithWaits`).
+ */
+async function tabled(
+  g: { departure: number; latest: number },
+  legs: readonly Leg[],
+  places: readonly (PassPlace | undefined)[],
+  gated: ReadonlyMap<number, boolean[]>,
+  signal: AbortSignal
+): Promise<Awaited<ReturnType<typeof timetable>> | { aborted: string }> {
+  if (signal.aborted) {
+    return { aborted: abortedBy(signal.reason) };
+  }
+  try {
+    return await timetable(g, legs, places, gated, nextTurn(signal));
+  } catch (err) {
+    // Aborted between legs: stopped, as a session the abort ends answers.
+    if (signal.aborted) {
+      return { aborted: abortedBy(err) };
+    }
+    throw err;
+  }
+}
 
 const along = (a: LonLat, b: LonLat, f: number): LonLat => [
   wrapLon(a[0] + wrapLon(b[0] - a[0]) * f),
@@ -118,98 +150,6 @@ async function waitingPlaces(
   return typeof r.value === "string"
     ? { reason: r.value, work: spent }
     : { places: r.value, work: spent };
-}
-
-/** Whether `leg` is open from `t`: not gated, or every slot it is sailed in passes it. */
-function open(origin: number, leg: Leg, t: number, w: readonly boolean[] | undefined): boolean {
-  if (!w) {
-    return true;
-  }
-  const d = leg.to - leg.from;
-  return slotsOver(origin, t, t + d).every((k) => w[k] === true);
-}
-
-/**
- * The times the boat may leave each place: forced on from the place before where it may not
- * wait, else also each slot boundary after an arrival, up to the wait it has left. Of the
- * ways to one time, the one that left the start latest is kept: it waits least at sea.
- */
-function leaves(
-  g: WaitInput,
-  legs: readonly Leg[],
-  places: readonly (PassPlace | undefined)[],
-  gated: Map<number, boolean[]>,
-  origin: number
-): Leave[][] {
-  const starts: Leave[] = [];
-  for (let t = g.departure; t <= g.latest; t += SLOT_MS) {
-    starts.push({ leave: t, arrive: g.departure, from: -1, departure: t });
-  }
-  const out: Leave[][] = [starts];
-  for (let j = 1; j < legs.length; j++) {
-    const here = arrivals(out[j - 1] as Leave[], legs[j - 1] as Leg, gated.get(j - 1), origin);
-    const place = places[j];
-    if (place && here.length > 0) {
-      // The boat waits at most `latest − departure` in all, detours counted as waiting, so it
-      // is back on the route by then plus its sailing.
-      const ahead = offsets(legs, places, gated, j);
-      waitsAfter(here, g.latest + (legs[j] as Leg).from, origin, ahead, place.detourMs);
-    }
-    out.push(here);
-    if (here.length === 0) {
-      break;
-    }
-  }
-  return out;
-}
-
-/** The arrivals at the end of `leg` from the times it may be left at, earliest first. */
-function arrivals(
-  before: readonly Leave[],
-  leg: Leg,
-  w: readonly boolean[] | undefined,
-  origin: number
-): Leave[] {
-  const sailed = leg.to - leg.from;
-  const byArrival = new Map<number, Leave>();
-  before.forEach((l, i) => {
-    if (!open(origin, leg, l.leave, w)) {
-      return;
-    }
-    const arrive = l.leave + sailed;
-    const seen = byArrival.get(arrive);
-    if (!seen || l.departure > seen.departure) {
-      byArrival.set(arrive, { leave: arrive, arrive, from: i, departure: l.departure });
-    }
-  });
-  return [...byArrival.values()].sort((a, b) => a.arrive - b.arrive);
-}
-
-/**
- * The sailing times from place `j` to the start of each gated leg before the next place the
- * boat may wait at. A leg is opened as its start passes a slot boundary, so the earliest time
- * to leave `j` that opens them all brings one of them onto a boundary.
- */
-function offsets(
-  legs: readonly Leg[],
-  places: readonly (PassPlace | undefined)[],
-  gated: ReadonlyMap<number, boolean[]>,
-  j: number
-): number[] {
-  const out = new Set<number>([0]);
-  const from = (legs[j] as Leg).from;
-  for (let k = j; k < legs.length && (k === j || places[k] === undefined); k++) {
-    if (gated.has(k)) {
-      out.add((legs[k] as Leg).from - from);
-    }
-  }
-  return [...out];
-}
-
-/** A wait at a point of the refined route: how long, and the place off the route it is at. */
-interface WaitAt {
-  wait: number;
-  via?: LonLat;
 }
 
 /**
@@ -286,9 +226,26 @@ function schedules(places: readonly Place[], legs: readonly Leg[], speed: number
 /**
  * The earliest arrival, waiting at the user's points or charted anchorages when they serve,
  * else where the route has room to swing, with its departure and waits; or why there is none.
- * `budget` bounds the planning API's work across its sessions.
+ * `budget` bounds the planning API's work across its sessions. Whatever the schedule came to,
+ * once the plan is aborted it is stopped with the abort's reason: no path out of it, a table
+ * that ended before its first pause included, gives a schedule or a reason to plan on
+ * (CodeRabbit on PR #49, 2026-12-08: no schedule sent the gate on to plan leaving now).
  */
 export async function scheduleWithWaits(
+  api: PlanningApiV1,
+  g: WaitInput,
+  parts: readonly Part[],
+  ctx: { rule: PassRule; signal: AbortSignal; budget: number }
+): Promise<Scheduled> {
+  const s = await scheduled(api, g, parts, ctx);
+  // Aborted, the abort's reason, whatever the schedule stopped for: a session the abort ended
+  // may answer with a reason of its own (CodeRabbit on PR #49, 2026-12-08).
+  return ctx.signal.aborted
+    ? { ok: false, reason: abortedBy(ctx.signal.reason), work: s.work, stopped: true }
+    : s;
+}
+
+async function scheduled(
   api: PlanningApiV1,
   g: WaitInput,
   parts: readonly Part[],
@@ -312,12 +269,17 @@ export async function scheduleWithWaits(
   const { gated } = windows;
   const tried = schedules(placed.places, legs, g.speed);
   for (const places of tried) {
-    const table = leaves(g, legs, places, gated, origin);
-    const best = earliest(table, legs, gated, origin);
+    const best = await tabled(g, legs, places, gated, ctx.signal);
+    if (typeof best === "object" && "aborted" in best) {
+      return { ok: false, reason: best.aborted, work, stopped: true };
+    }
+    if (best === TABLE_FULL) {
+      return { ok: false, reason: TABLE_FULL, work, stopped: true };
+    }
     if (best === undefined) {
       continue;
     }
-    const { departure, waits, waitAt } = traced(table, legs, places, best);
+    const { departure, waits, waitAt } = best;
     const out = withWaits(refined, waitAt, true);
     const plain = offeredLegs(withWaits(refined, waitAt, false), legs, gated, g.speed);
     return {
@@ -335,62 +297,6 @@ export async function scheduleWithWaits(
 /** The places off the route the boat waits at, in order along it. */
 function viasOf(waitAt: ReadonlyMap<number, WaitAt>): LonLat[] {
   return [...waitAt.entries()].sort(([a], [b]) => a - b).flatMap(([, w]) => (w.via ? [w.via] : []));
-}
-
-/** The leave at the last place that arrives earliest, leaving the start latest among those. */
-function earliest(
-  table: readonly Leave[][],
-  legs: readonly Leg[],
-  gated: ReadonlyMap<number, boolean[]>,
-  origin: number
-): number | undefined {
-  const lastLeg = legs.length - 1;
-  const end = legs[lastLeg] as Leg;
-  if (table.length !== legs.length) {
-    return undefined;
-  }
-  let best: { i: number; arrive: number; departure: number } | undefined;
-  (table[lastLeg] as Leave[]).forEach((l, i) => {
-    if (!open(origin, end, l.leave, gated.get(lastLeg))) {
-      return;
-    }
-    const arrive = l.leave + (end.to - end.from);
-    if (!best || arrive < best.arrive || (arrive === best.arrive && l.departure > best.departure)) {
-      best = { i, arrive, departure: l.departure };
-    }
-  });
-  return best?.i;
-}
-
-/** Back from the leave `i` at the last place: the departure and the waits on the way. */
-function traced(
-  table: readonly Leave[][],
-  legs: readonly Leg[],
-  places: readonly (PassPlace | undefined)[],
-  i: number
-): { departure: number; waits: Wait[]; waitAt: Map<number, WaitAt> } {
-  const waits: Wait[] = [];
-  const waitAt = new Map<number, WaitAt>();
-  let k = i;
-  for (let j = legs.length - 1; j > 0; j--) {
-    const l = (table[j] as Leave[])[k] as Leave;
-    const place = places[j];
-    if (l.leave > l.arrive && place) {
-      const half = place.detourMs / 2;
-      waits.unshift({
-        at: place.at,
-        place: place.kind,
-        arrive: l.arrive + half,
-        leave: l.leave - half
-      });
-      waitAt.set(j, {
-        wait: l.leave - l.arrive - place.detourMs,
-        ...(place.detourMs > 0 && { via: place.at })
-      });
-    }
-    k = l.from;
-  }
-  return { departure: ((table[0] as Leave[])[k] as Leave).leave, waits, waitAt };
 }
 
 function noSchedule(latest: number, places: readonly (PassPlace | undefined)[]): string {

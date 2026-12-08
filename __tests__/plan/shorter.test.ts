@@ -3,7 +3,7 @@ import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import type { Session } from "../../src/oracle/contract";
 import * as marked from "../../src/plan/marked-lines";
-import { SHORTER_GAIN, SHORTER_MAX_FAIL, shorterRoute } from "../../src/plan/shorter";
+import { mayBeShorter, SHORTER_GAIN, SHORTER_MAX_FAIL, shorterRoute } from "../../src/plan/shorter";
 import { OK_ONLY } from "../../src/search/passes";
 import * as pulling from "../../src/search/pull";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -221,5 +221,27 @@ describe("the shorter route", () => {
   test("is not offered where the way along the lines passes", async () => {
     // The sound open: the plan's own route takes it.
     expect((await planned(chart())).body.shorter).toBeUndefined();
+  });
+
+  test("is not looked for beside a route no way can be enough shorter than", async () => {
+    // Through the open sound the route is the straight line: no way saves SHORTER_GAIN on it.
+    const markedSpy = jest.spyOn(marked, "markedFairway");
+    try {
+      const asked = await planned(chart());
+      const not = await planned(chart(), false);
+      expect(markedSpy).not.toHaveBeenCalled();
+      expect(asked.body.work).toBe(not.body.work);
+    } finally {
+      markedSpy.mockRestore();
+    }
+  });
+
+  test("a way may save enough only where the route is longer than the straight line by the gain, less a slack", () => {
+    const [a, b] = [at(0, 0), at(10_000, 0)];
+    // The gain on a 12 km route is 1 200 m: 10 800 m is reachable from a 10 km line.
+    expect(mayBeShorter(a, b, 12_000)).toBe(true);
+    // On 10.5 km, 1 050 m: 9 450 m is below the line less 1 % and 300 m.
+    expect(mayBeShorter(a, b, 10_500)).toBe(false);
+    expect(mayBeShorter(a, b, 10_700)).toBe(true);
   });
 });
