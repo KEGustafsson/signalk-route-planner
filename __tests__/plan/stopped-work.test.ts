@@ -13,8 +13,9 @@ import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 /**
  * The work a stopped plan answers (`WorkTally`, decided 2026-12-08): on every path a plan takes,
- * stopped in its last proof or in a build, the stopped reply's `work` is the work of the searches
- * that ended, each counted once. A new path is a new row of PATHS.
+ * stopped in its last proof, a session or a build, the stopped reply's `work` is the work of the
+ * sessions that ended, each counted once. Not stopped, the reply's own `work` is the same sum, as
+ * the provider counted it and as the request's tally did. A new path is a new row of PATHS.
  */
 
 const NOW = Date.parse("2026-12-08T07:00:00Z");
@@ -24,56 +25,91 @@ const OPTS = { ...DEFAULT_PLAN, maxWork: 5_000_000 };
 const g = globalThis as unknown as Record<symbol, unknown>;
 
 const workOf = (r: Reply): number => (r.body as { work: number }).work;
+const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 
-/** `a` with its route checks counted; the `at`-th aborts `stop` and fails, as if aborted. */
-function checking(a: PlanningApiV1, stopAt?: { at: number; stop: AbortController }) {
-  let n = 0;
-  const api: PlanningApiV1 = {
-    ...a,
-    routeCheck: (body, signal) => {
-      if (++n === stopAt?.at) {
-        stopAt.stop.abort(new Error(STOPPED));
-        return Promise.reject(new Error("the route check was aborted"));
-      }
-      return a.routeCheck(body, signal);
-    }
-  };
-  return { api, checks: () => n };
+/** Where a run is stopped: at its `n`-th route check or session, which then fails. */
+interface StopAt {
+  at: "check" | "session";
+  n: number;
+  stop: AbortController;
 }
 
 /**
- * A path `run` on the planning API it is given. Not stopped, its reply's work is every search's
- * and the request's tally holds the same; stopped at its last route check, every search has
- * ended and the stopped reply answers that work.
+ * `a` as the provider counts it: each session's work as its job ends, by the order the sessions
+ * were asked, and the route checks asked. Stopped at a check or session (`StopAt`), that one
+ * aborts the plan and fails as an aborted one does: no job run, no work.
  */
-function atLastProof(
-  chart: () => PlanningApiV1,
-  run: (api: PlanningApiV1, signal: AbortSignal, tally: WorkTally) => Promise<Reply>
-): Row {
+function watched(a: PlanningApiV1, stopAt?: StopAt) {
+  const works: number[] = [];
+  let sessions = 0;
   let checks = 0;
-  return {
-    async whole() {
-      const c = checking(chart());
-      const tally = new WorkTally();
-      const r = await run(c.api, new AbortController().signal, tally);
-      checks = c.checks();
-      expect(r.status).toBe(200);
-      expect(tally.work).toBe(workOf(r));
-      return workOf(r);
-    },
-    stopped() {
-      const stop = new AbortController();
-      const c = checking(chart(), { at: checks, stop });
-      return run(c.api, stop.signal, new WorkTally());
+  const stopping = (at: StopAt["at"], n: number): boolean => {
+    if (stopAt?.at !== at || stopAt.n !== n) {
+      return false;
     }
+    stopAt.stop.abort(new Error(STOPPED));
+    return true;
   };
+  const api: PlanningApiV1 = {
+    ...a,
+    session: (params, signal, job) => {
+      const i = sessions++;
+      if (stopping("session", i + 1)) {
+        return Promise.resolve({ ok: false, status: 503, error: "the session was aborted" });
+      }
+      return a.session(params, signal, async (s) => {
+        try {
+          return await job(s);
+        } finally {
+          works[i] = s.work();
+        }
+      });
+    },
+    routeCheck: (body, signal) =>
+      stopping("check", ++checks)
+        ? Promise.reject(new Error("the route check was aborted"))
+        : a.routeCheck(body, signal)
+  };
+  return { api, works, sessions: () => sessions, checks: () => checks };
 }
 
 interface Row {
-  /** The work of the searches that end before the path is stopped, from a run not stopped. */
+  /** The work of the sessions that end before the path is stopped, from a run not stopped. */
   whole(): Promise<number>;
-  /** The path stopped in its proof or a build. */
+  /** The path stopped in its last proof, its last session or a build. */
   stopped(): Promise<Reply>;
+}
+
+/**
+ * A path `run` on the planning API it is given, `status` its reply not stopped. Stopped at its
+ * last route check, every session has ended; at its last session (`at: "session"`), every one
+ * before it.
+ */
+function path(
+  chart: () => PlanningApiV1,
+  run: (api: PlanningApiV1, signal: AbortSignal, tally: WorkTally) => Promise<Reply>,
+  o: { status: number; at?: StopAt["at"] } = { status: 200 }
+): Row {
+  const at = o.at ?? "check";
+  let n = 0;
+  return {
+    async whole() {
+      const w = watched(chart());
+      const tally = new WorkTally();
+      const r = await run(w.api, new AbortController().signal, tally);
+      expect(r.status).toBe(o.status);
+      // The reply's work, the provider's and the request's tally: one sum, nothing twice.
+      expect([workOf(r), tally.work]).toEqual([sum(w.works), sum(w.works)]);
+      n = at === "check" ? w.checks() : w.sessions();
+      expect(n).toBeGreaterThan(at === "check" ? 0 : 1);
+      return at === "check" ? workOf(r) : sum(w.works.slice(0, n - 1));
+    },
+    stopped() {
+      const stop = new AbortController();
+      const w = watched(chart(), { at, n, stop });
+      return run(w.api, stop.signal, new WorkTally());
+    }
+  };
 }
 
 const TRIP: PlanInput = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3 };
@@ -125,11 +161,10 @@ function threaded(inner: PlanningApiV1): PlanningApiV1 {
 
 /** A provider that prepares each region asked; the whole search region's build `whole` answers. */
 function regional(
-  chart: Chart,
+  inner: PlanningApiV1,
   whole: Bbox,
   wide: (signal: AbortSignal) => Promise<{ ok: false; status: number; error: string }>
 ): PlanningApiV1 {
-  const inner = syntheticApi(chart);
   return {
     ...inner,
     features: ["prepare"],
@@ -160,19 +195,21 @@ function widening(): Row {
   const chart: Chart = { obstacles: [{ x: 10_000, y: 0, r: 600 }] };
   return {
     async whole() {
-      // The whole region's build fails: the narrower route stands, its work the search's.
-      g[PLANNING_API] = regional(chart, whole, () =>
+      // The whole region's build fails: the narrower route stands, its work its sessions'.
+      const w = watched(syntheticApi(chart));
+      g[PLANNING_API] = regional(w.api, whole, () =>
         Promise.resolve({ ok: false, status: 503, error: "build failed" })
       );
       const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(5));
       const r = await api.plan(trip, new AbortController().signal);
       expect(r.status).toBe(200);
+      expect(workOf(r)).toBe(sum(w.works));
       return workOf(r);
     },
     stopped() {
       const stop = new AbortController();
       // Stopped while the whole region builds, which goes on past the request's wait.
-      g[PLANNING_API] = regional(chart, whole, () => {
+      g[PLANNING_API] = regional(syntheticApi(chart), whole, () => {
         stop.abort(new Error(STOPPED));
         return new Promise(() => undefined);
       });
@@ -188,22 +225,25 @@ const planned =
     plan(api, input, signal, NOW, OPTS, tally);
 
 const PATHS: Record<string, Row> = {
-  "the plan's search": atLastProof(() => syntheticApi(ISLAND), planned(TRIP)),
-  "the shorter route beside it": atLastProof(
+  "the plan's search": path(() => syntheticApi(ISLAND), planned(TRIP)),
+  "the shorter route beside it": path(
     () => syntheticApi(SOUND),
     planned({ ...TRIP, xteLimit: 30, shorter: true })
   ),
-  "the alternatives": atLastProof(
-    () => syntheticApi(ISLAND),
-    planned({ ...TRIP, alternatives: true })
+  "the alternatives": path(() => syntheticApi(ISLAND), planned({ ...TRIP, alternatives: true })),
+  // A bar the tide never clears: the first search finds none, and the tighter reaches are asked.
+  "the tighter searches after the first": path(
+    () => syntheticApi({ ...bars(3000), tidal: [{ x: 3000, y: 0, r: 450, needs: 1.25 }] }),
+    planned({ ...TRIP, speed: 1.5, narrows: false }),
+    { status: 422, at: "session" }
   ),
-  "the tide gate's departure": atLastProof(() => syntheticApi(bars(3000)), planned(TIDAL)),
+  "the tide gate's departure": path(() => syntheticApi(bars(3000)), planned(TIDAL)),
   // No departure crosses both bars in one high water: the boat waits between them.
-  "the wait on the way": atLastProof(
+  "the wait on the way": path(
     () => syntheticApi(bars(1500, 4500)),
     planned({ ...TIDAL, waitEnRoute: true })
   ),
-  "a plan in the provider's thread": atLastProof(
+  "a plan in the provider's thread": path(
     () => syntheticApi(ISLAND),
     (api, signal, tally) =>
       planOffThread(
@@ -215,7 +255,7 @@ const PATHS: Record<string, Row> = {
   "a region widened": widening()
 };
 
-describe("a plan stopped answers the work of its searches that ended", () => {
+describe("a plan stopped answers the work of its sessions that ended", () => {
   afterEach(() => {
     delete g[PLANNING_API];
   });

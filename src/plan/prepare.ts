@@ -1,20 +1,13 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanOptions } from "./options";
 import { DEFAULT_PLAN, limitsFor } from "./options";
-import type {
-  Bbox,
-  PlanningApiV1,
-  Prepared,
-  PrepareResult,
-  Reply,
-  Session,
-  Survey
-} from "../oracle/contract";
+import type { Bbox, PlanningApiV1, PrepareResult, Reply, Survey } from "../oracle/contract";
 import { canPeek, canPrepare, canSurvey } from "../oracle/contract";
-import { rasterOf } from "../search/field";
+import { inCorridor, onPrepared } from "./prepared";
 import { boxOf, corridorsFor, mosaic, SURVEY_CELL, surveyRegion, surveyTiles } from "./corridor";
 import { holds, searchRegion, snugRegion, tripRegion } from "./regions";
 
+export { aroundSessions, inCorridor, onPrepared, preparedOf } from "./prepared";
 export {
   leavingAtLeast,
   PREPARE_MARGIN,
@@ -62,72 +55,6 @@ export function tripLimits(
 ): PlanOptions {
   return limitsFor(opts, d, longTrip(api, d, opts) || inCorridor(prepared));
 }
-
-/**
- * The features a session has on any index, as the provider's own: holding legs to bridges and
- * listing the chart objects, the lines a route keeps to among them.
- */
-const SESSION_FEATURES = new Set(["objects"]);
-
-/** The planning APIs over a prepared index (`onPrepared`), each with its corridor if it has one. */
-const PREPARED = new WeakMap<PlanningApiV1, { corridor?: readonly Bbox[] }>();
-
-/** Whether `api` is over a corridor's index: its trip is planned with a corridor's limits. */
-export function inCorridor(api: PlanningApiV1): boolean {
-  return PREPARED.get(api)?.corridor !== undefined;
-}
-
-/**
- * What `onPrepared` was given besides the index when it made `api`; undefined for an API it did
- * not make. `plan/offloaded.ts` makes the same API of it in the provider's thread.
- */
-export function preparedOf(api: PlanningApiV1): { corridor?: readonly Bbox[] } | undefined {
-  return PREPARED.get(api);
-}
-
-/**
- * `api` with its session and route check over the prepared index `p`; its sessions carry
- * `corridor`, the boxes `p` was built in when they are a corridor's (`Session.within`).
- */
-export function onPrepared(
-  api: PlanningApiV1,
-  p: Prepared,
-  corridor?: readonly Bbox[]
-): PlanningApiV1 {
-  // Of the provider's features, those a session over the prepared index still serves.
-  const features = api.features?.filter((f) => SESSION_FEATURES.has(f));
-  const over: PlanningApiV1 = {
-    version: 1,
-    provider: api.provider,
-    ...(features && { features }),
-    unavailable: () => api.unavailable(),
-    coverage: () => p.coverage,
-    defaults: () => api.defaults(),
-    session: (params, signal, job) =>
-      p.session(
-        params,
-        signal,
-        corridor === undefined ? job : (s) => job(withinCorridor(s, corridor))
-      ),
-    routeCheck: (body, signal) => p.routeCheck(body, signal),
-    // The index's own: a job handed over plans on this index, not the provider's.
-    ...(p.offload && { offload: (job, signal) => p.offload!(job, signal) })
-  };
-  PREPARED.set(over, corridor === undefined ? {} : { corridor });
-  return over;
-}
-
-/** `s` that says its index lies within `corridor`'s boxes. */
-const withinCorridor = (s: Session, corridor: readonly Bbox[]): Session => ({
-  halfWidth: s.halfWidth,
-  box: (sw, ne, window) => s.box(sw, ne, window),
-  segment: (a, b, window) => s.segment(a, b, window),
-  ...(s.objects && { objects: s.objects.bind(s) }),
-  ...rasterOf(s),
-  work: () => s.work(),
-  pause: () => s.pause(),
-  within: corridor
-});
 
 /** The 503 while the trip's index is built. */
 export const BUILDING: Reply = {

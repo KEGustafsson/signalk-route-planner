@@ -8,7 +8,6 @@ import { reasonOf, withWork } from "./risk";
 import { WORK_LIMIT } from "./search";
 import type { Staged } from "./stages";
 import type { Met } from "./timing";
-import type { WorkTally } from "./aborted";
 import { scheduleWithWaits } from "./waits";
 
 /**
@@ -35,8 +34,6 @@ export interface Planner {
     signal: AbortSignal,
     p: { base: object; rule: PassRule; found: Extract<Staged, { ok: true }>; opts: PlanOptions }
   ): Promise<Reply>;
-  /** The request's work (`WorkTally`): `planAt` adds its searches', the gate its timing's. */
-  tally: WorkTally;
 }
 
 /** The request the gate plans for, and what it plans with. */
@@ -122,7 +119,6 @@ export async function gated(
   const g = { ...input, latest: input.latestDeparture };
   const budget = Math.max(0, opts.maxWork - t.used);
   const timed = await timeDeparture(api, g, candidate.parts, { rule: first.rule, signal, budget });
-  planner.tally.add(timed.work);
   const used = t.used + timed.work;
   const leaveNow = (reason: string, total: number): Promise<Reply> =>
     leavingNow(c, { used: total, note: (r) => note(r, total) }, reason);
@@ -133,7 +129,7 @@ export async function gated(
     if (input.waitEnRoute !== true) {
       return leaveNow(timed.reason, used);
     }
-    const w = { opts, first, candidate, used, note, leaveNow, sure, planner };
+    const w = { opts, first, candidate, used, note, leaveNow, sure, proved: planner.proved };
     return enRoute(api, input, signal, w);
   }
   // Timed, the parts are held to the strict rule: no leg is left to the fallback.
@@ -236,7 +232,7 @@ async function enRoute(
     leaveNow: (reason: string, used: number) => Promise<Reply>;
     /** Whether the search over the whole verdict window found the route. */
     sure: boolean;
-    planner: Planner;
+    proved: Planner["proved"];
   }
 ): Promise<Reply> {
   const { opts, first, candidate } = w;
@@ -249,7 +245,6 @@ async function enRoute(
   };
   const budget = Math.max(0, opts.maxWork - w.used);
   const s = await scheduleWithWaits(api, g, candidate.parts, { rule: first.rule, signal, budget });
-  w.planner.tally.add(s.work);
   const used = w.used + s.work;
   if (!s.ok && s.stopped === true) {
     return unfinished(first, s.reason, used);
@@ -264,7 +259,7 @@ async function enRoute(
     scheduled: s,
     sure: w.sure,
     note: (r) => w.note(r, used),
-    proved: w.planner.proved
+    proved: w.proved
   });
 }
 

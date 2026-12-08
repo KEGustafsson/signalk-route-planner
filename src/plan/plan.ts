@@ -14,7 +14,7 @@ import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
-import { unlessStopped, WorkTally } from "./aborted";
+import { counting, unlessStopped, WorkTally } from "./aborted";
 import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
@@ -137,8 +137,7 @@ async function planAt(
   now: number,
   opts: PlanOptions,
   reuse: readonly Met[] = [],
-  lines: LineMemo = new LineMemo(),
-  tally: WorkTally = new WorkTally()
+  lines: LineMemo = new LineMemo()
 ): Promise<Planned> {
   const d = haversine(input.from, input.to);
   const window = Math.ceil(
@@ -162,8 +161,6 @@ async function planAt(
   const { riskWeight } = own;
   const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true, lines };
   const { found, holds, met } = await nowStages(st, input, window, reuse);
-  // Counted before the proof: a plan stopped during it still answers the search's work.
-  tally.add("error" in found ? 0 : found.work);
   if ("error" in found) {
     return {
       reply: { status: found.status, body: { errors: [found.error] } },
@@ -230,7 +227,8 @@ async function proved(
  * The plan of `input`. Once `signal` is aborted, whatever it came to, a route, a provider's
  * answer to an aborted session or an error thrown included, it answers stopped with the abort's
  * reason (`stoppedReply`, decided 2026-12-08): a plan `stop()` ends never returns a route.
- * `tally` is the request's (`WorkTally`): each search the plan runs adds its work to it.
+ * `tally` is the request's (`WorkTally`): each planning session the plan runs adds its work
+ * to it as it ends (`counting`).
  */
 export function plan(
   api: PlanningApiV1,
@@ -240,7 +238,8 @@ export function plan(
   opts: PlanOptions = DEFAULT_PLAN,
   tally: WorkTally = new WorkTally()
 ): Promise<Reply> {
-  return unlessStopped(signal, tally, () => planOf(api, input, signal, now, opts, tally));
+  const counted = counting(api, tally);
+  return unlessStopped(signal, tally, () => planOf(counted, input, signal, now, opts));
 }
 
 async function planOf(
@@ -248,8 +247,7 @@ async function planOf(
   input: PlanInput,
   signal: AbortSignal,
   now: number,
-  opts: PlanOptions,
-  tally: WorkTally
+  opts: PlanOptions
 ): Promise<Reply> {
   const d = haversine(input.from, input.to);
   if (d > opts.maxDistance) {
@@ -269,18 +267,15 @@ async function planOf(
   // ends: shared by all its sessions only when they are on one prepared index.
   const lines = new LineMemo(preparedOf(api) !== undefined);
   if (input.alternatives === true) {
-    return alternatives(api, input, signal, now, opts, lines, tally);
+    return alternatives(api, input, signal, now, opts, lines);
   }
-  const first = await planAt(api, input, signal, now, opts, [], lines, tally);
+  const first = await planAt(api, input, signal, now, opts, [], lines);
   const latest = input.latestDeparture;
   if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
-    return input.shorter === true
-      ? withShorter(api, input, signal, first, lines, tally)
-      : first.reply;
+    return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
   }
   const planner: Planner = {
-    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines, tally),
-    tally,
+    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines),
     proved
   };
   return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);
@@ -298,8 +293,7 @@ async function alternatives(
   signal: AbortSignal,
   now: number,
   opts: PlanOptions,
-  lines: LineMemo,
-  tally: WorkTally
+  lines: LineMemo
 ): Promise<Reply> {
   const weights: [string, number][] = [
     ["shortest", 0],
@@ -310,7 +304,7 @@ async function alternatives(
   const listed: object[] = [];
   let work = 0;
   for (const [name, riskWeight] of weights) {
-    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines, tally);
+    const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
     work += p.work;
     if (p.reply.status !== 200 && p.reply.status !== 422) {
       return p.reply;
