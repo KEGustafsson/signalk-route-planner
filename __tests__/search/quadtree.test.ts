@@ -180,7 +180,7 @@ describe("the neighbour walk", () => {
     fc.assert(
       fc.property(
         fc.array(fc.boolean(), { minLength: 64, maxLength: 64 }),
-        fc.array(fc.tuple(fc.nat(7), fc.nat(7)), { maxLength: 12 }),
+        fc.array(fc.tuple(fc.nat(7), fc.nat(7), fc.boolean()), { maxLength: 12 }),
         fc.tuple(fc.nat(7), fc.nat(7)),
         fc.constantFrom(1, 2, 8),
         fc.nat(),
@@ -190,9 +190,15 @@ describe("the neighbour walk", () => {
             treeWith(free, { n: 0 }, maxLeaf),
             treeWith(free, { n: 0 }, maxLeaf)
           ];
+          // Squares over the asked points split down to them, some classified, as A* leaves the
+          // squares round one it takes off its queue: free, blocked or unknown (CodeRabbit on
+          // PR #49, 2026-12-08: none were classified, so `closed` never met an expanded square).
           for (const t of [one, each]) {
-            for (const [x, y] of asked) {
-              t.leaves((n) => n.x <= x && x < n.x + n.size && n.y <= y && y < n.y + n.size, false);
+            for (const [x, y, classify] of asked) {
+              t.leaves(
+                (n) => n.x <= x && x < n.x + n.size && n.y <= y && y < n.y + n.size,
+                classify
+              );
             }
           }
           // The square to split: the unknown leaf over (px, py), as A* takes one off its queue.
