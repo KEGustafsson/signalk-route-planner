@@ -25,6 +25,8 @@ import {
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
 import { DEFAULT_PLAN } from "../../src/plan/options";
+import * as lineBase from "../../src/plan/line-base";
+import { plan } from "../../src/plan/plan";
 import { boxOf, surveyRegion } from "../../src/plan/corridor";
 import type { Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
@@ -486,6 +488,28 @@ describe("Preparer", () => {
     expect(r).toEqual({ ok: true, value: 7 });
     expect(inner.sessions).toHaveLength(1);
     expect(on.defaults()).toEqual(inner.defaults());
+  });
+
+  test("a plan shares its line bases across sessions only over a prepared index", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): without a prepared index a plan's sessions may run on
+    // different indexes, so each lists its own lines (`LineMemo`).
+    const Real = lineBase.LineMemo;
+    const pinned: boolean[] = [];
+    const made = jest.spyOn(lineBase, "LineMemo").mockImplementation(((p?: boolean) => {
+      pinned.push(p === true);
+      return new Real(p);
+    }) as never);
+    try {
+      const inner = syntheticApi({ obstacles: [] });
+      const input = { from: at(0, 0), to: at(2000, 0), departure: NOW, speed: 3 };
+      const never = new AbortController().signal;
+      const p = preparing(inner);
+      await plan(onPrepared(p.api, p.prepared), input, never, NOW);
+      await plan(inner, input, never, NOW);
+      expect(pinned).toEqual([true, false]);
+    } finally {
+      made.mockRestore();
+    }
   });
 
   test("a corridor's sessions list the chart objects the provider's do", async () => {

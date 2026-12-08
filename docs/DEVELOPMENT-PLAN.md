@@ -402,10 +402,14 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     always, the Parainen–Nauvo trial's lines' way was 185 m shorter and its route 204 m longer
     (13.25 nm against 13.14 nm); refining both ways and keeping the shorter tripled the work of
     Parainen–Nauvo on Open Data Charts and still did not give back its route. Decided
-    (2026-12-07): a plan builds each box's line graph once (`LineMemo`, carried on the plan's
-    stages and dropped with the plan): its legs, their T and X cuts and its bridges serve every
-    graph and every end the plan asks of that box. Legs are looked up by a grid of 0.01°
-    squares, not each against all; nodes are numbered and the way found on typed arrays. The
+    (2026-12-07): what in a box's line graph does not depend on the ends is made once, its line
+    base (`LineMemo`, carried on the plan's stages and dropped with the plan): the legs listed,
+    their T and X cuts and the dead ends' bridges. Each graph asked, each of `LINE_GRAPHS` and
+    each pair of ends, is still built fresh from that base: the ends' joins and the graph itself.
+    A base is shared only by sessions on one index: by all of a plan's over a prepared index,
+    else within one session, since a plan's later session may run on a newer index whose lines
+    the first did not list (decision, 2026-12-08). Legs are looked up by a grid of squares, not
+    each against all; nodes are numbered and the way found on typed arrays. The
     numbering, the order of cuts and joins and so the ties Dijkstra breaks are 0.7.0's: a
     property test holds the graph to a copy of 0.7.0's. Exact duplicate line features, which Open Data Charts indexes
     repeat, are kept: a twin takes one of an end's four joins and makes a dead end no dead
@@ -1179,8 +1183,8 @@ runs take a byte a cell. None of these changes a route, its length or its work: 
 routes in both modes and the field trials give the same, and each change's property test
 holds it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict
 closes, nor a leg it measured before, and stops pricing narrow water at the plan's work limit;
-the reply's `work` falls by up to 2 % where it did. With all of them and the line graph built
-once a plan (§4.1), on this machine (a Jetson, median of 3, other load present): GK
+the reply's `work` falls by up to 2 % where it did. With all of them and each box's line base
+made once (§4.1; each graph is still built from it), on this machine (a Jetson, median of 3, other load present): GK
 Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
 
 **Steering** (`src/plan/steer.ts`, `src/search/guide.ts`). Before the main search between the

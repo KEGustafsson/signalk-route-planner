@@ -131,25 +131,51 @@ export class LineBase {
 
 /**
  * The line bases a plan made (`LineBase`), by their box and draft. The lines a fairway stage
- * follows depend on the index alone, not on a session's corridor, rule, time or water, so every
- * session of a plan lists the same; a plan keeps its own memo, since the index may be rebuilt
- * between plans.
+ * follows depend on the index alone, not on a session's corridor, rule, time or water, so the
+ * sessions on one index list the same. A plan over a prepared index (`pinned`, `onPrepared`)
+ * shares its bases across its sessions; any other plan's sessions may each run on a newer index
+ * than the last, so each session shares its bases only with itself, the graph modes of one
+ * fairway stage (CodeRabbit on PR #49, 2026-12-08: a shorter route's session given the bases
+ * an older index listed missed a shortcut). A plan keeps its own memo, since the index may be
+ * rebuilt between plans.
  */
 export class LineMemo {
-  private readonly bases = new TupleMap<LineBase>(5);
+  private readonly shared?: TupleMap<LineBase>;
+  private readonly bySession = new WeakMap<Session, TupleMap<LineBase>>();
+
+  /** `pinned`: every session of the plan is on one index. */
+  constructor(pinned = false) {
+    if (pinned) {
+      this.shared = new TupleMap<LineBase>(5);
+    }
+  }
 
   of(session: Session, sw: LonLat, ne: LonLat, draft: number | undefined): LineBase {
+    const bases = this.basesFor(session);
     const fill = (): void => {
-      this.bases.key.set([sw[0], sw[1], ne[0], ne[1], draft ?? -1]);
+      bases.key.set([sw[0], sw[1], ne[0], ne[1], draft ?? -1]);
     };
     fill();
-    let base = this.bases.get();
+    let base = bases.get();
     if (!base) {
       base = new LineBase(legsIn(session, sw, ne, draft));
       fill();
-      this.bases.set(base);
+      bases.set(base);
     }
     return base;
+  }
+
+  /** The bases `session` may be given: the plan's when it is pinned, else the session's own. */
+  private basesFor(session: Session): TupleMap<LineBase> {
+    if (this.shared) {
+      return this.shared;
+    }
+    let own = this.bySession.get(session);
+    if (!own) {
+      own = new TupleMap<LineBase>(5);
+      this.bySession.set(session, own);
+    }
+    return own;
   }
 }
 
