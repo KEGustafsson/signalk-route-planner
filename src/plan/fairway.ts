@@ -73,10 +73,18 @@ export class Graph {
     return this.points.length - 1;
   }
 
-  /** The pair of the link between nodes a and b, -1 when there is none. */
+  /**
+   * The pair of the link between nodes a and b, -1 when there is none. Each link is an edge each
+   * way with one pair, so the shorter of the two nodes' lists is looked through: a junction many
+   * legs start at is not, for each new leg (CodeRabbit on PR #49, 2026-12-08: 1 000 spokes from
+   * one point looked at 499 500 edges).
+   */
   pairOf(a: number, b: number): number {
-    for (const e of this.edges[a] as number[]) {
-      if (this.to[e] === b) {
+    const ea = this.edges[a] as number[];
+    const eb = this.edges[b] as number[];
+    const [list, far] = ea.length <= eb.length ? [ea, b] : [eb, a];
+    for (const e of list) {
+      if (this.to[e] === far) {
         return this.pair[e] as number;
       }
     }

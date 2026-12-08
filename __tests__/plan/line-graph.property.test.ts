@@ -1,8 +1,8 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
 import type { ChartObject, Session } from "../../src/oracle/contract";
-import type { Graph, LineGraph } from "../../src/plan/fairway";
-import { LINE_GRAPHS, lineGraph, shortest } from "../../src/plan/fairway";
+import type { LineGraph } from "../../src/plan/fairway";
+import { Graph, LINE_GRAPHS, lineGraph, shortest } from "../../src/plan/fairway";
 import { LineMemo } from "../../src/plan/line-base";
 import { bridges } from "../../src/plan/line-bridges";
 import * as old from "../helpers/line-graph-0.7";
@@ -291,5 +291,33 @@ describe("the line bases a plan shares", () => {
     const base = memo.of(first.session, SW, NE, 2);
     expect(memo.of(second.session, SW, NE, 2)).toBe(base);
     expect([first.listed, second.listed]).toEqual([1, 0]);
+  });
+});
+
+describe("a junction many legs start at", () => {
+  test("each new leg from it is linked without looking through the junction's legs", () => {
+    // CodeRabbit on PR #49 (2026-12-08): 1 000 spokes from one point looked at 499 500 edges.
+    const g = new Graph();
+    let read = 0;
+    const counted = new Proxy(g.to, {
+      get(t, k, r) {
+        if (typeof k === "string" && /^\d+$/.test(k)) {
+          read++;
+        }
+        return Reflect.get(t, k, r) as unknown;
+      }
+    });
+    Object.defineProperty(g, "to", { value: counted });
+    const hub = g.node([22, 60]);
+    const spokes = Array.from({ length: 1000 }, (_, i) => g.node([22 + (i + 1) * 1e-4, 60.01]));
+    spokes.forEach((s) => g.link(hub, s));
+    expect(read).toBeLessThan(5000);
+    // Linked again, each spoke keeps its pair, found from either end.
+    const again = spokes.map((s) => {
+      g.link(s, hub);
+      return g.pair.at(-1);
+    });
+    expect(again).toEqual(spokes.map((_, i) => i));
+    expect(g.pairs).toBe(1000);
   });
 });
