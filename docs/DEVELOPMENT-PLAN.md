@@ -378,7 +378,14 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     beside the lines' way: the harbour stages run, the main search between their handovers bounded
     by the lines' way, and the harbour's way stands only when every part passes and it is no
     longer than the lines' way times its slack; else, and when a harbour stage refuses, the lines'
-    way (decision, 2026-12-07). Taking the lines' way at once had a trip that started within 2 km
+    way (decision, 2026-12-07). Every bound on the route, the lines' way's and a tighter
+    reach's (§4.3 R3d), bounds the whole route: the search between the handovers keeps to it less
+    the harbour parts' length, by its mode's costs and by length alone alike (`innerBounds`,
+    decision, 2026-12-08). It kept to the whole bound, so a way between that fit only alone was
+    taken where a shorter one with the harbour parts fit the reach. The search between, stuck at
+    a handover with the lines' way in hand, takes that way between, joined to the harbour parts
+    and eased at the handovers as its own route is, and proved with the rest (decision,
+    2026-12-08): its refusal dropped the way, and the plan was refused. Taking the lines' way at once had a trip that started within 2 km
     of a line reach a quay up an inlet by one straight leg off the lines, never compared with the
     harbour stage's way. An end is joined to the lines' points within 2 km
     (`LINE_REACH`), each joining leg checked. Lines join where they share a point, where a point

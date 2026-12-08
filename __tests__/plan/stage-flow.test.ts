@@ -9,7 +9,8 @@ import type { Part, Stage, Staged } from "../../src/plan/stages";
 import { stages } from "../../src/plan/stages";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle, Synthetic } from "../helpers/synthetic-oracle";
-import { at, legStatus, syntheticApi } from "../helpers/synthetic-oracle";
+import { at, legStatus, syntheticApi, xy } from "../helpers/synthetic-oracle";
+import { haversine as dist } from "../../src/foundation/geo";
 
 /**
  * How the stages of one plan hand on to each other (`plan/stages.ts`, plan §4.1): the harbour
@@ -192,7 +193,8 @@ describe("a search stuck at an end with the way along the lines in hand", () => 
     const parts = partsOf(await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0)));
     expect(parts.some((p) => p.kind === "harbour")).toBe(true);
     const [, , opts] = main.mock.calls[1] ?? [];
-    expect(opts?.lengthBound).toBeCloseTo(1166, -1);
+    // The lines' way's 1166 m less the harbour part's 100 m: the bound is on the whole route.
+    expect(opts?.lengthBound).toBeCloseTo(1066, -1);
   });
 
   test("the lines' way stands when the harbour stage's way is longer", async () => {
@@ -210,6 +212,93 @@ describe("a search stuck at an end with the way along the lines in hand", () => 
     const chart: Chart = { obstacles: [{ x: 900, y: 0, r: 60 }] };
     const parts = partsOf(await stages(stage(chart, false), at(0, 0), at(1000, 0)));
     expect(parts.map((p) => p.coordinates)).toEqual([lines.coordinates]);
+  });
+});
+
+describe("a search between the handovers under a bound on the whole route", () => {
+  const direct = { status: "fail" as const, risk: 0, flags: [] };
+  // Stuck at the destination (1000, 0): the harbour stage hands over at (800, 0), 200 m out.
+  const stuck = {
+    ok: true as const,
+    value: {
+      ok: false as const,
+      reason: NO_WAY,
+      direct,
+      squares: 3,
+      unverified: 0,
+      work: 100,
+      stuck: { end: [at(800, 0)] }
+    }
+  };
+  // Between (0, 0) and the handover the mode's costs prefer a way bent 206 m south, 900 m long,
+  // to the straight 800 m: the search finds it whenever its bound allows 900 m.
+  const bent = [at(0, 0), at(400, -206), at(800, 0)];
+  const straight = [at(0, 0), at(800, 0)];
+  const weighted = (bound: number) => ({
+    ok: true as const,
+    value: {
+      ok: true as const,
+      coordinates: bound > 900 ? bent : straight,
+      direct,
+      squares: 4,
+      work: 100
+    }
+  });
+
+  test("keeps to the bound less the harbour part, so a route that fits the reach is found", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): at a reach of 1050 m the bent way and the harbour part
+    // make 1100 m; the straight way and the harbour part, 1000 m, fit.
+    const main = jest
+      .spyOn(narrows, "mainSearch")
+      .mockResolvedValueOnce(stuck)
+      .mockImplementationOnce((st, _ends, opts) =>
+        Promise.resolve(weighted(opts.lengthBound ?? st.opts.lengthBound ?? Infinity))
+      );
+    const st = stage({ obstacles: [] }, false, { lengthBound: 1050, plainBound: 5000 });
+    const parts = partsOf(await stages(st, at(0, 0), at(1000, 0)));
+    const lengthOf = (c: LonLat[]) =>
+      c.slice(1).reduce((s, b, i) => s + dist(c[i] as LonLat, b), 0);
+    expect(
+      lengthOf(parts.flatMap((p, i) => (i === 0 ? p.coordinates : p.coordinates.slice(1))))
+    ).toBeLessThanOrEqual(1050);
+    const [, , opts] = main.mock.calls[1] ?? [];
+    expect(opts?.lengthBound).toBeCloseTo(850, -1);
+    expect(opts?.plainBound).toBeCloseTo(4800, -1);
+  });
+});
+
+describe("a search between the handovers stuck at one with the lines' way in hand", () => {
+  test("takes the lines' way between, joined to the harbour part", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): the refusal's lines' way was dropped, and the plan
+    // refused, where the main search's own lines' way stands beside a harbour stage's refusal.
+    const direct = { status: "fail" as const, risk: 0, flags: [] };
+    const stuckAt = (end: LonLat, lines?: object) => ({
+      ok: true as const,
+      value: {
+        ok: false as const,
+        reason: NO_WAY,
+        direct,
+        squares: 3,
+        unverified: 0,
+        work: 100,
+        stuck: { end: [end] },
+        ...lines
+      }
+    });
+    const way = [at(0, 0), at(400, 150), at(800, 0)];
+    const lines = { ok: true as const, coordinates: way, direct, squares: 2, work: 0 };
+    jest
+      .spyOn(narrows, "mainSearch")
+      .mockResolvedValueOnce(stuckAt(at(800, 0)))
+      .mockResolvedValueOnce(stuckAt(at(800, 0), { lines }));
+    const r = await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0));
+    const parts = partsOf(r);
+    expect(r.ok && r.alongLines).toBe(true);
+    // Along the line, out towards its bend, the joint at the handover eased.
+    expect(parts[0]?.coordinates[0]).toEqual(way[0]);
+    expect(parts.some((p) => p.coordinates.some((c) => xy(c)[1] > 100))).toBe(true);
+    expect(parts.at(-1)?.kind).toBe("harbour");
+    expect(parts.at(-1)?.coordinates.at(-1)).toEqual(at(1000, 0));
   });
 });
 
