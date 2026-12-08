@@ -86,7 +86,6 @@ export class LineBase {
   readonly ends: Int32Array;
   /** Each leg's Ts (`junctions`), then, once asked for, its Xs (`crossings`). */
   private readonly ts: LonLat[][];
-  private xs?: LonLat[][];
   private readonly sorted: (Along[] | undefined)[] = [undefined, undefined];
   private readonly bridged = new Map<string, ReturnType<typeof bridges>>();
 
@@ -107,7 +106,8 @@ export class LineBase {
     const at = crossed ? 1 : 0;
     let out = this.sorted[at];
     if (!out) {
-      const xs = crossed ? (this.xs ??= crossings(this.legs, this.grid)) : undefined;
+      // The crossings found here are kept only in the sorted result, not a second list besides.
+      const xs = crossed ? crossings(this.legs, this.grid) : undefined;
       out = this.legs.map(([a], i) => {
         const cuts = [...(this.ts[i] as LonLat[]), ...(xs?.[i] ?? [])];
         return cuts.length === 0 ? NONE : sortedAlong(a, cuts, this.keys);
