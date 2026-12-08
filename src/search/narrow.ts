@@ -102,51 +102,54 @@ export const narrowCost = (nar: Narrow, n: QuadNode): number => (isNarrow(nar, n
 
 type XY = [number, number];
 
-/** The stretch of segment a–b inside square `n` (Liang–Barsky), as [t0, t1] along it; none when it misses. */
-function span(n: Pick<QuadNode, "x" | "y" | "size">, a: XY, b: XY): [number, number] | undefined {
-  const d: XY = [b[0] - a[0], b[1] - a[1]];
-  let t0 = 0;
-  let t1 = 1;
-  const edges: [number, number][] = [
-    [-d[0], a[0] - n.x],
-    [d[0], n.x + n.size - a[0]],
-    [-d[1], a[1] - n.y],
-    [d[1], n.y + n.size - a[1]]
-  ];
-  for (const [p, q] of edges) {
-    if (p === 0) {
-      if (q < 0) {
-        return undefined;
-      }
-      continue;
-    }
-    const r = q / p;
-    if (p < 0) {
-      t0 = Math.max(t0, r);
-    } else {
-      t1 = Math.min(t1, r);
-    }
-    if (t0 > t1) {
-      return undefined;
-    }
+/** The stretch `clip` last found, as shares of the segment from its start: no array a square. */
+let T0 = 0;
+let T1 = 1;
+
+/** One side of `clip`'s square narrowing [T0, T1]; false when the segment misses it. */
+function side(p: number, q: number): boolean {
+  if (p === 0) {
+    return q >= 0;
   }
-  return [t0, t1];
+  const r = q / p;
+  if (p < 0) {
+    T0 = Math.max(T0, r);
+  } else {
+    T1 = Math.min(T1, r);
+  }
+  return !(T0 > T1);
+}
+
+/**
+ * Whether segment a–b meets square `n` (Liang–Barsky), its stretch inside left in [T0, T1]
+ * along it.
+ */
+function clip(n: Pick<QuadNode, "x" | "y" | "size">, a: XY, b: XY): boolean {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  T0 = 0;
+  T1 = 1;
+  return (
+    side(-dx, a[0] - n.x) &&
+    side(dx, n.x + n.size - a[0]) &&
+    side(-dy, a[1] - n.y) &&
+    side(dy, n.y + n.size - a[1])
+  );
 }
 
 /** Length of segment a–b inside square `n`, units; 0 when it misses. */
 export function inside(n: Pick<QuadNode, "x" | "y" | "size">, a: XY, b: XY): number {
-  const s = span(n, a, b);
-  return s ? (s[1] - s[0]) * Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+  return clip(n, a, b) ? (T1 - T0) * Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
 }
 
 /**
- * The total length of `spans` along a leg, each stretch once: a leg along the edge two squares
- * share lies in both.
+ * The total length of `sorted`, spans in order of their starts, along a leg, each stretch once:
+ * a leg along the edge two squares share lies in both.
  */
-function covered(spans: [number, number][]): number {
+function covered(sorted: [number, number][]): number {
   let total = 0;
   let reached = 0;
-  for (const [t0, t1] of [...spans].sort((p, q) => p[0] - q[0])) {
+  for (const [t0, t1] of sorted) {
     const from = Math.max(t0, reached);
     if (t1 > from) {
       total += t1 - from;
@@ -194,15 +197,17 @@ export function narrowRuns(
   if (len === 0) {
     return { share: 0, entries: 0 };
   }
-  const spans = tree
-    .leaves((q) => inside(q, ua, ub) > 0, true, stop)
-    .filter((n) => !stop() && isNarrow(nar, n))
-    .map((n) => span(n, ua, ub))
-    .filter((s) => s !== undefined);
+  const spans: [number, number][] = [];
+  for (const n of tree.leaves((q) => inside(q, ua, ub) > 0, true, stop)) {
+    if (!stop() && isNarrow(nar, n) && clip(n, ua, ub)) {
+      spans.push([T0, T1]);
+    }
+  }
+  spans.sort((p, q) => p[0] - q[0]);
   // Stretches meeting end to end are one passage.
   let entries = 0;
   let reached = -1;
-  for (const [t0, t1] of [...spans].sort((p, q) => p[0] - q[0])) {
+  for (const [t0, t1] of spans) {
     // A stretch starting within JOIN_STEP of either end is the join's there (`entersAt`): a
     // waypoint that rounding puts just inside narrow water is entered once, at the join.
     if (t0 > reached + 1e-9 && t0 > JOIN_STEP && t0 < 1 - JOIN_STEP) {

@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { NumIdMap } from "./id-map";
 import type { QuadNode, QuadTree } from "./quadtree";
 
 /**
@@ -22,13 +23,15 @@ export interface Preferred {
   readonly lines: readonly XY[][];
   /** Their segments, and a grid of the segments near each cell, `GRID` units on a side. */
   readonly segments: readonly [XY, XY][];
-  readonly grid: ReadonlyMap<string, readonly number[]>;
+  readonly grid: ReadonlyMap<number, readonly number[]>;
   /** How near a line water counts as on it, units. */
   readonly reach: number;
   /** Cost per metre added off the lines. */
   readonly weight: number;
   /** Squares larger than this, units, that only partly lie near a line are split. */
   readonly cell: number;
+  /** Each leaf's `offLine`, by its id, told once; absent, told each time. */
+  readonly off?: NumIdMap;
 }
 
 function segmentDistance(p: XY, a: XY, b: XY): number {
@@ -67,7 +70,8 @@ function toStarboard(line: XY[], d: number, start: XY): XY[] {
 /** Grid cell side, units: a query visits the cells its reach meets. */
 const GRID = 64;
 
-const cellKey = (x: number, y: number): string => `${x},${y}`;
+/** A grid cell's column and row as one number: a row is within ±2^19 of the region's. */
+const cellKey = (x: number, y: number): number => x * 1_048_576 + y;
 
 /** The part of the segment a–b inside the box lo–hi (Liang–Barsky), or none. */
 function clipped(a: XY, b: XY, lo: number, hi: number): [XY, XY] | undefined {
@@ -116,7 +120,7 @@ function gridOf(
       .map((b, i) => clipped(l[i] as XY, b, -reach, side + reach))
       .filter((s): s is [XY, XY] => s !== undefined)
   );
-  const grid = new Map<string, number[]>();
+  const grid = new Map<number, number[]>();
   segments.forEach(([a, b], k) => {
     const x0 = Math.floor(Math.min(a[0], b[0]) / GRID);
     const x1 = Math.floor(Math.max(a[0], b[0]) / GRID);
@@ -136,22 +140,41 @@ function gridOf(
   return { segments, grid };
 }
 
-/** The segments with a part within `r` units of `p`, each once. */
-function segmentsNear(pref: Preferred, p: XY, r: number): [XY, XY][] {
-  const seen = new Set<number>();
+/** The segments a lookup has taken, by the lookup's number (`segmentsNear`). */
+const taken = new WeakMap<Preferred, { stamps: Int32Array; last: number }>();
+
+/**
+ * Whether `some` holds for a segment with a part within `r` units of `p`, each segment asked
+ * once, until one holds.
+ */
+function segmentsNear(pref: Preferred, p: XY, r: number, some: (a: XY, b: XY) => boolean): boolean {
+  let t = taken.get(pref);
+  if (!t) {
+    t = { stamps: new Int32Array(pref.segments.length), last: 0 };
+    taken.set(pref, t);
+  }
+  const stamp = ++t.last;
   const x0 = Math.floor((p[0] - r) / GRID);
   const x1 = Math.floor((p[0] + r) / GRID);
   const y0 = Math.floor((p[1] - r) / GRID);
   const y1 = Math.floor((p[1] + r) / GRID);
   for (let x = x0; x <= x1; x++) {
     for (let y = y0; y <= y1; y++) {
-      for (const k of pref.grid.get(cellKey(x, y)) ?? []) {
-        seen.add(k);
+      for (const k of pref.grid.get(cellKey(x, y)) ?? NONE) {
+        if (t.stamps[k] !== stamp) {
+          t.stamps[k] = stamp;
+          const [a, b] = pref.segments[k] as [XY, XY];
+          if (some(a, b)) {
+            return true;
+          }
+        }
       }
     }
   }
-  return [...seen].map((k) => pref.segments[k] as [XY, XY]);
+  return false;
 }
+
+const NONE: readonly number[] = [];
 
 /** The lines in `tree`'s units, the two-way ones moved to starboard for a trip from → to. */
 export function preferredIn(
@@ -178,16 +201,18 @@ export function preferredIn(
     ...gridOf(out, tree.shape.side, reach),
     reach,
     weight: how.weight,
-    cell: how.cellMetres / unit
+    cell: how.cellMetres / unit,
+    off: new NumIdMap()
   };
 }
 
 /** Distance from `p`, units, to the nearest preferred line within `limit`; Infinity past it. */
 export function lineDistance(pref: Preferred, p: XY, limit: number): number {
   let best = Infinity;
-  for (const [a, b] of segmentsNear(pref, p, limit)) {
+  segmentsNear(pref, p, limit, (a, b) => {
     best = Math.min(best, segmentDistance(p, a, b));
-  }
+    return false;
+  });
   return best <= limit ? best : Infinity;
 }
 
@@ -215,7 +240,7 @@ function touches(pref: Preferred, n: Pick<QuadNode, "x" | "y" | "size">): boolea
 function within(pref: Preferred, n: Pick<QuadNode, "x" | "y" | "size">): boolean {
   const cs = corners(n);
   const c: XY = [n.x + n.size / 2, n.y + n.size / 2];
-  return segmentsNear(pref, c, pref.reach + (n.size * Math.SQRT2) / 2).some(([a, b]) =>
+  return segmentsNear(pref, c, pref.reach + (n.size * Math.SQRT2) / 2, (a, b) =>
     cs.every((p) => segmentDistance(p, a, b) <= pref.reach)
   );
 }
@@ -230,8 +255,13 @@ export function splitsForLines(pref: Preferred, n: Pick<QuadNode, "x" | "y" | "s
  * through, is within reach of one.
  */
 export function offLine(pref: Preferred, n: QuadNode): number {
-  const c: XY = [n.x + n.size / 2, n.y + n.size / 2];
-  return lineDistance(pref, c, pref.reach) <= pref.reach ? 0 : pref.weight;
+  let v = pref.off?.get(n.id) ?? NaN;
+  if (Number.isNaN(v)) {
+    const c: XY = [n.x + n.size / 2, n.y + n.size / 2];
+    v = lineDistance(pref, c, pref.reach) <= pref.reach ? 0 : pref.weight;
+    pref.off?.set(n.id, v);
+  }
+  return v;
 }
 
 /**
