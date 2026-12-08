@@ -626,7 +626,8 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   index decide, and past the corridor the chart reads no coverage. A corridor build serves its
   own trip alone, at its own draft. A survey that fails, or joins the ends by none, leaves the
   least region's 413 as the reply. Decided (2026-12-07): the planner remembers the corridor
-  each of the last 8 trips was given (`KEPT_CORRIDORS`) and, when the trip is asked for again
+  each of the last trips asked for was given (`KEPT_CORRIDORS`; a corridor used again counts as
+  asked for then, 2026-12-08) and, when the trip is asked for again
   and no index held covers its least region, asks underkeel for that corridor as held before
   building anything. Each request went through the refused regions and the survey again, as a
   held corridor never covers the least region whole; a tiled survey downloaded every tile

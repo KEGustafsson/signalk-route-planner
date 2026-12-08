@@ -21,6 +21,7 @@ import {
   snugRegion,
   tripLimits,
   tripDraft,
+  tripKey,
   tripRegion
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
@@ -257,6 +258,39 @@ describe("Preparer", () => {
     asked.length = 0;
     await new Preparer(1000).forTrip(api, from, to, stop, undefined, "whole");
     expect(asked).toEqual([{ region: searchRegion(from, to), held: false }]);
+  });
+
+  test("a corridor used again is the latest kept: the next trip's drops the oldest unused", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): corridors A to H kept, A used again, I kept: B goes.
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      // Only a corridor is held: the trip's own region is not.
+      prepare: (_region, _signal, corridor, how) =>
+        Promise.resolve(
+          how?.held && corridor
+            ? { ok: true as const, value: p.prepared }
+            : { ok: false as const, status: 404, error: "none held" }
+        )
+    };
+    const prep = new Preparer(1000);
+    const own = prep as unknown as {
+      corridors: Map<string, readonly Bbox[]>;
+      keep(trip: string, parts: readonly Bbox[]): void;
+    };
+    const d = tripDraft(api);
+    const trip = (k: number) => [at(k * 10_000, 0), at(k * 10_000 + 5000, 0)] as const;
+    const keyOf = (k: number) => tripKey(...trip(k), d);
+    const parts: Bbox[] = [[21, 59, 23, 61]];
+    for (let k = 0; k < 8; k++) {
+      own.keep(keyOf(k), parts);
+    }
+    const stop = new AbortController().signal;
+    expect("version" in (await prep.forTrip(api, ...trip(0), stop))).toBe(true);
+    own.keep(keyOf(8), parts);
+    expect([own.corridors.has(keyOf(0)), own.corridors.has(keyOf(1))]).toEqual([true, false]);
+    expect(own.corridors.size).toBe(8);
   });
 
   test("builds two indexes at most at once; a trip that needs a third is refused busy, building nothing", async () => {
