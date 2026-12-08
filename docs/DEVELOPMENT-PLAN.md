@@ -713,7 +713,9 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
   route's places, a place every `waitSpacing` with room to swing: a day's waiting on a straight
   185 km route held 6.5 million times, 865 MB and 5.8 s in one hold of the event loop. It is
   built a leg at a time with a turn of the event loop between legs, stopping at the next turn
-  once the plan is aborted, as an aborted session answers (2026-12-08), and past 3 million times
+  once the plan is aborted, as an aborted session answers; whatever the schedule came to, a
+  table that ended before its first pause included, an aborted plan's is stopped (2026-12-08),
+  and past 3 million times
   (`MAX_LEAVES`, about 400 MB) the timing stops with "the wait schedule reached its size
   limit", a 422 with the gate's reason, never a route (invariant 5). Waiting only at the last
   place before a gated leg, as the review proposed, is not done: a detour's return at an
