@@ -14,6 +14,7 @@ import { settledCheck } from "../search/field";
 import { strictRule, tautWithin } from "../search/taut";
 import { fairwayRoute, LINE_GRAPHS } from "./fairway";
 import { LineMemo } from "./line-base";
+import { BY_LENGTH, CHOICE_MARGIN, replaces, termsOf } from "./choice";
 import { earnedNarrows } from "./narrow-gain";
 import { joined } from "./proof";
 import { checkLeg, searchRoute, tooLongForOneLeg, WORK_LIMIT } from "./search";
@@ -175,8 +176,8 @@ export const slack = (st: Stage): number => (st.opts.preferLines ? 1 / (1 - FAIR
 
 /**
  * The search's outcome, or the way along the lines when that is in hand and the search found
- * none for a reason other than its work limit, only a fallback, or a way longer than the lines'
- * by more than its `slack`. A search cut short by the work limit refuses the plan (invariant 5).
+ * none for a reason other than its work limit, only a fallback, or a way the lines' way replaces
+ * (`choice.ts`: longer than it, over its `slack`, by more than CHOICE_MARGIN). A search cut short by the work limit refuses the plan (invariant 5).
  * A search stuck only at an end keeps its refusal with the lines' way beside it (`lines`): a
  * harbour stage may find a shorter way, and `stagesOnce` keeps the cheaper.
  */
@@ -199,8 +200,14 @@ function shorter(
     alongLines: true as const
   };
   if (o.ok) {
-    const longer = o.fallback !== undefined || lengthOf(o.coordinates) > c.slack * lengthOf(f);
-    return longer ? lines : { ...o, work };
+    // Both raw: one part at the harbour corridor each, priced by length alone.
+    const search = {
+      parts: [{ kind: "route" as const, coordinates: o.coordinates }],
+      slack: c.slack,
+      fallback: o.fallback !== undefined
+    };
+    const along = { parts: [{ kind: "route" as const, coordinates: f }] };
+    return replaces(along, search, BY_LENGTH, CHOICE_MARGIN) ? lines : { ...o, work };
   }
   if (o.reason === WORK_LIMIT) {
     return { ...o, work };
@@ -293,14 +300,18 @@ export async function mainSearch(
       st.rule,
       st.fallback && !bounded
     );
-    return shorter(o, f, { slack: slack(st), work: s.work() });
+    const chosen = shorter(o, f, { slack: slack(st), work: s.work() });
+    return { ...chosen, rival: rivalOf(st, o, f, chosen, search.lengthBound) };
   });
   if (!narrow.ok) {
     return narrow;
   }
-  const { lines, ...n } = narrow.value;
+  const { lines, rival, ...n } = narrow.value;
   if (n.ok || !lines) {
-    return finished(st, n, ends, xteLimit, budget);
+    const first = await finished(st, n, ends, xteLimit, budget);
+    return rival && first.ok && first.value.ok
+      ? finishedRival(st, first.value, rival, { ends, xteLimit, budget })
+      : first;
   }
   // Stuck at an end with the lines' way in hand: that way drawn as a found route is, beside the
   // refusal, for the harbour stage to beat.
@@ -317,6 +328,59 @@ export async function mainSearch(
   }
   const d = drawn.value;
   return { ok: true, value: { ...n, direct: d.direct, work: d.work, lines: d } };
+}
+
+/**
+ * How much shorter drawing makes a way, at most, as a share of its raw length: the 100 m band
+ * and the fine band took Parainen–Nauvo's 21.8 km narrows part 1.3 % shorter, Helsinki's 8.6 km
+ * route 1.3 %. A raw way longer than the other by more than this is not drawn to compare.
+ */
+export const DRAW_GAIN = 0.02;
+
+/**
+ * The raw way `shorter` did not choose, when both are strict, the route is drawn (no preference
+ * lines), and it is no longer than the chosen by DRAW_GAIN, nor than the stage's bound: drawn,
+ * it may be the shorter (`finishedRival`).
+ */
+export function rivalOf(
+  st: Stage,
+  o: SearchOutcome,
+  f: LonLat[] | undefined,
+  chosen: SearchOutcome & { alongLines?: true },
+  bound: number | undefined
+): Found | undefined {
+  if (!o.ok || o.fallback !== undefined || !f || !chosen.ok || st.opts.preferLines) {
+    return undefined;
+  }
+  const lineWay = { ...o, coordinates: f, alongLines: true as const };
+  const rival = chosen.alongLines ? o : lineWay;
+  const length = lengthOf(rival.coordinates);
+  const near = length <= (1 + DRAW_GAIN) * lengthOf(chosen.coordinates);
+  return near && length < (bound ?? Infinity) ? rival : undefined;
+}
+
+/** A drawn way's parts: its own, or one route part. */
+const partsOf = (m: MainFound): Part[] =>
+  m.parts ?? [{ kind: "route", coordinates: m.coordinates }];
+
+/**
+ * The drawn way `first` against `rival` drawn on the work left: the rival only when it takes the
+ * first's place (`choice.ts`, the plan's price, by CHOICE_MARGIN). Both drawings' work counts.
+ */
+async function finishedRival(
+  st: Stage,
+  first: MainFound,
+  rival: Found,
+  c: { ends: [LonLat, LonLat]; xteLimit: number | undefined; budget: number }
+): Promise<SessionResult<Main>> {
+  const other = await finished(st, { ...rival, work: first.work }, c.ends, c.xteLimit, c.budget);
+  if (!other.ok || !other.value.ok) {
+    return other.ok ? { ok: true, value: { ...first, work: other.value.work } } : other;
+  }
+  const drawn = other.value;
+  const t = termsOf(st.opts);
+  const takes = replaces({ parts: partsOf(drawn) }, { parts: partsOf(first) }, t, CHOICE_MARGIN);
+  return { ok: true, value: takes ? drawn : { ...first, work: drawn.work } };
 }
 
 /**

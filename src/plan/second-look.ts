@@ -1,7 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { SessionResult } from "../oracle/contract";
-import { isBerth } from "./proof";
+import { fallen, replaces } from "./choice";
 import type { Part, Staged } from "./stages";
 
 /**
@@ -24,35 +24,7 @@ export const DETOUR = 1.25;
 const lengthOf = (c: readonly LonLat[]): number =>
   c.slice(1).reduce((s, b, i) => s + haversine(c[i] as LonLat, b), 0);
 
-/** Whether a part is planned at the harbour corridor: a narrows or a harbour part. */
-const atHarbourCorridor = (p: Part | undefined): boolean =>
-  p?.kind === "narrows" || p?.kind === "harbour";
-
-/** The length of a part's berth leg, metres; 0 when it has none. */
-const berthLength = (p: Part): number =>
-  p.coordinates
-    .slice(1)
-    .reduce((s, b, i) => s + (isBerth(p, i) ? haversine(p.coordinates[i] as LonLat, b) : 0), 0);
-
-/**
- * A route's price as the search prices it: its length, water at the harbour corridor at `narrow`
- * more per metre, and `entry` metres for each stretch at the harbour corridor entered: a narrows
- * or harbour part after a part that is neither. A harbour part is priced as a narrows part is
- * (2026-12-07): whether an end is stuck depends on the grid, and the same last stretch was 300 m
- * cheaper when the look's grid sent it to a harbour stage. A berth leg is priced at its length
- * alone. Two such parts meeting, as a route cut inside a passage and spliced leaves them, are one
- * passage.
- */
-export function priceOf(parts: readonly Part[], narrow: number, entry = 0): number {
-  return parts.reduce((s, p, k) => {
-    if (!atHarbourCorridor(p)) {
-      return s + lengthOf(p.coordinates);
-    }
-    const berth = berthLength(p);
-    const entered = atHarbourCorridor(parts[k - 1]) ? 0 : entry;
-    return s + (lengthOf(p.coordinates) - berth) * (1 + narrow) + berth + entered;
-  }, 0);
-}
+export { priceOf } from "./choice";
 
 /** `parts` up to their point `at`, a vertex of theirs, and from it on. */
 export function cutAt(parts: readonly Part[], at: LonLat): [Part[], Part[]] {
@@ -72,13 +44,12 @@ export function cutAt(parts: readonly Part[], at: LonLat): [Part[], Part[]] {
   return [[...parts], []];
 }
 
-/** Whether any part is a lowest risk-weighted one: water no route passes. */
-const fallen = (parts: readonly Part[]): boolean => parts.some((p) => p.fallback !== undefined);
-
 /**
  * `found` parts with their stretch from `at` to the end (`end` "end") or from their start to `at`
- * ("start") replaced by `again`, a plan of that stretch alone, when that is cheaper and crosses no water
- * that does not pass where the stretch it replaces crossed none.
+ * ("start") replaced by `again`, a plan of that stretch alone, when it takes the stretch's place
+ * (`choice.ts` `replaces`, by 1 m): a stretch that passes before one only a fallback finds, so
+ * a fallback stretch never replaces one that passes; else the cheaper whole route, since a cut
+ * inside a passage leaves its entry with the part that stays.
  */
 function spliced(
   found: Part[],
@@ -90,15 +61,12 @@ function spliced(
 ): Part[] {
   const [head, tail] = cutAt(found, at);
   const old = end === "end" ? tail : head;
-  if (fallen(again) && !fallen(old)) {
-    return found;
-  }
-  // The whole routes compared: a cut inside a passage leaves its entry with the part that stays.
   const candidate = end === "end" ? [...head, ...again] : [...again, ...tail];
-  if (priceOf(candidate, narrow, entry) >= priceOf(found, narrow, entry) - 1) {
-    return found;
-  }
-  return candidate;
+  // The stretches decide which passes, the whole routes the price.
+  const look = { parts: candidate, fallback: fallen(again) };
+  return replaces(look, { parts: found, fallback: fallen(old) }, { narrow, entry }, 1)
+    ? candidate
+    : found;
 }
 
 /**

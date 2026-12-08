@@ -22,6 +22,13 @@ All notable changes to signalk-route-planner are documented here.
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
   server for seconds and hundreds of megabytes.
 
+- One rule chooses between two ways a plan has in hand: a way that passes before a fallback,
+  then the lower price by more than 1 m. A second look's stretch that passes now replaces one
+  only a fallback found, though it is longer; the harbour stages' way is set against the lines'
+  way by the price of its narrow water, not its length alone; the lines' way and the search's,
+  when within 2 % of each other, are both drawn and compared drawn. The stored routes and trials
+  plan as before.
+
 ### Fixed
 
 - A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
