@@ -26,10 +26,9 @@ import {
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
 import { DEFAULT_PLAN } from "../../src/plan/options";
-import * as lineBase from "../../src/plan/line-base";
 import { plan } from "../../src/plan/plan";
 import { boxOf, surveyRegion } from "../../src/plan/corridor";
-import type { Synthetic } from "../helpers/synthetic-oracle";
+import type { Chart, Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 /** Charts for a trip past the chart box (plan §4.2, R2): signalk-underkeel's prepare. */
@@ -524,26 +523,59 @@ describe("Preparer", () => {
     expect(on.defaults()).toEqual(inner.defaults());
   });
 
-  test("a plan shares its line bases across sessions only over a prepared index", async () => {
+  test("a plan's fairway stages share a box's lines across sessions only over a prepared index", async () => {
     // CodeRabbit on PR #49 (2026-12-08): without a prepared index a plan's sessions may run on
-    // different indexes, so each lists its own lines (`LineMemo`).
-    const Real = lineBase.LineMemo;
-    const pinned: boolean[] = [];
-    const made = jest.spyOn(lineBase, "LineMemo").mockImplementation(((p?: boolean) => {
-      pinned.push(p === true);
-      return new Real(p);
-    }) as never);
-    try {
-      const inner = syntheticApi({ obstacles: [] });
-      const input = { from: at(0, 0), to: at(2000, 0), departure: NOW, speed: 3 };
-      const never = new AbortController().signal;
+    // different indexes, so each lists its own lines (`LineMemo`). A gap through a wall that
+    // dries in the verdict window but not as the boat passes it: the search at the boat's own
+    // timing runs in a session of its own, its fairway stage asking for the same box.
+    const chart: Chart = {
+      obstacles: [
+        { x: 3000, y: 8300, r: 8000 },
+        { x: 3000, y: -8300, r: 8000 }
+      ],
+      tidal: [{ x: 3000, y: 0, r: 400, needs: 7.5 }],
+      tide: (t) => 10 - (t - NOW) / 1_000_000,
+      lines: [
+        {
+          class: "NAVLINE",
+          points: [
+            [0, 0],
+            [3000, 0],
+            [6000, 0]
+          ]
+        }
+      ]
+    };
+    /** The most a plan's line bases listed one box, over the provider's index or a prepared one. */
+    async function listings(prepared: boolean): Promise<{ status: number; most: number }> {
+      const inner = syntheticApi(chart, { features: ["objects"] });
+      const boxes = new Map<string, number>();
+      const session = inner.session.bind(inner);
+      inner.session = (params, signal, job) =>
+        session(params, signal, (s) =>
+          job({
+            ...s,
+            objects: (sw, ne) => {
+              // The fairway stages' listings, by their box: those a line base is made of.
+              if (new Error().stack?.includes("line-base") === true) {
+                boxes.set(`${sw} ${ne}`, (boxes.get(`${sw} ${ne}`) ?? 0) + 1);
+              }
+              return s.objects?.(sw, ne) ?? [];
+            }
+          })
+        );
       const p = preparing(inner);
-      await plan(onPrepared(p.api, p.prepared), input, never, NOW);
-      await plan(inner, input, never, NOW);
-      expect(pinned).toEqual([true, false]);
-    } finally {
-      made.mockRestore();
+      const api = prepared
+        ? onPrepared({ ...p.api, features: ["prepare", "objects"] }, p.prepared)
+        : inner;
+      const input = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+      const opts = { ...DEFAULT_PLAN, maxWork: 20_000_000 };
+      const r = await plan(api, input, new AbortController().signal, NOW, opts);
+      expect((r.body as { timing?: { holds?: string } }).timing?.holds).toBe("now");
+      return { status: r.status, most: Math.max(...boxes.values()) };
     }
+    expect(await listings(true)).toEqual({ status: 200, most: 1 });
+    expect(await listings(false)).toEqual({ status: 200, most: 2 });
   });
 
   test("a corridor's sessions list the chart objects the provider's do", async () => {

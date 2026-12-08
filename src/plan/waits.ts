@@ -59,7 +59,11 @@ const nextTurn = (signal: AbortSignal) => (): Promise<void> =>
 const abortedBy = (err: unknown): string =>
   err instanceof Error ? err.message : String(err ?? "aborted");
 
-/** `timetable`, paused between legs; `aborted` with why when `signal` stopped it there. */
+/**
+ * `timetable`, paused between legs; `aborted` with why when `signal` is aborted before it starts
+ * or stopped it at a pause. A table that ends without a pause is answered for at the schedule's
+ * boundary (`scheduleWithWaits`).
+ */
 async function tabled(
   g: { departure: number; latest: number },
   legs: readonly Leg[],
@@ -67,6 +71,9 @@ async function tabled(
   gated: ReadonlyMap<number, boolean[]>,
   signal: AbortSignal
 ): Promise<Awaited<ReturnType<typeof timetable>> | { aborted: string }> {
+  if (signal.aborted) {
+    return { aborted: abortedBy(signal.reason) };
+  }
   try {
     return await timetable(g, legs, places, gated, nextTurn(signal));
   } catch (err) {
@@ -222,9 +229,24 @@ function schedules(places: readonly Place[], legs: readonly Leg[], speed: number
 /**
  * The earliest arrival, waiting at the user's points or charted anchorages when they serve,
  * else where the route has room to swing, with its departure and waits; or why there is none.
- * `budget` bounds the planning API's work across its sessions.
+ * `budget` bounds the planning API's work across its sessions. Whatever the schedule came to,
+ * once the plan is aborted it is stopped with the abort's reason: no path out of it, a table
+ * that ended before its first pause included, gives a schedule or a reason to plan on
+ * (CodeRabbit on PR #49, 2026-12-08: no schedule sent the gate on to plan leaving now).
  */
 export async function scheduleWithWaits(
+  api: PlanningApiV1,
+  g: WaitInput,
+  parts: readonly Part[],
+  ctx: { rule: PassRule; signal: AbortSignal; budget: number }
+): Promise<Scheduled> {
+  const s = await scheduled(api, g, parts, ctx);
+  return ctx.signal.aborted && !(!s.ok && s.stopped === true)
+    ? { ok: false, reason: abortedBy(ctx.signal.reason), work: s.work, stopped: true }
+    : s;
+}
+
+async function scheduled(
   api: PlanningApiV1,
   g: WaitInput,
   parts: readonly Part[],

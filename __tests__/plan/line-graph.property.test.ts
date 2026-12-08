@@ -294,12 +294,12 @@ describe("the line bases a plan shares", () => {
   });
 });
 
-describe("a junction many legs start at", () => {
-  test("each new leg from it is linked without looking through the junction's legs", () => {
-    // CodeRabbit on PR #49 (2026-12-08): 1 000 spokes from one point looked at 499 500 edges.
+describe("links at junctions many legs meet", () => {
+  /** A graph whose edges' far nodes count their reads: the work of finding a link's pair. */
+  function counted(): { g: Graph; read: () => number } {
     const g = new Graph();
     let read = 0;
-    const counted = new Proxy(g.to, {
+    const to = new Proxy(g.to, {
       get(t, k, r) {
         if (typeof k === "string" && /^\d+$/.test(k)) {
           read++;
@@ -307,11 +307,17 @@ describe("a junction many legs start at", () => {
         return Reflect.get(t, k, r) as unknown;
       }
     });
-    Object.defineProperty(g, "to", { value: counted });
+    Object.defineProperty(g, "to", { value: to });
+    return { g, read: () => read };
+  }
+
+  test("each new leg from a junction is linked without looking through the junction's legs", () => {
+    // CodeRabbit on PR #49 (2026-12-08): 1 000 spokes from one point looked at 499 500 edges.
+    const { g, read } = counted();
     const hub = g.node([22, 60]);
     const spokes = Array.from({ length: 1000 }, (_, i) => g.node([22 + (i + 1) * 1e-4, 60.01]));
     spokes.forEach((s) => g.link(hub, s));
-    expect(read).toBeLessThan(5000);
+    expect(read()).toBeLessThan(5000);
     // Linked again, each spoke keeps its pair, found from either end.
     const again = spokes.map((s) => {
       g.link(s, hub);
@@ -319,5 +325,29 @@ describe("a junction many legs start at", () => {
     });
     expect(again).toEqual(spokes.map((_, i) => i));
     expect(g.pairs).toBe(1000);
+  });
+
+  test("two junctions with many legs each are linked again and again without looking through them", () => {
+    // CodeRabbit on PR #49 (2026-12-08): 1 000 links each of A–X and B–Y, then 1 000 of A–B.
+    const { g, read } = counted();
+    const [a, x, b, y] = [
+      g.node([22, 60]),
+      g.node([22.1, 60]),
+      g.node([22, 60.1]),
+      g.node([22.1, 60.1])
+    ];
+    for (let k = 0; k < 1000; k++) {
+      g.link(a, x);
+      g.link(b, y);
+    }
+    for (let k = 0; k < 1000; k++) {
+      g.link(a, b);
+    }
+    expect(read()).toBeLessThan(5000);
+    // Every link between the same two points shares one pair, the edges in the order linked.
+    expect(g.pairs).toBe(3);
+    expect([g.pairOf(x, a), g.pairOf(y, b), g.pairOf(b, a), g.pairOf(x, y)]).toEqual([0, 1, 2, -1]);
+    expect(g.edges[a]?.slice(0, 3).map((e) => g.to[e])).toEqual([x, x, x]);
+    expect(g.edges[a]?.at(-1)).toBe(g.to.length - 2);
   });
 });

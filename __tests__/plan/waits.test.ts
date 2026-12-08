@@ -3,6 +3,7 @@ import { parsePlanRequest } from "../../src/api/plan-request";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import { leaveTimes } from "../../src/plan/leave-times";
+import * as waitTable from "../../src/plan/wait-table";
 import type { PlanningApiV1 } from "../../src/oracle/contract";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi, xy } from "../helpers/synthetic-oracle";
@@ -199,6 +200,79 @@ describe("waiting en route", () => {
     expect(body.reason).toBe("the plan was stopped");
     // Nothing more is asked of the planning API once the plan is aborted.
     expect(after).toBe(0);
+  });
+
+  describe("aborted while the table is built", () => {
+    // CodeRabbit on PR #49 (2026-12-08): at a pause mid-table, and in a table that ends before
+    // its first pause. Either way the plan stops with the abort's reason, asking nothing more.
+    const real = waitTable.timetable;
+    async function aborting(table: (stop: AbortController) => typeof real) {
+      const stop = new AbortController();
+      let after = 0;
+      const counting = (a: PlanningApiV1): PlanningApiV1 => ({
+        ...a,
+        routeCheck: (body, signal) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.routeCheck(body, signal);
+        },
+        session: (params, signal, job) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.session(params, signal, job);
+        }
+      });
+      const spy = jest.spyOn(waitTable, "timetable").mockImplementation(table(stop));
+      try {
+        const { r, body } = await planned({
+          latest: NOW + 24 * HOUR,
+          waitEnRoute: true,
+          api: counting,
+          signal: stop.signal
+        });
+        return { r, body, after, aborted: stop.signal.aborted };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    test("at a pause after the table was begun", async () => {
+      let pauses = 0;
+      const got = await aborting(
+        (stop) => (g, legs, places, gated, pause, most) =>
+          real(
+            g,
+            legs,
+            places,
+            gated,
+            () => {
+              pauses++;
+              if (pauses === 2) {
+                stop.abort(new Error("the plan was stopped"));
+              }
+              return pause();
+            },
+            most
+          )
+      );
+      expect({ ...got, body: got.body.reason, r: got.r.status, pauses }).toEqual({
+        r: 422,
+        body: "the plan was stopped",
+        after: 0,
+        aborted: true,
+        pauses: 2
+      });
+    });
+
+    test("in a table that ends before its first pause, with no departure", async () => {
+      const got = await aborting((stop) => () => {
+        stop.abort(new Error("the plan was stopped"));
+        return Promise.resolve(undefined);
+      });
+      expect({ r: got.r.status, reason: got.body.reason, after: got.after }).toEqual({
+        r: 422,
+        reason: "the plan was stopped",
+        after: 0
+      });
+    });
   });
 
   test("timing that stops on the planning API's error answers with the reason, never a route", async () => {
