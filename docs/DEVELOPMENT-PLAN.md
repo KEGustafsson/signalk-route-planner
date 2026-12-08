@@ -153,8 +153,10 @@ for the session. A route check is not a session and adds nothing. A plan run in 
 thread adds the work its reply states when the reply comes back. One exception: the provider may
 answer an aborted request 503 with no reply, and then the work done in its thread is not known
 and not counted. Four reviews in a row each found a caller that dropped a search's work while
-the searches' callers added it; at the sessions no caller can. A reply not stopped keeps its own
-`work`, which is the same sum.
+the searches' callers added it; at the sessions no caller can. A reply not stopped states the
+same sum: the plugin's `plan()` states the request's tally as its `work` (`statingWork`). Before,
+a trip planned again in a wider region (§4.2), or prepared again after its box was released,
+stated its last plan's work alone, though the request did both.
 A plan handed to the provider's thread (§6) answers the same once its signal is aborted,
 whatever the thread answered. The guarantee is held where every plan reply passes, the
 plugin's `plan()` (`plugin-api.ts`): a plan stopped while its index was prepared had been

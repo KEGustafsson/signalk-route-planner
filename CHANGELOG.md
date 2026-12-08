@@ -26,6 +26,8 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Fixed
 
+- A trip planned again in a wider region states the work of both its plans in `work`, not the
+  last plan's alone.
 - Two charted lines that run along one another are no longer joined at a point rounding chose,
   which differed by hundreds of metres with the order the chart listed them in.
 - A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
