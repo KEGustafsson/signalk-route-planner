@@ -1,8 +1,11 @@
+import fc from "fast-check";
 import { BY_LENGTH, CHOICE_MARGIN, priceOf, replaces, termsOf } from "../../src/plan/choice";
-import { DRAW_GAIN, rivalOf } from "../../src/plan/narrows";
+import type { MainFound } from "../../src/plan/narrows";
+import { DRAW_GAIN, finishedRival, rivalOf } from "../../src/plan/narrows";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import type { Part, Stage } from "../../src/plan/stages";
-import { at } from "../helpers/synthetic-oracle";
+import { OK_ONLY } from "../../src/search/passes";
+import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
 /**
  * One rule for choosing between two ways a plan has in hand (`choice.ts`, plan §4.1, decision
@@ -95,5 +98,104 @@ describe("the way not chosen, drawn to compare (`rivalOf`)", () => {
     const prefer = { opts: { ...DEFAULT_PLAN, preferLines: true } } as unknown as Stage;
     expect(rivalOf(prefer, search(10_000), f, search(10_000), undefined)).toBeUndefined();
     expect(rivalOf(st, search(10_000), undefined, search(10_000), undefined)).toBeUndefined();
+  });
+});
+
+describe("the rival drawn on the work the first left (`finishedRival`)", () => {
+  const NOW = Date.parse("2026-12-08T07:00:00Z");
+  const direct = { status: "ok" as const, risk: 0, flags: [] };
+  const ends: [ReturnType<typeof at>, ReturnType<typeof at>] = [at(0, 0), at(5_000, 0)];
+  const budget = 20_000;
+  const stage = (
+    reserve: number,
+    per: number,
+    api = syntheticApi({ obstacles: [] }, { workPerQuery: per })
+  ): Stage => ({
+    api,
+    params: { departure: NOW, until: NOW + 3_600_000, speed: 3, xteLimit: 30 },
+    signal: new AbortController().signal,
+    opts: { ...DEFAULT_PLAN, maxWork: budget },
+    rule: OK_ONLY,
+    fallback: false,
+    reserve
+  });
+  const first = (work: number): MainFound => ({
+    ok: true,
+    coordinates: [...ends],
+    direct,
+    squares: 1,
+    work
+  });
+  // Longer than the first by far: it never takes the first's place, its work only counts.
+  const rival = {
+    ok: true as const,
+    coordinates: [
+      at(0, 0),
+      at(1_000, 400),
+      at(2_000, -400),
+      at(3_000, 400),
+      at(4_000, -400),
+      at(5_000, 0)
+    ],
+    direct,
+    squares: 1,
+    work: 0
+  };
+  const run = (st: Stage, work: number) =>
+    finishedRival(st, first(work), rival, { ends, xteLimit: 30, budget });
+
+  test("never takes a found route to the work limit: the first stands, its work counted", async () => {
+    // Each of the rival's checks at the request's corridor costs up to 400; the reserve holds
+    // a check started short of it (the rule every drawing pass keeps).
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: budget - 1 }),
+        fc.integer({ min: 1_200, max: 6_000 }),
+        fc.integer({ min: 1, max: 400 }),
+        async (work, reserve, per) => {
+          const r = await run(stage(reserve, per), work);
+          if (!r.ok || !r.value.ok) {
+            return false;
+          }
+          const drawing = budget - reserve;
+          return (
+            r.value.coordinates.length === 2 &&
+            r.value.work >= work &&
+            r.value.work < budget &&
+            (work < drawing || r.value.work === work)
+          );
+        }
+      ),
+      { numRuns: 200 }
+    );
+  });
+
+  test("with no work left short of the reserve, the rival asks the chart nothing", async () => {
+    const api = syntheticApi({ obstacles: [] }, { workPerQuery: 100 });
+    const r = await run(stage(3_000, 100, api), budget - 3_000);
+    expect(r).toEqual({ ok: true, value: first(budget - 3_000) });
+    expect(api.sessions).toEqual([]);
+  });
+
+  test("cut short at the request's corridor, the first stands with the checks' work", async () => {
+    // 50 short of the reserve: one check of 100 starts, the next does not.
+    const r = await run(stage(3_000, 100), budget - 3_050);
+    expect(r.ok && r.value.ok && r.value.coordinates).toEqual(ends);
+    expect(r.ok && r.value.work).toBe(budget - 3_050 + 100);
+  });
+
+  test("a provider's answer without a session still answers, and its error still throws", async () => {
+    const api = syntheticApi({ obstacles: [] });
+    const down = {
+      ...api,
+      session: () => Promise.resolve({ ok: false as const, status: 503, error: "down" })
+    };
+    await expect(run(stage(3_000, 100, down), 1_000)).resolves.toEqual({
+      ok: false,
+      status: 503,
+      error: "down"
+    });
+    const broken = { ...api, session: () => Promise.reject(new Error("broken")) };
+    await expect(run(stage(3_000, 100, broken), 1_000)).rejects.toThrow("broken");
   });
 });

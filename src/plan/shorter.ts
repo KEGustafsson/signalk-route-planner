@@ -7,7 +7,7 @@ import type { PassRule } from "../search/passes";
 import type { MarkedWay } from "./marked-lines";
 import { markedFairway } from "./marked-lines";
 import type { LineMemo } from "./line-base";
-import { settled } from "./narrows";
+import { settled } from "./lines-way";
 import type { PlanOptions } from "./options";
 import type { ProofInput } from "./proof";
 import { joined, prove } from "./proof";

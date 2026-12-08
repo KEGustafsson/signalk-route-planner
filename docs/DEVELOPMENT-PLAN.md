@@ -599,7 +599,12 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     more than `DRAW_GAIN` (2 %, about the most drawing has shortened a part) and the other lies
     under the stage's bound, the other is drawn too and the two compared drawn
     (`finishedRival`, `src/plan/narrows.ts`), with both drawings' work counted; refining both
-    ways always tripled Parainen–Nauvo's work (step 15). Handovers are still taken in order,
+    ways always tripled Parainen–Nauvo's work (step 15). The comparison is a drawing pass, so
+    the rival draws only on the work short of the reserve the first left, its checks at the
+    request's corridor included (2026-12-08, CodeRabbit on #50: those checks ran unbounded, and
+    a first route found near the work limit was refused at it for a comparison it did not need).
+    With no work left, or those checks cut short, the first stands with the work done; a
+    provider's error still answers. Handovers are still taken in order,
     the first a way reaches, and the narrows' way round keeps its own rule (step 14). Measured
     on the stored routes and the trials: the same routes and the same work, the rival drawn on
     none of them. The rest of the review's pipeline (one `finish` for every generator, the last

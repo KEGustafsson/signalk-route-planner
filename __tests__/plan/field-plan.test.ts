@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { DEFAULT_PLAN } from "../../src/plan/options";
-import { settled } from "../../src/plan/narrows";
+import { settled } from "../../src/plan/lines-way";
 import { plan } from "../../src/plan/plan";
 import { OK_ONLY } from "../../src/search/passes";
 import { disc, TILE_M, tileAt, tiledApi } from "../helpers/tiled-oracle";
