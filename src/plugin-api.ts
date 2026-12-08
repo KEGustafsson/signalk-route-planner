@@ -255,7 +255,10 @@ function narrower(reply: Reply, next: Reply): Reply {
   if (reply.status !== 200 || failed?.preparing === true) {
     return next;
   }
-  const reason = typeof failed?.errors?.[0] === "string" ? failed.errors[0] : `${next.status}`;
+  const raw = typeof failed?.errors?.[0] === "string" ? failed.errors[0] : `${next.status}`;
+  // On a 200, which `publicBody` leaves as it is: kept to what a client may read, as a 5xx's
+  // errors are, its paths and nested failures for the server log (`note`).
+  const reason = publicReason(raw);
   return { ...reply, body: { ...(reply.body as object), region: { widened: false, reason } } };
 }
 
@@ -294,6 +297,7 @@ async function widened(
     );
     const next = await wider(reach);
     if (!("version" in next)) {
+      note(`the ${reach} region is not to be had: ${next.status} ${JSON.stringify(next.body)}`);
       return narrower(reply, next);
     }
     if (larger(next.coverage(), on.coverage())) {

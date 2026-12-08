@@ -809,7 +809,7 @@ describe("/plan in a part of the search region", () => {
           ? Promise.resolve({
               ok: false as const,
               status: 503,
-              error: "planning box build failed: offline"
+              error: "planning box build failed: EACCES: open '/home/node/.signalk/x/box.fgb'"
             })
           : prepare(region, signal, corridor, how)
     };
@@ -817,9 +817,11 @@ describe("/plan in a part of the search region", () => {
     const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(1000));
     const r = await api.plan({ from, to, riskWeight: 0.5 }, new AbortController().signal);
     expect(r.status).toBe(200);
+    // Named as a client may read it: no path, the nested failure left to the server log.
     expect(r.body).toMatchObject({
-      region: { widened: false, reason: "planning box build failed: offline" }
+      region: { widened: false, reason: "planning box build failed (see the server log)" }
     });
+    expect(JSON.stringify(r.body)).not.toMatch(/home\/node|EACCES/);
   });
 
   test("a route one leaving the snug region could beat is planned again in the whole region", async () => {
