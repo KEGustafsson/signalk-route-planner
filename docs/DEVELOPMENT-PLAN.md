@@ -414,10 +414,14 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     always, the Parainen–Nauvo trial's lines' way was 185 m shorter and its route 204 m longer
     (13.25 nm against 13.14 nm); refining both ways and keeping the shorter tripled the work of
     Parainen–Nauvo on Open Data Charts and still did not give back its route. Decided
-    (2026-12-07): a plan builds each box's line graph once (`LineMemo`, carried on the plan's
-    stages and dropped with the plan): its legs, their T and X cuts and its bridges serve every
-    graph and every end the plan asks of that box. Legs are looked up by a grid of 0.01°
-    squares, not each against all; nodes are numbered and the way found on typed arrays. The
+    (2026-12-07): what in a box's line graph does not depend on the ends is made once, its line
+    base (`LineMemo`, carried on the plan's stages and dropped with the plan): the legs listed,
+    their T and X cuts and the dead ends' bridges. Each graph asked, each of `LINE_GRAPHS` and
+    each pair of ends, is still built fresh from that base: the ends' joins and the graph itself.
+    A base is shared only by sessions on one index: by all of a plan's over a prepared index,
+    else within one session, since a plan's later session may run on a newer index whose lines
+    the first did not list (decision, 2026-12-08). Legs are looked up by a grid of squares, not
+    each against all; nodes are numbered and the way found on typed arrays. The
     numbering, the order of cuts and joins and so the ties Dijkstra breaks are 0.7.0's: a
     property test holds the graph to a copy of 0.7.0's. Exact duplicate line features, which Open Data Charts indexes
     repeat, are kept: a twin takes one of an end's four joins and makes a dead end no dead
@@ -663,7 +667,8 @@ time and released once unused, on underkeel's policy (its plan §4.11). API v1 g
   index decide, and past the corridor the chart reads no coverage. A corridor build serves its
   own trip alone, at its own draft. A survey that fails, or joins the ends by none, leaves the
   least region's 413 as the reply. Decided (2026-12-07): the planner remembers the corridor
-  each of the last 8 trips was given (`KEPT_CORRIDORS`) and, when the trip is asked for again
+  each of the last trips asked for was given (`KEPT_CORRIDORS`; a corridor used again counts as
+  asked for then, 2026-12-08) and, when the trip is asked for again
   and no index held covers its least region, asks underkeel for that corridor as held before
   building anything. Each request went through the refused regions and the survey again, as a
   held corridor never covers the least region whole; a tiled survey downloaded every tile
@@ -748,7 +753,8 @@ departure` in all, at the start and on the way together (`src/plan/waits.ts`).
 - **Cost** (decided, 2026-12-07): the table of leave times grows with the square of the
   route's places, a place every `waitSpacing` with room to swing: a day's waiting on a straight
   185 km route held 6.5 million times, 865 MB and 5.8 s in one hold of the event loop. It is
-  built a leg at a time with a turn of the event loop between legs, and past 3 million times
+  built a leg at a time with a turn of the event loop between legs, stopping at the next turn
+  once the plan is aborted, as an aborted session answers (2026-12-08), and past 3 million times
   (`MAX_LEAVES`, about 400 MB) the timing stops with "the wait schedule reached its size
   limit", a 422 with the gate's reason, never a route (invariant 5). Waiting only at the last
   place before a gated leg, as the review proposed, is not done: a detour's return at an
@@ -1247,8 +1253,8 @@ runs take a byte a cell. None of these changes a route, its length or its work: 
 routes in both modes and the field trials give the same, and each change's property test
 holds it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict
 closes, nor a leg it measured before, and stops pricing narrow water at the plan's work limit;
-the reply's `work` falls by up to 2 % where it did. With all of them and the line graph built
-once a plan (§4.1), on this machine (a Jetson, median of 3, other load present): GK
+the reply's `work` falls by up to 2 % where it did. With all of them and each box's line base
+made once (§4.1; each graph is still built from it), on this machine (a Jetson, median of 3, other load present): GK
 Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
 
 **Steering** (`src/plan/steer.ts`, `src/search/guide.ts`). Before the main search between the

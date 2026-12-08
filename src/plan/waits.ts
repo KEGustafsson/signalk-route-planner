@@ -45,8 +45,38 @@ export type Scheduled =
   /** `stopped`: the timing did not finish (its work limit, or the planning API's error). */
   | { ok: false; reason: string; work: number; stopped?: true };
 
-/** The event loop's next turn: the schedule's table is built a leg at a time between them. */
-const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/**
+ * The event loop's next turn: the schedule's table is built a leg at a time between them. Once
+ * `signal` is aborted (the plugin stopped, the client gone) it throws the abort's reason, so the
+ * table is built no further (CodeRabbit on PR #49, 2026-12-08).
+ */
+const nextTurn = (signal: AbortSignal) => (): Promise<void> =>
+  new Promise((resolve, reject) =>
+    setImmediate(() => (signal.aborted ? reject(signal.reason) : resolve()))
+  );
+
+/** Why an aborted plan stopped, as an aborted session answers it: the abort's own message. */
+const abortedBy = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err ?? "aborted");
+
+/** `timetable`, paused between legs; `aborted` with why when `signal` stopped it there. */
+async function tabled(
+  g: { departure: number; latest: number },
+  legs: readonly Leg[],
+  places: readonly (PassPlace | undefined)[],
+  gated: ReadonlyMap<number, boolean[]>,
+  signal: AbortSignal
+): Promise<Awaited<ReturnType<typeof timetable>> | { aborted: string }> {
+  try {
+    return await timetable(g, legs, places, gated, nextTurn(signal));
+  } catch (err) {
+    // Aborted between legs: stopped, as a session the abort ends answers.
+    if (signal.aborted) {
+      return { aborted: abortedBy(err) };
+    }
+    throw err;
+  }
+}
 
 const along = (a: LonLat, b: LonLat, f: number): LonLat => [
   wrapLon(a[0] + wrapLon(b[0] - a[0]) * f),
@@ -218,7 +248,10 @@ export async function scheduleWithWaits(
   const { gated } = windows;
   const tried = schedules(placed.places, legs, g.speed);
   for (const places of tried) {
-    const best = await timetable(g, legs, places, gated, nextTurn);
+    const best = await tabled(g, legs, places, gated, ctx.signal);
+    if (typeof best === "object" && "aborted" in best) {
+      return { ok: false, reason: best.aborted, work, stopped: true };
+    }
     if (best === TABLE_FULL) {
       return { ok: false, reason: TABLE_FULL, work, stopped: true };
     }

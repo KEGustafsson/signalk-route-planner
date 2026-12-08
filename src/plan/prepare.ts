@@ -177,7 +177,7 @@ export const tripDraft = (api: PlanningApiV1, draft?: number): number =>
   draft ?? api.defaults().draft ?? COARSE_DRAFT;
 
 /** A trip's identity for its corridor: the ends and the draft the corridor is found for. */
-const tripKey = (from: LonLat, to: LonLat, draft: number): string =>
+export const tripKey = (from: LonLat, to: LonLat, draft: number): string =>
   `${from.join(",")} ${to.join(",")} ${draft}`;
 
 /** Whether `build` serves the trip `trip` with least region `least`. */
@@ -518,6 +518,8 @@ export class Preparer {
       this.corridors.delete(trip);
       return undefined;
     }
+    // Used again, the trip is the latest asked for: the next trip kept drops another first.
+    this.keep(trip, parts);
     return onPrepared(api, r.value, parts);
   }
 

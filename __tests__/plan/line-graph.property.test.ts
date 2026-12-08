@@ -1,8 +1,8 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
 import type { ChartObject, Session } from "../../src/oracle/contract";
-import type { Graph, LineGraph } from "../../src/plan/fairway";
-import { LINE_GRAPHS, lineGraph, shortest } from "../../src/plan/fairway";
+import type { LineGraph } from "../../src/plan/fairway";
+import { Graph, LINE_GRAPHS, lineGraph, shortest } from "../../src/plan/fairway";
 import { LineMemo } from "../../src/plan/line-base";
 import { bridges } from "../../src/plan/line-bridges";
 import * as old from "../helpers/line-graph-0.7";
@@ -133,15 +133,14 @@ const legsOf = (lines: LonLat[][]): { legs: [LonLat, LonLat][]; lineOf: number[]
   return { legs, lineOf };
 };
 
-const sessionOf = (lines: LonLat[][]): Session =>
-  ({ objects: () => objectsOf(lines) }) as unknown as Session;
-
-/** Where graph `g` differs from 0.7.0's `o`: nodes, edges, lengths, shared checks; "" when none. */
-function differences(o: old.Graph, g: Graph): string {
+/**
+ * Where graph `g` differs from 0.7.0's `o`: nodes, edges, lengths, shared checks; "" when none.
+ * `pairs` is filled with each 0.7.0 edge key's pair in `g`.
+ */
+function differences(o: old.Graph, g: Graph, pairs: Map<string, number>): string {
   if (o.points.length !== g.points.length) {
     return `nodes ${o.points.length} against ${g.points.length}`;
   }
-  const pairs = new Map<string, number>();
   for (let n = 0; n < o.points.length; n++) {
     const p = o.points[n] as LonLat;
     const q = g.points[n] as LonLat;
@@ -178,32 +177,27 @@ function compared(
   d: Drawn,
   how: LineGraph,
   bridge: number,
-  memo: LineMemo,
-  closing: number
+  c: { memo: LineMemo; session: Session; closing: number }
 ): string {
   const reach = 2000;
   const o = old.graphOf(legsOf(d.lines), d.ends, reach, bridge, how);
-  const g = lineGraph(sessionOf(d.lines), d.ends, undefined, reach, bridge, how, memo);
+  const g = lineGraph(c.session, d.ends, undefined, reach, bridge, how, c.memo);
   if (!g) {
     return "no graph";
   }
-  const diff = differences(o, g);
+  const pairs = new Map<string, number>();
+  const diff = differences(o, g, pairs);
   if (diff !== "") {
     return diff;
   }
-  // Every `closing`-th pair closed, as a check that failed closes it.
+  // Every `closing`-th pair closed, as a check that failed closes it: the same pairs in both,
+  // by the correspondence `differences` found.
   const closedKeys = new Set<string>();
   const closedPairs = new Set<number>();
   o.edges.flat().forEach((e, i) => {
-    if (closing > 0 && i % closing === 0) {
+    if (c.closing > 0 && i % c.closing === 0) {
       closedKeys.add(e.key);
-    }
-  });
-  g.pair.forEach((p, e) => {
-    const n = g.edges.findIndex((list) => list.includes(e));
-    const key = (o.edges[n] as old.Edge[])[(g.edges[n] as number[]).indexOf(e)]?.key;
-    if (key !== undefined && closedKeys.has(key)) {
-      closedPairs.add(p);
+      closedPairs.add(pairs.get(e.key) as number);
     }
   });
   const [from, to] = [o.node(d.ends[0]), o.node(d.ends[1])];
@@ -238,13 +232,92 @@ describe("the line graph made once a box", () => {
         fc.constantFrom(0, 2, 3, 5),
         (d, bridge, closing) => {
           const memo = new LineMemo();
+          // One session, as a fairway stage's graphs are asked in one: it lists the box once.
+          let listed = 0;
+          const session = {
+            objects: () => {
+              listed++;
+              return objectsOf(d.lines);
+            }
+          } as unknown as Session;
           // Each graph asked in turn of one memo, then the first again, as the stages ask them.
           const asked = [...LINE_GRAPHS, LINE_GRAPHS[0] as LineGraph];
-          const found = asked.map((how) => compared(d, how, bridge, memo, closing)).join("");
+          const found = asked
+            .map((how) => compared(d, how, bridge, { memo, session, closing }))
+            .join("");
           expect(found).toBe("");
+          expect(listed).toBe(1);
         }
       ),
       { numRuns: 200 }
     );
+  });
+});
+
+describe("the line bases a plan shares", () => {
+  // CodeRabbit on PR #49 (2026-12-08): a plan not over a prepared index may run its sessions on
+  // different indexes; a base listed on one is never given to a session on another.
+  const SW: LonLat = [22.2, 60.1];
+  const NE: LonLat = [22.4, 60.3];
+  const shortcut: LonLat[] = [
+    [22.25, 60.2],
+    [22.35, 60.2]
+  ];
+  const listing = (lines: LonLat[][]) => {
+    const s = { listed: 0, session: {} as Session };
+    s.session = {
+      objects: () => {
+        s.listed++;
+        return objectsOf(lines);
+      }
+    } as unknown as Session;
+    return s;
+  };
+
+  test("unpinned, each session lists its own index's lines once, its graphs sharing them", () => {
+    const memo = new LineMemo();
+    const older = listing([]);
+    const newer = listing([shortcut]);
+    expect(memo.of(older.session, SW, NE, 2).legs).toHaveLength(0);
+    expect(memo.of(older.session, SW, NE, 2).legs).toHaveLength(0);
+    expect(memo.of(newer.session, SW, NE, 2).legs).toHaveLength(1);
+    expect([older.listed, newer.listed]).toEqual([1, 1]);
+  });
+
+  test("pinned to one prepared index, the plan's sessions share each box's base", () => {
+    const memo = new LineMemo(true);
+    const first = listing([shortcut]);
+    const second = listing([shortcut]);
+    const base = memo.of(first.session, SW, NE, 2);
+    expect(memo.of(second.session, SW, NE, 2)).toBe(base);
+    expect([first.listed, second.listed]).toEqual([1, 0]);
+  });
+});
+
+describe("a junction many legs start at", () => {
+  test("each new leg from it is linked without looking through the junction's legs", () => {
+    // CodeRabbit on PR #49 (2026-12-08): 1 000 spokes from one point looked at 499 500 edges.
+    const g = new Graph();
+    let read = 0;
+    const counted = new Proxy(g.to, {
+      get(t, k, r) {
+        if (typeof k === "string" && /^\d+$/.test(k)) {
+          read++;
+        }
+        return Reflect.get(t, k, r) as unknown;
+      }
+    });
+    Object.defineProperty(g, "to", { value: counted });
+    const hub = g.node([22, 60]);
+    const spokes = Array.from({ length: 1000 }, (_, i) => g.node([22 + (i + 1) * 1e-4, 60.01]));
+    spokes.forEach((s) => g.link(hub, s));
+    expect(read).toBeLessThan(5000);
+    // Linked again, each spoke keeps its pair, found from either end.
+    const again = spokes.map((s) => {
+      g.link(s, hub);
+      return g.pair.at(-1);
+    });
+    expect(again).toEqual(spokes.map((_, i) => i));
+    expect(g.pairs).toBe(1000);
   });
 });

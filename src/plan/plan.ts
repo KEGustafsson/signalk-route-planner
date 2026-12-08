@@ -14,6 +14,7 @@ import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
+import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited, keptToLines } from "./attribution";
@@ -242,8 +243,9 @@ export async function plan(
   if (missing) {
     return missing;
   }
-  // The lines' graphs of this plan's boxes, made once (`LineMemo`), dropped when it ends.
-  const lines = new LineMemo();
+  // The lines' bases of this plan's boxes, made once an index (`LineMemo`), dropped when it
+  // ends: shared by all its sessions only when they are on one prepared index.
+  const lines = new LineMemo(preparedOf(api) !== undefined);
   if (input.alternatives === true) {
     return alternatives(api, input, signal, now, opts, lines);
   }

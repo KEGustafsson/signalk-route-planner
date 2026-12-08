@@ -21,10 +21,13 @@ import {
   snugRegion,
   tripLimits,
   tripDraft,
+  tripKey,
   tripRegion
 } from "../../src/plan/prepare";
 import { beatable, boxReleased, apiFor, narrowsWeight, pricedByLength } from "../../src/plugin-api";
 import { DEFAULT_PLAN } from "../../src/plan/options";
+import * as lineBase from "../../src/plan/line-base";
+import { plan } from "../../src/plan/plan";
 import { boxOf, surveyRegion } from "../../src/plan/corridor";
 import type { Synthetic } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
@@ -257,6 +260,39 @@ describe("Preparer", () => {
     expect(asked).toEqual([{ region: searchRegion(from, to), held: false }]);
   });
 
+  test("a corridor used again is the latest kept: the next trip's drops the oldest unused", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): corridors A to H kept, A used again, I kept: B goes.
+    const p = preparing(syntheticApi({ obstacles: [] }));
+    const api: PlanningApiV1 = {
+      ...p.api,
+      features: ["prepare", "held"],
+      // Only a corridor is held: the trip's own region is not.
+      prepare: (_region, _signal, corridor, how) =>
+        Promise.resolve(
+          how?.held && corridor
+            ? { ok: true as const, value: p.prepared }
+            : { ok: false as const, status: 404, error: "none held" }
+        )
+    };
+    const prep = new Preparer(1000);
+    const own = prep as unknown as {
+      corridors: Map<string, readonly Bbox[]>;
+      keep(trip: string, parts: readonly Bbox[]): void;
+    };
+    const d = tripDraft(api);
+    const trip = (k: number) => [at(k * 10_000, 0), at(k * 10_000 + 5000, 0)] as const;
+    const keyOf = (k: number) => tripKey(...trip(k), d);
+    const parts: Bbox[] = [[21, 59, 23, 61]];
+    for (let k = 0; k < 8; k++) {
+      own.keep(keyOf(k), parts);
+    }
+    const stop = new AbortController().signal;
+    expect("version" in (await prep.forTrip(api, ...trip(0), stop))).toBe(true);
+    own.keep(keyOf(8), parts);
+    expect([own.corridors.has(keyOf(0)), own.corridors.has(keyOf(1))]).toEqual([true, false]);
+    expect(own.corridors.size).toBe(8);
+  });
+
   test("builds two indexes at most at once; a trip that needs a third is refused busy, building nothing", async () => {
     const p = preparing(syntheticApi({ obstacles: [] }));
     const prep = new Preparer(5);
@@ -486,6 +522,28 @@ describe("Preparer", () => {
     expect(r).toEqual({ ok: true, value: 7 });
     expect(inner.sessions).toHaveLength(1);
     expect(on.defaults()).toEqual(inner.defaults());
+  });
+
+  test("a plan shares its line bases across sessions only over a prepared index", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): without a prepared index a plan's sessions may run on
+    // different indexes, so each lists its own lines (`LineMemo`).
+    const Real = lineBase.LineMemo;
+    const pinned: boolean[] = [];
+    const made = jest.spyOn(lineBase, "LineMemo").mockImplementation(((p?: boolean) => {
+      pinned.push(p === true);
+      return new Real(p);
+    }) as never);
+    try {
+      const inner = syntheticApi({ obstacles: [] });
+      const input = { from: at(0, 0), to: at(2000, 0), departure: NOW, speed: 3 };
+      const never = new AbortController().signal;
+      const p = preparing(inner);
+      await plan(onPrepared(p.api, p.prepared), input, never, NOW);
+      await plan(inner, input, never, NOW);
+      expect(pinned).toEqual([true, false]);
+    } finally {
+      made.mockRestore();
+    }
   });
 
   test("a corridor's sessions list the chart objects the provider's do", async () => {

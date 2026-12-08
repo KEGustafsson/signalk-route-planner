@@ -6,8 +6,9 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Changed
 
-- Plans take less of the server's time, with the same routes: a plan builds each region's
-  graph of charted lines once and looks its legs up by a grid; A\* finds a square's neighbours without a record each; the steered search's
+- Plans take less of the server's time, with the same routes: a plan lists and cuts each
+  region's charted lines once an index, builds each graph of them from that, and looks their
+  legs up by a grid; A\* finds a square's neighbours without a record each; the steered search's
   guide takes one square root where it took two a segment; pricing a leg's narrow water and line
   distance makes no array a square; a raster block takes 128 kB instead of 197 kB. GK
   Port–Stenskär takes 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
@@ -20,7 +21,7 @@ All notable changes to signalk-route-planner are documented here.
   trip asks signalk-underkeel for the corridor it holds before surveying and building again.
 - Waiting en route builds its schedule between turns of the event loop, and past 3 million
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
-  server for seconds and hundreds of megabytes.
+  server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.
 
 - One rule chooses between two ways a plan has in hand: a way that passes before a fallback,
   then the lower price by more than 1 m. A second look's stretch that passes now replaces one
@@ -36,6 +37,8 @@ All notable changes to signalk-route-planner are documented here.
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
   before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
   in pieces of at most 500 m.
+- A plan not over a prepared chart index lists the charted lines again in each search session,
+  so its shorter route sees the lines of the index it runs on, not an older one's.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
   route. The searches at the boat's own timing stopped after two reaches and answered "land,
   shoals or obstacles close every way"; they now step the reach up to the length of the shortest
