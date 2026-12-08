@@ -880,7 +880,13 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   A leg that fails over its whole window is asked again in pieces of at most 500 m
   (`OWN_PIECE`), each over its own window, and passes when every piece does; the route is then
   offered with those pieces as its legs, so the proof asks each over a window within the one it
-  passed at. When every leg passes the route is offered, `timing.holds: "now"`. That window lies
+  passed at. The pieces are of one length along the leg as drawn (`cutEvenly`), and each is timed
+  by the distance along them to its ends (2026-12-08): cut and timed at equal fractions of
+  longitude and latitude, a diagonal leg's pieces differ in length, as a degree east shrinks
+  toward the pole, and CodeRabbit found piece 92 of 111 of a 55 km leg at 60° N sailed 6.5 s past
+  its window (`__tests__/plan/own-timing.test.ts` holds every piece's window over its sailing
+  time at any latitude). The pieces are a little longer than the leg, so each leg's window also
+  ends as late as every leg before it, were it cut, makes the boat. When every leg passes the route is offered, `timing.holds: "now"`. That window lies
   within the window of a reach of the route's own length, which holds for any route that long,
   so the check passes what the next reach would and more where the route runs round from the
   straight line: a wall with a tidal gap and the only way on 7 km north of it, where the reach

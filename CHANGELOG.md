@@ -37,7 +37,7 @@ All notable changes to signalk-route-planner are documented here.
   was refused "also at the water the boat meets on the way": a route found longer than the
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
   before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
-  in pieces of at most 500 m.
+  in pieces of one length along it, at most 500 m, each over the time the boat sails it.
 - A trip planned again in a wider region states the work of both its plans in `work`, not the
   last plan's alone.
 - Two charted lines that run along one another are no longer joined at a point rounding chose,

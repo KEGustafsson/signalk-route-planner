@@ -12,6 +12,7 @@ import type {
 import { berthable, crossable } from "../search/fallback";
 import { rasterOf } from "../search/field";
 import type { PassRule } from "../search/passes";
+import type { Leg } from "./gate";
 import { legsOf } from "./gate";
 import { strictMode } from "./modes";
 import type { Part } from "./stages";
@@ -204,20 +205,92 @@ export function timedSession(
 /** The longest piece of a leg `passesAtOwnTiming` checks on its own, metres. */
 export const OWN_PIECE = 500;
 
+/** The point a fraction `f` of the way from a to b as the leg is drawn: lon and lat in proportion. */
 const pointAlong = (a: LonLat, b: LonLat, f: number): LonLat => [
   wrapLon(a[0] + wrapLon(b[0] - a[0]) * f),
   a[1] + (b[1] - a[1]) * f
 ];
+
+/** Steps of the drawn leg `cutEvenly` measures it in, per piece. */
+const MEASURE_STEPS = 8;
+
+/**
+ * The leg a–b as drawn, cut into `n` pieces of one length along it: their n + 1 points, and the
+ * distance along the pieces to each point, metres. Equal steps of longitude and latitude are not
+ * equal distances: the east–west part of a degree shrinks toward the pole, so on a diagonal leg
+ * pieces cut at equal fractions differ in length and the late ones were sailed past the windows
+ * timed by fraction (CodeRabbit on PR #50, 2026-12-08). The distances are the pieces' own, as
+ * the route of them is measured, so a window timed from them holds the boat on them.
+ */
+export function cutEvenly(a: LonLat, b: LonLat, n: number): { points: LonLat[]; along: number[] } {
+  const m = Math.max(1, n) * MEASURE_STEPS;
+  const measured = [0];
+  for (let j = 1; j <= m; j++) {
+    const step = haversine(pointAlong(a, b, (j - 1) / m), pointAlong(a, b, j / m));
+    measured.push((measured[j - 1] as number) + step);
+  }
+  const total = measured[m] as number;
+  const points: LonLat[] = [a];
+  let j = 0;
+  for (let k = 1; k < n; k++) {
+    const target = (total * k) / n;
+    while (j < m - 1 && (measured[j + 1] as number) < target) {
+      j++;
+    }
+    const lo = measured[j] as number;
+    const span = (measured[j + 1] as number) - lo;
+    points.push(pointAlong(a, b, (j + (span > 0 ? (target - lo) / span : 0)) / m));
+  }
+  points.push(b);
+  const along = [0];
+  for (let k = 1; k < points.length; k++) {
+    along.push((along[k - 1] as number) + haversine(points[k - 1] as LonLat, points[k] as LonLat));
+  }
+  return { points, along };
+}
+
+/** How many pieces of at most OWN_PIECE metres along it `passesAtOwnTiming` cuts the leg a–b in. */
+const piecesFor = (a: LonLat, b: LonLat): number => {
+  const drawn = cutEvenly(a, b, 1).along[1] as number;
+  return Math.ceil(drawn / OWN_PIECE);
+};
+
+/**
+ * Per leg, its pieces should it be cut (none for a berth leg or a short one), and how much later
+ * than by the legs alone the boat ends it, at most, were every leg before it cut (`ms` the time
+ * a distance takes): the pieces of a cut leg are a little longer than the leg.
+ */
+function cutsOf(
+  legs: readonly Leg[],
+  ms: (metres: number) => number
+): { cuts: (ReturnType<typeof cutEvenly> | undefined)[]; later: number[] } {
+  const cuts = legs.map((l) => {
+    const n = piecesFor(l.a, l.b);
+    return l.berth === true || n < 2 ? undefined : cutEvenly(l.a, l.b, n);
+  });
+  const later: number[] = [];
+  let ahead = 0;
+  cuts.forEach((cut, i) => {
+    later.push(ahead);
+    const leg = legs[i] as Leg;
+    const along = cut ? ms(cut.along[cut.along.length - 1] as number) : 0;
+    ahead += Math.max(0, along - (leg.to - leg.from));
+  });
+  return { cuts, later };
+}
 
 /**
  * Whether every leg of `parts` passes over the window the boat sails it in on this route, leaving
  * at `c.departure` (plan §4.3 R3d, decision 2026-12-08): from the distance sailed to the leg's
  * start at `c.speed` × (1 + `c.slack`) to the distance to its end at `c.speed` / (1 + `c.slack`),
  * to the minute, held as the proof holds it (`refusal`): strictly, a berth leg to `berthable`.
- * A leg that fails over its whole window is asked again in pieces of at most OWN_PIECE metres,
- * each over its own, and passes when every piece does: a long leg's window reaches from a bar at
- * its start to the time the boat ends the leg. The parts are returned with those pieces as legs,
- * so the proof checks each leg over a window within the one it passed at. A window past the
+ * A leg that fails over its whole window is asked again in pieces of at most OWN_PIECE metres
+ * (`cutEvenly`), each over its own, timed by the distance along the pieces to its ends, and passes
+ * when every piece does: a long leg's window reaches from a bar at its start to the time the boat
+ * ends the leg. The parts are returned with those pieces as legs, so the proof checks each leg
+ * over a window within the one it passed at. A cut leg is sailed along its pieces, which may be a
+ * little longer than the leg: each leg's window ends as late as every leg before it, cut, makes
+ * the boat, so it holds whichever were. A window past the
  * session's end does not pass, nor does any leg once the work reaches `maxWork`. One session
  * per corridor, `params` with the part's `xteLimit`.
  */
@@ -233,6 +306,8 @@ export async function passesAtOwnTiming(
   const joins = strictMode(c.rule).joins;
   // Per leg, the pieces it is offered in: 1, whole.
   const pieces = legs.map(() => 1);
+  const ms = (metres: number): number => (metres / c.speed) * 1000;
+  const { cuts, later } = cutsOf(legs, ms);
   const window = (from: number, to: number): Window => ({
     start: Math.floor((c.departure + from / scale) / MINUTE) * MINUTE,
     end: Math.ceil((c.departure + to * scale) / MINUTE) * MINUTE
@@ -254,19 +329,22 @@ export async function passesAtOwnTiming(
           if (leg.xteLimit !== xte) {
             return true;
           }
-          const berth = leg.berth === true;
-          if (passes(leg.a, leg.b, window(leg.from, leg.to), berth)) {
+          const ahead = later[i] as number;
+          if (passes(leg.a, leg.b, window(leg.from, leg.to + ahead), leg.berth === true)) {
             return true;
           }
-          const n = Math.ceil(haversine(leg.a, leg.b) / OWN_PIECE);
-          if (berth || n < 2) {
+          const cut = cuts[i];
+          if (!cut) {
             return false;
           }
-          pieces[i] = n;
-          const at = (k: number): LonLat => pointAlong(leg.a, leg.b, k / n);
-          const time = (k: number): number => leg.from + ((leg.to - leg.from) * k) / n;
-          for (let k = 0; k < n; k++) {
-            if (!passes(at(k), at(k + 1), window(time(k), time(k + 1)), false)) {
+          const { points, along } = cut;
+          pieces[i] = points.length - 1;
+          for (let k = 0; k + 1 < points.length; k++) {
+            const w = window(
+              leg.from + ms(along[k] as number),
+              leg.from + ms(along[k + 1] as number) + ahead
+            );
+            if (!passes(points[k] as LonLat, points[k + 1] as LonLat, w, false)) {
               return false;
             }
           }
@@ -288,7 +366,7 @@ export async function passesAtOwnTiming(
   return { ok: true, value: { passes: true, parts: inPieces(parts, pieces), work } };
 }
 
-/** `parts` with leg i (counted over all parts) cut into `pieces[i]` equal legs. */
+/** `parts` with leg i (counted over all parts) cut into `pieces[i]` legs (`cutEvenly`). */
 function inPieces(parts: readonly Part[], pieces: readonly number[]): Part[] {
   let i = 0;
   return parts.map((p) => {
@@ -297,10 +375,7 @@ function inPieces(parts: readonly Part[], pieces: readonly number[]): Part[] {
     for (let j = 1; j < c.length; j++) {
       const [a, b] = [c[j - 1] as LonLat, c[j] as LonLat];
       const n = pieces[i++] ?? 1;
-      for (let k = 1; k < n; k++) {
-        coordinates.push(pointAlong(a, b, k / n));
-      }
-      coordinates.push(b);
+      coordinates.push(...cutEvenly(a, b, n).points.slice(1));
     }
     return { ...p, coordinates };
   });

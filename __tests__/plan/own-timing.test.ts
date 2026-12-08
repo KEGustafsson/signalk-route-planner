@@ -1,11 +1,12 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
-import { haversine } from "../../src/foundation/geo";
+import { haversine, wrapLon } from "../../src/foundation/geo";
+import type { PlanningApiV1, Session, Verdict, Window } from "../../src/oracle/contract";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import { WORK_LIMIT } from "../../src/plan/search";
 import type { Part } from "../../src/plan/stages";
-import { OWN_PIECE, passesAtOwnTiming } from "../../src/plan/timing";
+import { cutEvenly, OWN_PIECE, passesAtOwnTiming } from "../../src/plan/timing";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
@@ -137,5 +138,130 @@ describe("passesAtOwnTiming", () => {
     expect(past.ok && past.value.passes).toBe(false);
     const spent = await passesAtOwnTiming(syntheticApi(gap(9000)), params, legs, how, 0);
     expect(spent.ok && spent.value.passes).toBe(false);
+  });
+});
+
+describe("a long leg cut into pieces", () => {
+  const OK: Verdict = { status: "ok", risk: 0, flags: [] };
+  const SHUT: Verdict = { status: "fail", risk: 1, flags: ["DEPTH"] };
+  const SLACK = 0.2;
+
+  /**
+   * A planning API whose legs longer than a piece fail over any window and whose pieces pass,
+   * each question asked kept with its window: every long leg is cut.
+   */
+  function asking() {
+    const asked: { a: LonLat; b: LonLat; w: Window }[] = [];
+    const session: Session = {
+      halfWidth: 10,
+      box: () => OK,
+      segment: (a, b, w) => {
+        asked.push({ a, b, w: w as Window });
+        return haversine(a, b) > OWN_PIECE + 1 ? SHUT : OK;
+      },
+      work: () => 0,
+      pause: () => Promise.resolve()
+    };
+    const api: PlanningApiV1 = {
+      ...syntheticApi({ obstacles: [] }),
+      session: async (_p, _s, job) => ({ ok: true, value: await job(session) })
+    };
+    return { api, asked };
+  }
+
+  /**
+   * Every question asked of a leg the route is offered in holds the boat there: from when it can
+   * reach the leg's start at the fast speed to when it ends the leg at the slow one, by the
+   * distance along the route as it is offered.
+   */
+  async function holds(route: LonLat[], speed: number): Promise<boolean> {
+    const { api, asked } = asking();
+    const params = { departure: NOW, until: NOW + 1e10, speed };
+    const how = { departure: NOW, speed, slack: SLACK, rule: OK_ONLY, signal: NEVER };
+    const parts: Part[] = [{ kind: "route", coordinates: route }];
+    const r = await passesAtOwnTiming(api, params, parts, how, 1e12);
+    if (!r.ok || !r.value.passes) {
+      return false;
+    }
+    const offered = (r.value.parts[0] as Part).coordinates as LonLat[];
+    const along = [0];
+    for (let i = 1; i < offered.length; i++) {
+      along.push(
+        (along[i - 1] as number) + haversine(offered[i - 1] as LonLat, offered[i] as LonLat)
+      );
+    }
+    const same = (p: LonLat, q: LonLat) => p[0] === q[0] && p[1] === q[1];
+    // Each leg offered was asked about, over a window that holds the boat on it.
+    return offered.slice(1).every((b, i) => {
+      const a = offered[i] as LonLat;
+      const q = asked.find((x) => same(x.a, a) && same(x.b, b));
+      const fast = NOW + ((along[i] as number) / (speed * (1 + SLACK))) * 1000;
+      const slow = NOW + ((along[i + 1] as number) / (speed / (1 + SLACK))) * 1000;
+      return q !== undefined && q.w.start <= fast && q.w.end >= slow;
+    });
+  }
+
+  /** A leg `km` long at `bearing` degrees from east, from (lon, lat), then one 400 m north. */
+  const diagonal = (lon: number, lat: number, bearing: number, km: number): LonLat[] => {
+    const rad = (bearing * Math.PI) / 180;
+    const dLat = ((km * 1000 * Math.sin(rad)) / 6_371_000) * (180 / Math.PI);
+    const dLon =
+      ((km * 1000 * Math.cos(rad)) / (6_371_000 * Math.cos((lat * Math.PI) / 180))) *
+      (180 / Math.PI);
+    const end: LonLat = [wrapLon(lon + dLon), lat + dLat];
+    return [[lon, lat], end, [end[0], end[1] + 400 / 111_320]];
+  };
+
+  test("property: each piece, and each leg after them, is asked over the time the boat sails it", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.double({ min: -179, max: 179, noNaN: true }),
+        fc.double({ min: -70, max: 70, noNaN: true }),
+        fc.double({ min: 0, max: 360, noNaN: true }),
+        fc.double({ min: 2, max: 60, noNaN: true }),
+        fc.double({ min: 0.5, max: 8, noNaN: true }),
+        async (lon, lat, bearing, km, speed) => holds(diagonal(lon, lat, bearing, km), speed)
+      ),
+      {
+        numRuns: 200
+      }
+    );
+  }, 120_000);
+
+  test("the leg CodeRabbit timed by fraction, its piece 92 of 111 sailed past its window", async () => {
+    expect(
+      await holds(
+        [
+          [22, 60],
+          [22.6, 60.4],
+          [22.6, 60.4036]
+        ],
+        3
+      )
+    ).toBe(true);
+  });
+
+  test("the pieces are of one length along the leg, at most a piece", () => {
+    const { points } = cutEvenly([22, 60], [22.6, 60.4], 111);
+    const lengths = points.slice(1).map((b, k) => haversine(points[k] as LonLat, b));
+    expect(points).toHaveLength(112);
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(0.01);
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(OWN_PIECE);
+  });
+
+  test("a leg after a cut one is asked until the boat ends it along the pieces", async () => {
+    // The pieces are a little longer than the leg they are cut from. At this speed the next leg
+    // ends at the slow speed 50 ms before a whole minute by the leg, after it by the pieces.
+    const route: LonLat[] = [
+      [22, 60],
+      [22.6, 60.4],
+      [22.6, 60.4036]
+    ];
+    const legs =
+      haversine(route[0] as LonLat, route[1] as LonLat) +
+      haversine(route[1] as LonLat, route[2] as LonLat);
+    const minutes = Math.round((legs * (1 + SLACK)) / 3 / 60);
+    const speed = (legs * (1 + SLACK) * 1000) / (minutes * 60_000 - 50);
+    expect(await holds(route, speed)).toBe(true);
   });
 });
