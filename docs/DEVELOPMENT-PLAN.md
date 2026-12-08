@@ -348,7 +348,16 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
     was dropped and a way under the bound missed (a door 26 squares long behind a dear zone, under
     a bound of 52). When the bound refused an arrival and no path was found, A* runs once more by
     length alone (weight 1 on every square the first pass may enter, no step, greed 1), where the
-    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). The
+    bound prunes exactly, and says `bound` when that finds none (decision, 2026-12-07). That
+    pass keeps to the lines' way's own length, not the bound with the slack below
+    (`SearchLimits.byLength`, `PlanOptions.plainBound`; between harbour stages, the lines' way's
+    length less the harbour parts'): the slack is the price a way kept to lines earns, and a way
+    found by length alone, without the mode's preference, narrow-water or risk costs, has not
+    earned it, so with preference lines it took the lines' way's place with an off-line way up to
+    10 % longer (decision, 2026-12-08). Of re-searching with the mode's costs bounded to the
+    length pass's way, or `shorter()` comparing by the mode's price: the first runs a third
+    search, and the second needs a price the parts do not carry; a way strictly shorter than the
+    lines' way stands under the plan's rule in every mode. The
     shorter stands; with
     preference lines the search's route stands within `FAIRWAY_GAIN` (10 %), kept to starboard of
     a two-way line, and the bound grows by as much. The lines' way replaces a search that found no

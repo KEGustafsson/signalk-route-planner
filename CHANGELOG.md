@@ -83,7 +83,9 @@ All notable changes to signalk-route-planner are documented here.
 - The work rate in `GET /status` counts only plans that ran alone: a plan that waited behind
   another in signalk-underkeel's queue made the machine look slower.
 - A search bounded by a route in hand no longer misses a shorter way that its cheapest
-  arrivals hid under weights or a step: it searches again by length alone.
+  arrivals hid under weights or a step: it searches again by length alone. With preference
+  lines, a way so found replaces the way along the lines only when it is shorter outright,
+  never within the 10 % a way kept to the lines is allowed.
 - The band refinement no longer returns a route through a point its search had settled as
   unreachable (a stale heap entry).
 

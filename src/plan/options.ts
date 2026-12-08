@@ -15,6 +15,12 @@ export interface PlanOptions {
    * no path this many metres long or more is wanted (`search/astar.ts`, `SearchLimits.bound`).
    */
   lengthBound?: number;
+  /**
+   * Set by a stage with `lengthBound`: the route in hand's own length, metres, which a way found
+   * by length alone must be under (`SearchLimits.byLength`); absent, `lengthBound`. The two
+   * differ by the slack lines preferred earn a route that keeps to them (`slack` in narrows.ts).
+   */
+  plainBound?: number;
   /** The share of `maxWork` after which the search stops and the plan is refused. */
   searchShare: number;
   /**

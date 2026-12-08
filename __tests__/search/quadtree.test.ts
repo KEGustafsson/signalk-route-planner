@@ -303,7 +303,7 @@ describe("a length bound under weights", () => {
     }, 0);
   const start: [number, number] = [2.5, 32.5];
   const goal: [number, number] = [61.5, 32.5];
-  async function run(zone: number, bound?: number, greed = 1) {
+  async function run(zone: number, bound?: number, greed = 1, byLength?: number) {
     const tree = new QuadTree(
       { frame: frameAt([22, 60]), x0: -320, y0: -320, unit: 10, side: 64, maxLeaf: 1 },
       session
@@ -318,7 +318,8 @@ describe("a length bound under weights", () => {
         ...limits,
         greed,
         weight: weightAt(zone),
-        ...(bound !== undefined && { bound })
+        ...(bound !== undefined && { bound }),
+        ...(byLength !== undefined && { byLength })
       }
     );
   }
@@ -340,6 +341,21 @@ describe("a length bound under weights", () => {
 
   test("with no way under the bound, says the bound refused it", async () => {
     expect(await run(3, 40)).toMatchObject({ found: false, reason: "bound" });
+  });
+
+  test("the way by length alone keeps to its own, tighter bound", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): the pass by length alone drops the mode's costs, so a
+    // way it finds must beat the route in hand outright, not within the slack the mode earns.
+    const short = await run(1);
+    const cheap = await run(3);
+    if (!short.found || !cheap.found) {
+      throw new Error("no way on the open chart");
+    }
+    const length = lengthOf(short.points);
+    const bound = (length + lengthOf(cheap.points)) / 2;
+    expect(await run(3, bound, 1, 0.9 * length)).toMatchObject({ found: false, reason: "bound" });
+    const under = await run(3, bound, 1, (length + bound) / 2);
+    expect(under.found && lengthOf(under.points)).toBeLessThan((length + bound) / 2);
   });
 });
 

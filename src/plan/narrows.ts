@@ -276,11 +276,17 @@ export async function mainSearch(
     const f = await fairwayCandidate(s, ends, { st, maxWork: budget });
     const bound = Math.min(search.lengthBound ?? Infinity, f ? slack(st) * lengthOf(f) : Infinity);
     const bounded = Number.isFinite(bound);
+    // A way found by length alone, without the preference that earns the slack, must be shorter
+    // than the lines' way itself (`SearchLimits.byLength`).
+    const plain = Math.min(
+      search.plainBound ?? search.lengthBound ?? Infinity,
+      f ? lengthOf(f) : Infinity
+    );
     const o = await searchRoute(
       s,
       ends[0],
       ends[1],
-      { ...search, ...(bounded && { lengthBound: bound }) },
+      { ...search, ...(bounded && { lengthBound: bound, plainBound: plain }) },
       st.rule,
       st.fallback && !bounded
     );
