@@ -809,7 +809,7 @@ describe("/plan in a part of the search region", () => {
           ? Promise.resolve({
               ok: false as const,
               status: 503,
-              error: "planning box build failed: EACCES: open '/home/node/.signalk/x/box.fgb'"
+              error: "planning box build failed: EACCES: open '/srv/charts/x/box.fgb'"
             })
           : prepare(region, signal, corridor, how)
     };
@@ -821,7 +821,7 @@ describe("/plan in a part of the search region", () => {
     expect(r.body).toMatchObject({
       region: { widened: false, reason: "planning box build failed (see the server log)" }
     });
-    expect(JSON.stringify(r.body)).not.toMatch(/home\/node|EACCES/);
+    expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
   });
 
   test("a route one leaving the snug region could beat is planned again in the whole region", async () => {
