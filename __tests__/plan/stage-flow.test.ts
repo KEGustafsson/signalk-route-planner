@@ -9,7 +9,7 @@ import type { Part, Stage, Staged } from "../../src/plan/stages";
 import { stages } from "../../src/plan/stages";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle, Synthetic } from "../helpers/synthetic-oracle";
-import { at, legStatus, syntheticApi } from "../helpers/synthetic-oracle";
+import { at, legStatus, syntheticApi, xy } from "../helpers/synthetic-oracle";
 import { haversine as dist } from "../../src/foundation/geo";
 
 /**
@@ -264,6 +264,41 @@ describe("a search between the handovers under a bound on the whole route", () =
     const [, , opts] = main.mock.calls[1] ?? [];
     expect(opts?.lengthBound).toBeCloseTo(850, -1);
     expect(opts?.plainBound).toBeCloseTo(4800, -1);
+  });
+});
+
+describe("a search between the handovers stuck at one with the lines' way in hand", () => {
+  test("takes the lines' way between, joined to the harbour part", async () => {
+    // CodeRabbit on PR #48 (2026-12-08): the refusal's lines' way was dropped, and the plan
+    // refused, where the main search's own lines' way stands beside a harbour stage's refusal.
+    const direct = { status: "fail" as const, risk: 0, flags: [] };
+    const stuckAt = (end: LonLat, lines?: object) => ({
+      ok: true as const,
+      value: {
+        ok: false as const,
+        reason: NO_WAY,
+        direct,
+        squares: 3,
+        unverified: 0,
+        work: 100,
+        stuck: { end: [end] },
+        ...lines
+      }
+    });
+    const way = [at(0, 0), at(400, 150), at(800, 0)];
+    const lines = { ok: true as const, coordinates: way, direct, squares: 2, work: 0 };
+    jest
+      .spyOn(narrows, "mainSearch")
+      .mockResolvedValueOnce(stuckAt(at(800, 0)))
+      .mockResolvedValueOnce(stuckAt(at(800, 0), { lines }));
+    const r = await stages(stage({ obstacles: [] }, false), at(0, 0), at(1000, 0));
+    const parts = partsOf(r);
+    expect(r.ok && r.alongLines).toBe(true);
+    // Along the line, out towards its bend, the joint at the handover eased.
+    expect(parts[0]?.coordinates[0]).toEqual(way[0]);
+    expect(parts.some((p) => p.coordinates.some((c) => xy(c)[1] > 100))).toBe(true);
+    expect(parts.at(-1)?.kind).toBe("harbour");
+    expect(parts.at(-1)?.coordinates.at(-1)).toEqual(at(1000, 0));
   });
 });
 
