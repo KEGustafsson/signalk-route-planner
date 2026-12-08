@@ -68,6 +68,7 @@ interface Over {
   waitPoints?: LonLat[];
   areas?: Chart["areas"];
   api?: (a: PlanningApiV1) => PlanningApiV1;
+  signal?: AbortSignal;
 }
 
 async function planned(over: Over) {
@@ -91,7 +92,7 @@ async function planned(over: Over) {
       ...(over.fallback !== undefined && { fallback: over.fallback }),
       ...(over.notForNavigation && { accept: ["NOT_FOR_NAVIGATION"] })
     },
-    NEVER,
+    over.signal ?? NEVER,
     NOW,
     // The fallback's search around both bars, at a trip's worth of corridor work.
     { ...DEFAULT_PLAN, maxWork: 3_000_000 }
@@ -156,6 +157,48 @@ describe("waiting en route", () => {
     });
     expect(r.status).toBe(422);
     expect(body.gate?.reason).toMatch(/no place with room to swing/);
+  });
+
+  test("a plan aborted while its wait schedule is built stops there, as an aborted session does", async () => {
+    // CodeRabbit on PR #49 (2026-12-08): the table went on being built a leg a turn after the
+    // plugin stopped. The plan is aborted once the schedule's sessions are done, before its table.
+    const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;
+    const stop = new AbortController();
+    let after = 0;
+    const stopping = (a: PlanningApiV1): PlanningApiV1 => {
+      let timing = 0;
+      return {
+        ...a,
+        routeCheck: (body, signal) => {
+          after += stop.signal.aborted ? 1 : 0;
+          return a.routeCheck(body, signal);
+        },
+        session: async (params, signal, job) => {
+          after += stop.signal.aborted ? 1 : 0;
+          const r = await a.session(params, signal, job);
+          if (params.until > horizonEnd && params.until <= horizonEnd + 30 * 60_000) {
+            timing++;
+            // The gate's, the waiting places', then the wait schedule's pass windows.
+            if (timing === 3) {
+              stop.abort(new Error("the plan was stopped"));
+            }
+          }
+          return r;
+        }
+      };
+    };
+    const { r, body } = await planned({
+      latest: NOW + 24 * HOUR,
+      waitEnRoute: true,
+      api: stopping,
+      signal: stop.signal
+    });
+    expect(stop.signal.aborted).toBe(true);
+    expect(r.status).toBe(422);
+    expect(body.route).toBeUndefined();
+    expect(body.reason).toBe("the plan was stopped");
+    // Nothing more is asked of the planning API once the plan is aborted.
+    expect(after).toBe(0);
   });
 
   test("timing that stops on the planning API's error answers with the reason, never a route", async () => {

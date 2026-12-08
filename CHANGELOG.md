@@ -21,7 +21,7 @@ All notable changes to signalk-route-planner are documented here.
   trip asks signalk-underkeel for the corridor it holds before surveying and building again.
 - Waiting en route builds its schedule between turns of the event loop, and past 3 million
   leave times refuses with "the wait schedule reached its size limit" instead of holding the
-  server for seconds and hundreds of megabytes.
+  server for seconds and hundreds of megabytes. A plan stopped meanwhile stops building it.
 
 ### Fixed
 
