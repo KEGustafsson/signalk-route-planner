@@ -477,12 +477,14 @@ export class Preparer {
     const d = tripDraft(api, draft);
     // The trip's own build in progress is joined: the index held was planned on already, and
     // each retry planned the whole trip on it again before waiting (2026-12-07). Refused or
-    // failed, the trip is planned on the index held, as before the build.
+    // failed, the trip is planned on the index held, as before the build; with none held, the
+    // answer is that failure, not the same build started again.
     if (reach === "held" && this.ownBuild(tripKey(from, to, d))) {
       const joined = await this.built(api, [from, to], stop, d, reach);
       if ("version" in joined || joined === BUILDING) {
         return joined;
       }
+      return (await heldFor(api, tripRegion(from, to), stop)) ?? joined;
     }
     const held = reach === "held" ? await heldFor(api, tripRegion(from, to), stop) : undefined;
     return held ?? this.built(api, [from, to], stop, d, reach);
