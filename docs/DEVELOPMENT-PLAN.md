@@ -772,6 +772,30 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   length, along its squares; a route is measured as drawn, which is no longer, and where the
   harbour stages or the lines' way supply the route, it is the shortest among the ways they
   offer.
+- Decided (2026-12-08): a route at its own timing. A reach's shortest route that is longer than
+  the reach is checked leg by leg over the window the boat sails each leg in along that route,
+  leaving at the departure: from the distance to the leg's start at `speed × (1 + timingSlack)`
+  to the distance to its end at `speed / (1 + timingSlack)`, to the minute, each leg strictly, a
+  berth leg to `berthable`, as the proof holds them (`passesAtOwnTiming` in `src/plan/timing.ts`).
+  A leg that fails over its whole window is asked again in pieces of at most 500 m
+  (`OWN_PIECE`), each over its own window, and passes when every piece does; the route is then
+  offered with those pieces as its legs, so the proof asks each over a window within the one it
+  passed at. When every leg passes the route is offered, `timing.holds: "now"`. That window lies
+  within the window of a reach of the route's own length, which holds for any route that long,
+  so the check passes what the next reach would and more where the route runs round from the
+  straight line: a wall with a tidal gap and the only way on 7 km north of it, where the reach
+  of the route's length kept the gap to 6 550 s, was refused "also at the water the boat meets
+  on the way" with the gap drying at 6 200 s, and the boat leaves it by 3 300 s
+  (`__tests__/plan/own-timing.test.ts`). `holds: "now"` so means: the route passes leaving at the
+  departure at the boat's speed, within `timingSlack`, along this route; before, it meant the
+  windows of any route within a reach. Pieces, because a whole leg's window runs from a bar at
+  its start to the time the boat ends the leg: checked whole, a property test found 0.31 m more
+  water refused where less was offered, its route having a 6.4 km leg from the gap where the
+  lower water's turned 600 m past it (invariant 3). With pieces that property holds over 200
+  runs; it rests on the search finding routes through the same water at both levels, not on a
+  proof. The check costs one query a leg, and one a piece of a leg that fails whole. The
+  stored routes and trials plan as before: their water level is constant, or their first
+  search passes.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
   the boat's own timing run first, strictly, and a fallback route offered after them holds
   only at the departure (`timing.holds: "now"`).

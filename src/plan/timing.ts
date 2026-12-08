@@ -1,9 +1,20 @@
 import type { LonLat } from "../foundation/geo";
-import { haversine } from "../foundation/geo";
+import { haversine, wrapLon } from "../foundation/geo";
 import { TupleMap } from "../foundation/tuple-map";
-import type { PlanningApiV1, Session, Verdict, Window } from "../oracle/contract";
-import { crossable } from "../search/fallback";
+import type {
+  PlanningApiV1,
+  Session,
+  SessionParams,
+  SessionResult,
+  Verdict,
+  Window
+} from "../oracle/contract";
+import { berthable, crossable } from "../search/fallback";
 import { rasterOf } from "../search/field";
+import type { PassRule } from "../search/passes";
+import { legsOf } from "./gate";
+import { strictMode } from "./modes";
+import type { Part } from "./stages";
 
 /**
  * The route passable now (plan §4.3, R3d): the search asks about each square and leg at the
@@ -188,6 +199,111 @@ export function timedSession(
     pause: () => s.pause(),
     ...(s.within && { within: s.within })
   };
+}
+
+/** The longest piece of a leg `passesAtOwnTiming` checks on its own, metres. */
+export const OWN_PIECE = 500;
+
+const pointAlong = (a: LonLat, b: LonLat, f: number): LonLat => [
+  wrapLon(a[0] + wrapLon(b[0] - a[0]) * f),
+  a[1] + (b[1] - a[1]) * f
+];
+
+/**
+ * Whether every leg of `parts` passes over the window the boat sails it in on this route, leaving
+ * at `c.departure` (plan §4.3 R3d, decision 2026-12-08): from the distance sailed to the leg's
+ * start at `c.speed` × (1 + `c.slack`) to the distance to its end at `c.speed` / (1 + `c.slack`),
+ * to the minute, held as the proof holds it (`refusal`): strictly, a berth leg to `berthable`.
+ * A leg that fails over its whole window is asked again in pieces of at most OWN_PIECE metres,
+ * each over its own, and passes when every piece does: a long leg's window reaches from a bar at
+ * its start to the time the boat ends the leg. The parts are returned with those pieces as legs,
+ * so the proof checks each leg over a window within the one it passed at. A window past the
+ * session's end does not pass, nor does any leg once the work reaches `maxWork`. One session
+ * per corridor, `params` with the part's `xteLimit`.
+ */
+export async function passesAtOwnTiming(
+  api: PlanningApiV1,
+  params: SessionParams,
+  parts: readonly Part[],
+  c: { departure: number; speed: number; slack: number; rule: PassRule; signal: AbortSignal },
+  maxWork: number
+): Promise<SessionResult<{ passes: boolean; parts: Part[]; work: number }>> {
+  const scale = 1 + c.slack;
+  const legs = legsOf(parts, c.speed);
+  const joins = strictMode(c.rule).joins;
+  // Per leg, the pieces it is offered in: 1, whole.
+  const pieces = legs.map(() => 1);
+  const window = (from: number, to: number): Window => ({
+    start: Math.floor((c.departure + from / scale) / MINUTE) * MINUTE,
+    end: Math.ceil((c.departure + to * scale) / MINUTE) * MINUTE
+  });
+  let work = 0;
+  for (const xte of new Set(legs.map((l) => l.xteLimit))) {
+    const own = { ...params, ...(xte !== undefined && { xteLimit: xte }) };
+    let spent = 0;
+    const r = await api.session(own, c.signal, (s) => {
+      try {
+        const passes = (a: LonLat, b: LonLat, w: Window, berth: boolean): boolean => {
+          if (work + s.work() >= maxWork || w.end > params.until) {
+            return false;
+          }
+          const v = s.segment(a, b, w);
+          return berth ? berthable(v) : joins(v);
+        };
+        const through = legs.every((leg, i) => {
+          if (leg.xteLimit !== xte) {
+            return true;
+          }
+          const berth = leg.berth === true;
+          if (passes(leg.a, leg.b, window(leg.from, leg.to), berth)) {
+            return true;
+          }
+          const n = Math.ceil(haversine(leg.a, leg.b) / OWN_PIECE);
+          if (berth || n < 2) {
+            return false;
+          }
+          pieces[i] = n;
+          const at = (k: number): LonLat => pointAlong(leg.a, leg.b, k / n);
+          const time = (k: number): number => leg.from + ((leg.to - leg.from) * k) / n;
+          for (let k = 0; k < n; k++) {
+            if (!passes(at(k), at(k + 1), window(time(k), time(k + 1)), false)) {
+              return false;
+            }
+          }
+          return true;
+        });
+        return Promise.resolve(through);
+      } finally {
+        spent = s.work();
+      }
+    });
+    work += spent;
+    if (!r.ok) {
+      return r;
+    }
+    if (!r.value) {
+      return { ok: true, value: { passes: false, parts: [...parts], work } };
+    }
+  }
+  return { ok: true, value: { passes: true, parts: inPieces(parts, pieces), work } };
+}
+
+/** `parts` with leg i (counted over all parts) cut into `pieces[i]` equal legs. */
+function inPieces(parts: readonly Part[], pieces: readonly number[]): Part[] {
+  let i = 0;
+  return parts.map((p) => {
+    const c = p.coordinates;
+    const coordinates: LonLat[] = [c[0] as LonLat];
+    for (let j = 1; j < c.length; j++) {
+      const [a, b] = [c[j - 1] as LonLat, c[j] as LonLat];
+      const n = pieces[i++] ?? 1;
+      for (let k = 1; k < n; k++) {
+        coordinates.push(pointAlong(a, b, k / n));
+      }
+      coordinates.push(b);
+    }
+    return { ...p, coordinates };
+  });
 }
 
 /** `api` whose sessions are timed by `t` (with the session's own window as its whole). */

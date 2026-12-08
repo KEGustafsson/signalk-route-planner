@@ -24,6 +24,11 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Fixed
 
+- A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
+  was refused "also at the water the boat meets on the way": a route found longer than the
+  reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
+  before the search runs again at a wider reach. A leg that fails whole is checked, and offered,
+  in pieces of at most 500 m.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
   route. The searches at the boat's own timing stopped after two reaches and answered "land,
   shoals or obstacles close every way"; they now step the reach up to the length of the shortest
