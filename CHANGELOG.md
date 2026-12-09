@@ -73,9 +73,8 @@ All notable changes to signalk-route-planner are documented here.
   finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
   when it passes; when it runs out of work it answers the work limit, never a route. A
   `latestDeparture` equal to the departure is planned as no wait. Timing that does not finish
-  answers with its reason and never a route: the work limit refuses the trip with the reason in
-  `reason` and `gate.reason`, and a planning API error answers the provider's status with its
-  message in `errors`.
+  answers with no route: the work limit refuses the trip and names the limit in `gate.reason`,
+  and a planning API error answers as any plan signalk-underkeel fails does (above).
 - A second look at a route's ends no longer refuses the plan: a look that runs out of work or
   finds no way is dropped and the route stands. The passes that draw a route tighter keep 15 %
   of the work for the second look and the shorter route. A look from the trip's other end, one

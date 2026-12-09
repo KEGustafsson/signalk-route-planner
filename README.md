@@ -173,13 +173,13 @@ builds its whole region, with a corridor's work budget either way.
 A reply's `work` is the work of the whole request: a trip planned again in a wider region counts
 both plans, and the shorter route (`shorter: true`, below) counts in it.
 
-A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with
-why it stopped in `errors` and the `work` done, never a route; the panel shows it as "Not
-planned". `work` is left out when no work was counted. A plan handed to signalk-underkeel's
-request thread that the provider answers 503 without a reply after the stop counts none of the
-thread's work, which is not known, so its `work` can be smaller than the work done or missing. A plan signalk-underkeel fails answers underkeel's status with its error in `errors`,
-and underkeel's 422 (no draft configured) as 503: a 422 is only ever the planner's refusal of the
-trip.
+A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with why
+it stopped in `errors` and the `work` done, never a route; the panel shows it as "Not planned".
+`work` is left out when no work was counted. A plan handed to signalk-underkeel's request thread
+that the provider answers 503 without a reply after the stop counts none of the thread's work, which
+is not known, so its `work` can be smaller than the work done or missing. A plan signalk-underkeel
+fails answers underkeel's status with its error in `errors`, and underkeel's 422 (no draft
+configured) as 503: a 422 is only ever the planner's refusal of the trip.
 
 `defaults` gives the settings a plan takes unless the request sets them: `speed` (m/s),
 `xteLimit` (m) and `probability` from the route check, and the boat's `draft` (m) while
@@ -245,20 +245,19 @@ as the boat sails it along this route from the departure, at any speed from 16.7
 20 % faster than its own (the speed divided by 1.2 to the speed times 1.2).
 
 With `latestDeparture` (ISO 8601, at most 24 h after the departure), a route that passes only at
-some states of the tide is offered leaving at the earliest departure up to then at which the
-route check passes every leg as the boat reaches it (`departure`, `gate`). The panel offers it as
-"wait for the tide, at most". When the gate finds no departure for its route, the route leaving
-now is offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit is
-refused (422) with the reason in `reason` and `gate.reason`; timing cut short by a planning API
-error answers the provider's status with its message in `errors`. Neither gives a route. With `waitEnRoute`
-as well, when no single departure passes, the
-boat may wait on the way, in water with room to swing at anchor, as long in all as it may wait to
-leave (`gate.waits`): for two bars too far apart to cross in one high water. It waits at a charted
-anchorage, or at one of up to ten `waitPoints` of your own, when one of them serves: on the route,
-or within a nautical mile of it by a detour out and back, which counts as waiting. Each wait names
-its `place` (`user`, `anchorage` or `route`). A long route with a long wait can hold too many
-times to weigh on a small computer: past 3 million the plan is refused with "the wait schedule
-reached its size limit" (a day's waiting on 120 km of open water holds 2.7 million).
+some states of the tide is offered leaving at the earliest departure up to then at which the route
+check passes every leg as the boat reaches it (`departure`, `gate`). The panel offers it as "wait
+for the tide, at most". When the gate finds no departure for its route, the route leaving now is
+offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit is refused (422)
+and names the limit in `gate.reason`; timing cut short by a planning API error answers as any plan
+signalk-underkeel fails does (above). Neither gives a route. With `waitEnRoute` as well, when no
+single departure passes, the boat may wait on the way, in water with room to swing at anchor, as
+long in all as it may wait to leave (`gate.waits`): for two bars too far apart to cross in one high
+water. It waits at a charted anchorage, or at one of up to ten `waitPoints` of your own, when one of
+them serves: on the route, or within a nautical mile of it by a detour out and back, which counts as
+waiting. Each wait names its `place` (`user`, `anchorage` or `route`). A long route with a long wait
+can hold too many times to weigh on a small computer: past 3 million the plan is refused with "the
+wait schedule reached its size limit" (a day's waiting on 120 km of open water holds 2.7 million).
 
 `airHeight` (m above the waterline; unset, signalk-underkeel's Air height or Signal K
 `design.airHeight`) keeps the route off bridges and overhead cables the mast does not clear by
