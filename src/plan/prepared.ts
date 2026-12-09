@@ -46,11 +46,12 @@ export function onPrepared(
     unavailable: () => api.unavailable(),
     coverage: () => p.coverage,
     defaults: () => api.defaults(),
-    session: (params, signal, job) =>
+    session: (params, signal, job, scope) =>
       p.session(
         params,
         signal,
-        corridor === undefined ? job : (s) => job(withinCorridor(s, corridor))
+        corridor === undefined ? job : (s) => job(withinCorridor(s, corridor)),
+        scope
       ),
     routeCheck: (body, signal) => p.routeCheck(body, signal),
     // The index's own: a job handed over plans on this index, not the provider's.
@@ -62,15 +63,18 @@ export function onPrepared(
 
 /**
  * `api` with its sessions' jobs run through `around`, the same index: over a prepared one, still
- * known as prepared, with its corridor (`preparedOf`).
+ * known as prepared, with its corridor (`preparedOf`). With `scope`, each session is given it in
+ * place of the caller's (`PlanningApiV1.session`).
  */
 export function aroundSessions(
   api: PlanningApiV1,
-  around: <T>(job: (s: Session) => Promise<T>) => (s: Session) => Promise<T>
+  around: <T>(job: (s: Session) => Promise<T>) => (s: Session) => Promise<T>,
+  scope?: object
 ): PlanningApiV1 {
   const over: PlanningApiV1 = {
     ...api,
-    session: (params, signal, job) => api.session(params, signal, around(job))
+    session: (params, signal, job, given) =>
+      api.session(params, signal, around(job), scope ?? given)
   };
   const prepared = PREPARED.get(api);
   if (prepared) {

@@ -110,7 +110,10 @@ export async function passWindows(
   horizon: Window,
   ctx: { rule: PassRule; signal: AbortSignal; budget: number }
 ): Promise<{ gated: Map<number, boolean[]>; work: number } | Short> {
-  const slots = Math.ceil((horizon.end - horizon.start) / SLOT_MS);
+  // The slots that end within the horizon: a session throws a RangeError for a window past its
+  // `until` (signalk-underkeel 0.15.0). The timing reads none past `latest` and the trip, and
+  // the horizon ends a slot after those.
+  const slots = Math.floor((horizon.end - horizon.start) / SLOT_MS);
   const gated = new Map<number, boolean[]>();
   let work = 0;
   // One session per corridor: its cross-track limit.

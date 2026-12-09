@@ -32,18 +32,27 @@ export class WorkTally {
 }
 
 /**
- * `api` with each session's work added to `tally` when its job ends, however it ends. A route
- * check is not a session and adds nothing; a session the provider refuses ran no job and did no
- * work. Over a prepared index it is still that index (`aroundSessions`).
+ * `api` with each session's work added to `tally` when its job ends, however it ends, and each
+ * session given one scope of this plan's own (`PlanningApiV1.session`): a raster block one of its
+ * sessions read is charged a query's fixed work when another reads it, never less for a block an
+ * earlier plan in the process read (decision, 2026-12-09). A route check is not a session and
+ * adds nothing; a session the provider refuses ran no job and did no work. Over a prepared index
+ * it is still that index (`aroundSessions`).
  */
-export const counting = (api: PlanningApiV1, tally: WorkTally): PlanningApiV1 =>
-  aroundSessions(api, (job) => async (s) => {
-    try {
-      return await job(s);
-    } finally {
-      tally.add(s.work());
-    }
-  });
+export function counting(api: PlanningApiV1, tally: WorkTally): PlanningApiV1 {
+  const scope = {};
+  return aroundSessions(
+    api,
+    (job) => async (s) => {
+      try {
+        return await job(s);
+      } finally {
+        tally.add(s.work());
+      }
+    },
+    scope
+  );
+}
 
 /** The `work` a reply states, if it states one. */
 export const workOf = (r: Reply): unknown => (r.body as { work?: unknown } | null)?.work;

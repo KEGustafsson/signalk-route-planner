@@ -33,8 +33,11 @@ const FAIL: Verdict = { status: "fail", risk: 0.9, flags: ["LAND"] };
 const OK: Verdict = { status: "ok", risk: 0, flags: [] };
 
 export interface Tiled extends PlanningApiV1 {
-  /** Legs and boxes asked of the chart, and raster blocks read. */
-  asked: { legs: number; boxes: number; blocks: number };
+  /**
+   * Legs and boxes asked of the chart, raster blocks read, and of those, with `kept`, the ones
+   * a session before had painted.
+   */
+  asked: { legs: number; boxes: number; blocks: number; kept: number };
 }
 
 /** The tiles of a disc of `radius` tiles about tile (cx, cy). */
@@ -50,7 +53,38 @@ export function disc(cx: number, cy: number, radius: number): [number, number][]
   return out;
 }
 
-export function tiledApi(land: readonly [number, number][], raster: boolean): Tiled {
+/** A raster block's work painted, and read again where `kept` says it costs less. */
+export const PAINT_WORK = 10;
+export const KEPT_WORK = 1;
+
+/**
+ * With `kept`, blocks are kept for every session of the API, as signalk-underkeel keeps them per
+ * index across plans. A block a session of the same scope (`PlanningApiV1.session`) read before
+ * costs KEPT_WORK and one it did not PAINT_WORK, as underkeel charges them; without a scope a
+ * block kept from any session before costs KEPT_WORK, as underkeel 0.14.0 and earlier charged it.
+ */
+export function tiledApi(land: readonly [number, number][], raster: boolean, kept = false): Tiled {
+  const painted = new Set<string>();
+  const scopes = new WeakMap<object, Set<string>>();
+  /** The work of reading block `b` in a session of `scope`. */
+  const charge = (b: string, scope: object | undefined): number => {
+    if (!kept) {
+      return PAINT_WORK;
+    }
+    const before = painted.has(b);
+    painted.add(b);
+    api.asked.kept += before ? 1 : 0;
+    if (scope === undefined) {
+      return before ? KEPT_WORK : PAINT_WORK;
+    }
+    const read = scopes.get(scope) ?? new Set<string>();
+    scopes.set(scope, read);
+    if (read.has(b)) {
+      return KEPT_WORK;
+    }
+    read.add(b);
+    return PAINT_WORK;
+  };
   const key = (x: number, y: number): number => y * 65_536 + x;
   const set = new Set(land.map(([x, y]) => key(x, y)));
   const cells = (p: LonLat): [number, number] => {
@@ -76,11 +110,11 @@ export function tiledApi(land: readonly [number, number][], raster: boolean): Ti
   const api: Tiled = {
     version: 1,
     provider: "tiled",
-    asked: { legs: 0, boxes: 0, blocks: 0 },
+    asked: { legs: 0, boxes: 0, blocks: 0, kept: 0 },
     unavailable: () => undefined,
     coverage: () => undefined,
     defaults: () => ({ speed: 3, xteLimit: 30, probability: 0.01, planningBuffer: 10 }),
-    async session(params, signal, job) {
+    async session(params, signal, job, scope) {
       const r = widthFor(params.xteLimit);
       let work = 0;
       const session: Session = {
@@ -110,7 +144,7 @@ export function tiledApi(land: readonly [number, number][], raster: boolean): Ti
           rasterZoom: TILE_ZOOM,
           raster(x0: number, y0: number, cols: number, rows: number): Raster {
             api.asked.blocks++;
-            work += 10;
+            work += charge(`${x0}|${y0}|${cols}|${rows}`, scope);
             const bytes = new Uint8Array(cols * rows);
             const flags = new Uint8Array(cols * rows);
             for (let j = 0; j < rows; j++) {

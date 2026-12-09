@@ -302,10 +302,24 @@ export function syntheticApi(
       const r = widthFor(params.xteLimit);
       // As signalk-underkeel: a verdict holds at the lowest water of its window.
       const whole = { start: params.departure, end: params.until };
+      // As signalk-underkeel 0.15.0 (`windowIn`): a window reversed, not finite or reaching
+      // outside the session's departure..until throws RangeError.
+      const within = (w: { start: number; end: number } | undefined): void => {
+        if (w === undefined) {
+          return;
+        }
+        if (!Number.isFinite(w.start) || !Number.isFinite(w.end) || w.start > w.end) {
+          throw new RangeError("window must be finite epoch ms, end not before start");
+        }
+        if (w.start < whole.start || w.end > whole.end) {
+          throw new RangeError("window must lie within the session's departure..until");
+        }
+      };
       let work = 0;
       const session: Session = {
         halfWidth: r,
         box(sw, ne, w) {
+          within(w);
           work += per;
           api.boxes++;
           const corners = [sw, ne, [sw[0], ne[1]] as LonLat, [ne[0], sw[1]] as LonLat].map(xy);
@@ -318,6 +332,7 @@ export function syntheticApi(
           return judge(chart, (c) => rectDist(c.x, c.y, x0, y0, x1, y1) < c.r + r, level, air);
         },
         segment(a, b, w) {
+          within(w);
           // As signalk-underkeel: a leg's corridor over 25 km² is refused.
           if (((haversine(a, b) + 2 * r) * 2 * r) / 1e6 > 25) {
             throw new RangeError("leg corridor over 25 km²");

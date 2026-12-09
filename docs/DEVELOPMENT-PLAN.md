@@ -85,10 +85,21 @@ the planner relies on:
   adds `airMargin`, the room it keeps above the air height under a bridge or an overhead
   cable, and the vessel's `airHeight` while it knows one; with `airMargin` and no `airHeight` it
   checks no bridge or cable for a session that gives no air height.
-- `session(params, signal, job)` runs `job` in underkeel's request queue with a `Session` over a
-  time window: `box(sw, ne)` checks every point of the box with the corridor half-width around
-  it, `segment(a, b)` checks a leg as `/route-check` does, both at the window's lowest water
-  level. A box or leg corridor over 25 km² throws `RangeError`; the planner never sends one.
+- `session(params, signal, job, scope)` runs `job` in underkeel's request queue with a `Session`
+  over a time window: `box(sw, ne)` checks every point of the box with the corridor half-width
+  around it, `segment(a, b)` checks a leg as `/route-check` does, both at the window's lowest
+  water level. A box or leg corridor over 25 km² throws `RangeError`; the planner never sends
+  one. A window given to `box` or `segment` that reaches outside the session's
+  `departure..until` throws `RangeError` too (signalk-underkeel 0.15.0); the planner's windows
+  are on grids from the departure that end within it (§4.3, 2026-12-09). `scope` is one object
+  per plan (`counting`, `src/plan/aborted.ts`): a raster block a session of the plan read before
+  is charged a query's fixed work, one none of its sessions read the work of painting it,
+  whether or not underkeel kept it from an earlier plan (decision, 2026-12-09). A session's
+  queries read every depth block where they reach it, however large, so their verdicts and
+  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded. Both
+  rules are signalk-underkeel 0.15.0's: 0.14.0 and earlier ignore `scope`, charge a block kept
+  from any earlier plan a query's fixed work, and read a large block's stand-ins while it loads,
+  so there a plan's work can depend on the plans before it.
 - `work()` counts underkeel's work units and `pause()` yields, rejecting once the request is
   aborted.
 - `routeCheck(body, signal)` is the `/route-check` service itself, so the proof's statuses are
@@ -800,6 +811,19 @@ windows, at the lowest water in each.
    answers with that limit in `gate.reason`, and one the planning API fails answers with its
    error; timing that does not finish answers with its reason alone, never a route, as waiting
    en route does (R3b). The reply said "close every way" with no `gate` before.
+8. Decided (2026-12-09): step 3 asks the slots that end within the horizon, `departure` to
+   `latestDeparture` plus the trip and one slot, and no further: signalk-underkeel 0.15.0 throws
+   `RangeError` for a window past a session's `until`, and the last of the slots rounded up ran
+   past it unless the horizon was a whole number of slots, so every request that reached step 3
+   with it failed (`miami-meloy-channel-tide`, and in `npm test` the gate's and waiting en
+   route's tests once the synthetic oracle refuses such windows as underkeel does). The timing
+   reads no slot past `latestDeparture` and the trip. The arrival windows of R3d and the windows
+   of the check at the boat's own timing are to the minute on the grid from the departure, not
+   from the clock's minutes: a window floored to the clock's minute began before a departure
+   not on a whole minute, which underkeel refuses, and a request's windows, verdicts and work
+   depended on the second it was made at, the water the same (`miami-meloy-channel-tide`, its
+   tide modelled from the departure, did 3 818 747 or 3 818 755 work units by the second of its
+   departure; `own-timing.test.ts` plans from a departure 12.345 s past the minute).
 
 The work of step 3 draws on what the search left of `maxWork`.
 
@@ -1453,8 +1477,13 @@ plan's thousands of squares and legs across a thread boundary.
   (its plan §6). A session in the thread reads the water level as it stood when its turn came,
   where on the server's thread a forecast fetched mid-session reaches the rest of it ("Frozen
   at admission"). A chart block compressed to over 256 kB that is not loaded reads as no
-  coverage on the server's thread until it has loaded, and the request thread reads it where
-  a query reaches it, when the read succeeds ("Blocks read on the spot").
+  coverage in a route check on the server's thread until it has loaded, and the request thread
+  reads it where a query reaches it, when the read succeeds ("Blocks read on the spot"). From
+  signalk-underkeel 0.15.0 a session's queries read it on the spot on either thread
+  (underkeel's decision of 2026-12-09, "A session's queries read their depth blocks on the
+  spot"), so the search's verdicts and work are the chart's whichever blocks were loaded before
+  the plan. With 0.14.0 and earlier, a session on the server's thread reads such a block's
+  stand-ins until it loads, so its verdicts and work there can depend on earlier plans (§2.1).
 - **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
   the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
   answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.
