@@ -48,8 +48,8 @@ All notable changes to signalk-route-planner are documented here.
   trip is asked for.
 - Waiting en route on a trip whose wait schedule passes its size limit is refused with "the wait
   schedule reached its size limit", where it held the server for seconds and hundreds of megabytes.
-  Building the schedule no longer holds the server's thread, and a plan stopped meanwhile stops
-  building it.
+  The schedule is built a leg at a time with a turn of the event loop between legs, and a plan
+  stopped meanwhile stops building it at the next turn.
 - The work rate in `GET /status` counts only plans that ran while no other plan did: a plan that
   waited behind another in signalk-underkeel's queue made the machine look slower.
 - One rule chooses between two ways a plan has in hand: a way that passes stands before a fallback,
@@ -83,7 +83,7 @@ All notable changes to signalk-route-planner are documented here.
   no way is dropped and the route stands, and the passes that draw a route tighter leave work for
   the second look and the shorter route. A look from the trip's other end, or on a route priced by
   risk or lines, is not run; one whose way meets its cut in a harbour part is dropped; a route a
-  second look changed is drawn tight across the change.
+  second look changed is drawn tight across the change as far as its work allows.
 - A tide-gate route, or one waiting on the way, whose route check signalk-underkeel fails answers
   underkeel's error. Before, the first plan's reply stood in its place with "the route check does
   not pass the route": its fallback route, or its refusal with the lowest-risk route offered again.
@@ -118,10 +118,11 @@ All notable changes to signalk-route-planner are documented here.
     metres with the order the chart listed them in;
   - for the shorter route, turns where two lines cross only where the lines give no way otherwise,
     as the plan's own way does; 0.7.0 turned at every crossing there.
-- A search for a way shorter than a route in hand no longer misses one it could find by length
-  alone. With preference lines, a way so found replaces the way along the lines only when it is
-  shorter outright, not by the slack a way kept to the lines is allowed. A search that finds no
-  shorter way says so instead of searching for a fallback.
+- A search for a way shorter than a route in hand that finds none under its weights searches
+  again by length alone, where its weights could hide a shorter way. With preference lines, a way
+  so found replaces the way along the lines only when it is shorter outright, not by the slack a
+  way kept to the lines is allowed. A search that finds no shorter way says so instead of
+  searching for a fallback.
 - The band refinement no longer returns a way that does not start at the route's start.
 - A route along the charted lines that the plan took without `preferLines` credits the FTIA's lines
   it keeps to in `attributions`.
