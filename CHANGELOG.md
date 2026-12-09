@@ -65,8 +65,9 @@ All notable changes to signalk-route-planner are documented here.
 - A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan was
   refused "also at the water the boat meets on the way": a route found at a reach and longer than it
   is checked leg by leg over the time the boat sails each leg before the search widens the reach,
-  and a long leg that fails whole, other than a berth leg, is checked, and offered, in pieces, each
-  over the time the boat sails it. Such a route holds over the range of speeds the README gives.
+  and a long leg that fails whole, other than a berth leg, is checked in pieces, each over the time
+  the boat sails it, and offered so when they pass. Such a route holds over the range of speeds the
+  README gives.
 - The searches at the boat's own timing refused a plan at higher water where the same trip at lower
   water was offered a route: they stopped after two reaches and answered the first search's refusal.
   They now widen the reach step by step until a route passes, a search finds none, the reach covers
@@ -82,8 +83,7 @@ All notable changes to signalk-route-planner are documented here.
 - A second look at a route's ends no longer refuses the plan: a look that runs out of work or finds
   no way is dropped and the route stands, and the passes that draw a route tighter leave work for
   the second look and the shorter route. A look from the trip's other end, or on a route priced by
-  risk or lines, is not run; one whose way meets its cut in a harbour part is dropped; a route a
-  second look changed is drawn tight across the change as far as its work allows.
+  risk or lines, is not run; one whose way meets its cut in a harbour part is dropped.
 - A tide-gate route, or one waiting on the way, whose route check signalk-underkeel fails answers
   underkeel's error. Before, the first plan's reply stood in its place with "the route check does
   not pass the route": its fallback route, or its refusal with the lowest-risk route offered again.
@@ -95,10 +95,11 @@ All notable changes to signalk-route-planner are documented here.
 - A search stuck at an end with the way along the charted lines in hand runs the harbour stage,
   where 0.7.0 took the lines' way without it: the harbour stage's way stands when it passes and the
   one rule (Changed, above) prefers it.
-- With `fallback: true` (the panel's lowest-risk route), a harbour end is reached by a way that
-  passes before any way across a shoal is tried. A harbour part that takes over legs of a fallback
-  part is marked as a fallback too, so the plan offers the fallback route asked for instead of
-  refusing it for a failing leg.
+- With `fallback: true` (the panel's lowest-risk route), the harbour stage tries each of its
+  handovers to a harbour end without the fallback before any with it, so ways that pass are tried
+  before any across a shoal. A harbour part that takes over legs of a fallback part is marked as
+  a fallback too, so the plan offers the fallback route asked for instead of refusing it for a
+  failing leg.
 - A request's `boatRoutes: false` reaches the plan: with `preferLines`, the route keeps to every
   line laid out for the draft, as documented. 0.7.0 validated the field and dropped it, so it kept
   to the boating routes wherever the region had them.
@@ -118,11 +119,11 @@ All notable changes to signalk-route-planner are documented here.
     metres with the order the chart listed them in;
   - for the shorter route, turns where two lines cross only where the lines give no way otherwise,
     as the plan's own way does; 0.7.0 turned at every crossing there.
-- A search for a way shorter than a route in hand that finds none under its weights searches
-  again by length alone, where its weights could hide a shorter way. With preference lines, a way
-  so found replaces the way along the lines only when it is shorter outright, not by the slack a
-  way kept to the lines is allowed. A search that finds no shorter way says so instead of
-  searching for a fallback.
+- A search for a way shorter than a route in hand that finds none because the bound turned its
+  arrivals away searches again by length alone, where its weights could hide a shorter way. With
+  preference lines, a way so found replaces the way along the lines only when it is shorter
+  outright, not by the slack a way kept to the lines is allowed. A search that finds no shorter way
+  says so instead of searching for a fallback.
 - The band refinement no longer returns a way that does not start at the route's start.
 - A route along the charted lines that the plan took without `preferLines` credits the FTIA's lines
   it keeps to in `attributions`.
