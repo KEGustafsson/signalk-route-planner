@@ -422,16 +422,20 @@ export function timedApi(
     unavailable: () => api.unavailable(),
     coverage: () => api.coverage(),
     defaults: () => api.defaults(),
-    session: (params, signal, job) =>
-      api.session(params, signal, (s) =>
-        job(
-          timedSession(
-            s,
-            { ...t, whole: { start: params.departure, end: params.until } },
-            met,
-            reuse
-          )
-        )
+    session: (params, signal, job, scope) =>
+      api.session(
+        params,
+        signal,
+        (s) =>
+          job(
+            timedSession(
+              s,
+              { ...t, whole: { start: params.departure, end: params.until } },
+              met,
+              reuse
+            )
+          ),
+        scope
       ),
     routeCheck: (body, signal) => api.routeCheck(body, signal)
   };

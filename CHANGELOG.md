@@ -41,6 +41,13 @@ All notable changes to signalk-route-planner are documented here.
   minutes, so its work no longer depends on the second the request was made at
   (`miami-meloy-channel-tide`, its tide modelled from the departure: 3 818 747 or 3 818 755
   work units by that second, now 3 818 747).
+- A plan's work no longer depends on what plans ran before it in the process: each plan gives its
+  sessions one scope of its own, and signalk-underkeel charges a raster block a session of the
+  scope read before at a query's fixed work and any other at its painting, whether or not it kept
+  the block from an earlier plan. The same request near the work limit could be planned or
+  refused by what ran before it (`miami-beach-marina`: 5 374 877 units alone, 5 332 911 after
+  another Miami plan; now 5 374 877 either way). Needs the signalk-underkeel release that takes
+  the scope; an earlier one ignores it.
 - A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
   was refused "also at the water the boat meets on the way": a route found longer than the
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,

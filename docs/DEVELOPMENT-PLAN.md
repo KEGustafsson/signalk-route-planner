@@ -85,10 +85,16 @@ the planner relies on:
   adds `airMargin`, the room it keeps above the air height under a bridge or an overhead
   cable, and the vessel's `airHeight` while it knows one; with `airMargin` and no `airHeight` it
   checks no bridge or cable for a session that gives no air height.
-- `session(params, signal, job)` runs `job` in underkeel's request queue with a `Session` over a
-  time window: `box(sw, ne)` checks every point of the box with the corridor half-width around
-  it, `segment(a, b)` checks a leg as `/route-check` does, both at the window's lowest water
-  level. A box or leg corridor over 25 km² throws `RangeError`; the planner never sends one.
+- `session(params, signal, job, scope)` runs `job` in underkeel's request queue with a `Session`
+  over a time window: `box(sw, ne)` checks every point of the box with the corridor half-width
+  around it, `segment(a, b)` checks a leg as `/route-check` does, both at the window's lowest
+  water level. A box or leg corridor over 25 km² throws `RangeError`; the planner never sends
+  one. A window given to `box` or `segment` that reaches outside the session's
+  `departure..until` throws `RangeError` too (signalk-underkeel 0.15.0); the planner's windows
+  are on grids from the departure that end within it (§4.3, 2026-12-09). `scope` is one object
+  per plan (`counting`, `src/plan/aborted.ts`): a raster block a session of the plan read before
+  is charged a query's fixed work, one none of its sessions read the work of painting it,
+  whether or not underkeel kept it from an earlier plan (decision, 2026-12-09).
 - `work()` counts underkeel's work units and `pause()` yields, rejecting once the request is
   aborted.
 - `routeCheck(body, signal)` is the `/route-check` service itself, so the proof's statuses are
