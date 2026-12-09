@@ -1304,10 +1304,12 @@ verify, `unverifiedSquares`: how many one-unit squares it was; a 422 is only eve
 §4). Reply 503 with `errors` when the plan was stopped (the plugin stopped or restarted, the
 client gone), when the planning API is missing or not ready, when the provider answers a session
 or route check 422 (no draft configured), with `Retry-After` when the trip needs a build past
-`MAX_BUILDS` (§4.2), and with `preparing: true` and `Retry-After` while underkeel builds the
-trip's planning box (§4.2). Reply 413 when the trip's region is too large for underkeel to build
-on the machine. Any other failure of the provider's (a 400, a 500, a 503) is answered with its
-own status and its error in `errors`.
+`MAX_BUILDS` (§4.2), with `Retry-After` when underkeel's request thread loses the plan or
+aborts it there (§6, "The search off the server's thread"), and with `preparing: true` and
+`Retry-After` while underkeel builds the trip's planning box (§4.2). Reply 413 when the trip's region is too large for
+underkeel to build on the machine. Any other failure of the provider's (a 400, a 500, a 503) is
+answered with its own status and its error in `errors`. A plan that throws, in underkeel's request
+thread or on the server's, is answered 500 with `internal error` and its error in the server log.
 
 `POST /plugins/signalk-route-planner/v1/prepare` takes a `/plan` body and starts what a plan of
 it would wait for first, the index of the trip's region held, read back or built (§4.2), without
@@ -1488,8 +1490,9 @@ plan's thousands of squares and legs across a thread boundary.
   the plan. With 0.14.0 and earlier, a session on the server's thread reads such a block's
   stand-ins until it loads, so its verdicts and work there can depend on earlier plans (§2.1).
 - **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
-  the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
-  answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.
+  the planner run from `src/`) runs the plan on the server's thread as before. The thread losing
+  the plan or aborting it there answers 503 with `Retry-After`; an error thrown by the plan is
+  thrown again here.
 - **Measured** on an x86 container, not a Pi 4, on a synthetic archipelago index: the plan of
   360 084 work units took 379–382 ms on the server's thread and 409–453 ms in the request
   thread. A 2 ms timer on the server's thread was at worst 29–31 ms late during the first and
