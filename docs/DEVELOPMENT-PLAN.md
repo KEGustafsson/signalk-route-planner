@@ -1252,7 +1252,8 @@ Reply 200:
 Reply 415 for a body not sent as `application/json` (decided 2026-12-07: a web page can send
 any other type across sites with no CORS preflight), 400 for one that is not JSON or not a plan.
 Reply 422 when no route exists, with `reason` and, when the search met water the check cannot
-verify, `unverifiedSquares`: how many one-unit squares it was. Reply 503 when the planning API
+verify, `unverifiedSquares`: how many one-unit squares it was. A reply's `work` is the whole
+request's (`WorkTally`, §4). Reply 503 when the planning API
 is missing or the index is not ready, and with `preparing: true` and `Retry-After` while
 underkeel builds the trip's planning box (§4.2). Reply 413 when the trip's region is too large
 for underkeel to build on the machine.
