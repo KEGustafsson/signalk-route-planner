@@ -1,4 +1,5 @@
 import type { PlanningApiV1, Reply } from "../oracle/contract";
+import { isRefusal, notPlanned, refused } from "../oracle/replies";
 import type { PassRule } from "../search/passes";
 import { timeDeparture } from "./gate";
 import { retimed } from "./now";
@@ -78,7 +79,7 @@ async function toTime(
   );
   c.known.push(...metBy(again));
   const used = first.work + again.work;
-  if (again.reply.status !== 200 && again.reply.status !== 422) {
+  if (again.reply.status !== 200 && !isRefusal(again.reply)) {
     return again.reply;
   }
   if (!again.found) {
@@ -124,7 +125,7 @@ export async function gated(
     leavingNow(c, { used: total, note: (r) => note(r, total) }, reason);
   if (!timed.ok) {
     if (timed.stopped === true) {
-      return unfinished(first, timed.reason, used);
+      return unfinished(first, timed.reason, used, timed.status);
     }
     if (input.waitEnRoute !== true) {
       return leaveNow(timed.reason, used);
@@ -160,10 +161,14 @@ export async function gated(
 
 /**
  * Timing that did not finish, for its work limit or the planning API's error: answered with its
- * reason alone, never a route, whether it timed one departure or waits on the way.
+ * reason alone, never a route, whether it timed one departure or waits on the way. The work
+ * limit refuses the trip; the planning API's error (`status`) answers it not planned, as an
+ * error in the search does (`notPlanned`), never as a refusal.
  */
-function unfinished(first: Planned, reason: string, work: number): Reply {
-  return { status: 422, body: { ...first.base, reason, gate: { reason }, work } };
+function unfinished(first: Planned, reason: string, work: number, status?: number): Reply {
+  return status === undefined
+    ? refused({ ...first.base, reason, gate: { reason }, work })
+    : notPlanned(status, [reason], work);
 }
 
 /**
@@ -197,7 +202,7 @@ async function leavingNow(
     c.known
   );
   const work = w.used + p.work;
-  if (p.reply.status !== 200 && p.reply.status !== 422) {
+  if (p.reply.status !== 200 && !isRefusal(p.reply)) {
     return p.reply;
   }
   if (reasonOf(p.reply) === WORK_LIMIT) {
@@ -247,7 +252,7 @@ async function enRoute(
   const s = await scheduleWithWaits(api, g, candidate.parts, { rule: first.rule, signal, budget });
   const used = w.used + s.work;
   if (!s.ok && s.stopped === true) {
-    return unfinished(first, s.reason, used);
+    return unfinished(first, s.reason, used, s.status);
   }
   if (!s.ok) {
     return w.leaveNow(s.reason, used);

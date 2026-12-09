@@ -629,7 +629,7 @@ describe("/plan with prepare", () => {
     expect(r.body).toMatchObject({ status: "ok" });
   });
 
-  test("stopped while the trip's index is prepared: 422 with why, not the provider's 503", async () => {
+  test("stopped while the trip's index is prepared: 503 with why, not the provider's error", async () => {
     const inner = syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] });
     const stop = new AbortController();
     const asked: AbortSignal[] = [];
@@ -646,10 +646,10 @@ describe("/plan with prepare", () => {
     const api = apiFor({ now: () => NOW }, () => stop.signal, new Preparer(5));
     const r = await api.plan({ from: at(0, 0), to: at(5000, 0) }, new AbortController().signal);
     expect(asked.length).toBeGreaterThan(0);
-    expect(r).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+    expect(r).toEqual({ status: 503, body: { errors: ["plugin stopped"] } });
   });
 
-  test("stopped while prepared, then an error thrown: 422 with why, not the error", async () => {
+  test("stopped while prepared, then an error thrown: 503 with why, not the error", async () => {
     const p = preparing(syntheticApi({ obstacles: [{ x: 2500, y: 0, r: 600 }] }));
     const stop = new AbortController();
     const defaults = p.api.defaults.bind(p.api);
@@ -668,7 +668,7 @@ describe("/plan with prepare", () => {
     await flush();
     stop.abort(new Error("plugin stopped"));
     p.settle();
-    expect(await asked).toEqual({ status: 422, body: { reason: "plugin stopped" } });
+    expect(await asked).toEqual({ status: 503, body: { errors: ["plugin stopped"] } });
   });
 
   test("start and destination at one point build nothing: plan() answers 400", async () => {
@@ -963,7 +963,7 @@ describe("/plan in a part of the search region", () => {
     expect(JSON.stringify(r.body)).not.toMatch(/srv\/charts|EACCES/);
   });
 
-  test("stopped while a wider region is built after a route: 422 with why, not that route", async () => {
+  test("stopped while a wider region is built after a route: 503 with why, not that route", async () => {
     const p = regional({ obstacles: [{ x: 10_000, y: 0, r: 600 }] });
     const from = at(0, 0);
     const to = at(20_000, 0);
@@ -987,8 +987,8 @@ describe("/plan in a part of the search region", () => {
     // work of the narrower plan.
     const r = await api.plan(trip, client.signal);
     expect(client.signal.aborted).toBe(true);
-    expect(r.status).toBe(422);
-    expect(r.body).toEqual({ reason: "client disconnected", work: expect.any(Number) });
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ errors: ["client disconnected"], work: expect.any(Number) });
     expect((r.body as { work: number }).work).toBeGreaterThan(0);
   });
 

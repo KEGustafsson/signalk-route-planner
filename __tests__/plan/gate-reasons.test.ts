@@ -1,3 +1,4 @@
+import type { PlanningApiV1 } from "../../src/oracle/contract";
 import { nowStages } from "../../src/plan/now";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
@@ -160,6 +161,72 @@ describe("the plan leaving now, cut short or failed, answers that alone", () => 
       });
     const r = await plan(syntheticApi(chart), { ...input, fallback: true }, NEVER, NOW, opts);
     expect(r).toEqual({ status: 503, body: { errors: ["gone"] } });
+  });
+});
+
+describe("the provider's own 422 is no refusal of the trip (decided 2026-12-09)", () => {
+  beforeEach(() => staged.mockReset());
+  // signalk-underkeel answers a session 422 when no draft is configured: the planner did not
+  // get to look at the trip, so the plan answers 503 with the error, which the panel shows as
+  // "Not planned", never as "No route" with the lowest-risk route offered.
+  const DRAFTLESS = "vessel draft not configured";
+  const draftless = (): PlanningApiV1 => ({
+    ...syntheticApi(chart),
+    session: () => Promise.resolve({ ok: false as const, status: 422, error: DRAFTLESS })
+  });
+  const { latestDeparture: _, ...leavingNow } = input;
+  const route: Staged = {
+    ok: true,
+    parts: [{ kind: "route", coordinates: [at(0, 0), at(5000, 0)], fallback: NO_WAY }],
+    direct: { ...direct, flags: [] },
+    work: 400,
+    squares: 1
+  };
+
+  test("in the search", async () => {
+    staged.mockResolvedValueOnce({
+      found: { ok: false, status: 422, error: DRAFTLESS },
+      holds: "trip",
+      met: newMet()
+    });
+    const r = await plan(draftless(), leavingNow, NEVER, NOW, opts);
+    expect(r).toEqual({ status: 503, body: { errors: [DRAFTLESS] } });
+  });
+
+  test("in the route check", async () => {
+    staged.mockResolvedValueOnce({
+      found: { ...route, parts: [{ ...route.parts[0]!, fallback: undefined }] },
+      holds: "trip",
+      met: newMet()
+    });
+    const api: PlanningApiV1 = {
+      ...syntheticApi(chart),
+      routeCheck: () => Promise.resolve({ status: 422, body: { errors: [DRAFTLESS] } })
+    };
+    const r = await plan(api, leavingNow, NEVER, NOW, opts);
+    expect(r).toEqual({ status: 503, body: { errors: [DRAFTLESS] } });
+  });
+
+  test("in the tide gate's timing", async () => {
+    staged.mockResolvedValueOnce({ found: route, holds: "now", met: newMet() });
+    const r = await plan(draftless(), { ...input, fallback: true }, NEVER, NOW, opts);
+    expect(r).toEqual({ status: 503, body: { errors: [DRAFTLESS], work: route.work } });
+  });
+
+  test("in the wait on the way", async () => {
+    const timed = jest
+      .spyOn(gateModule, "timeDeparture")
+      .mockResolvedValueOnce({ ok: false, reason: "no departure", work: 10 });
+    staged.mockResolvedValueOnce({ found: route, holds: "now", met: newMet() });
+    const r = await plan(
+      draftless(),
+      { ...input, fallback: true, waitEnRoute: true },
+      NEVER,
+      NOW,
+      opts
+    );
+    timed.mockRestore();
+    expect(r).toEqual({ status: 503, body: { errors: [DRAFTLESS], work: route.work + 10 } });
   });
 });
 

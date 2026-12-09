@@ -146,11 +146,11 @@ fairway there. A request with `narrows: false` turns this off.
 Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users. `POST` bodies are
 JSON sent as `application/json`; any other type is answered 415.
 
-| Route           | Answer                                                                                        |
-| --------------- | --------------------------------------------------------------------------------------------- |
-| `GET /status`   | `{ state: "ready", provider, work, defaults }` or `{ state: "off", reason }`                  |
-| `POST /plan`    | 200 with the planned `route`, its `length`, `status` and the route check; 422 with a `reason` |
-| `POST /prepare` | 200 or 202 with `state`: the chart index of the trip's region, asked for ahead of its plan    |
+| Route           | Answer                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /status`   | `{ state: "ready", provider, work, defaults }` or `{ state: "off", reason }`                                                                                      |
+| `POST /plan`    | 200 with the planned `route`, its `length`, `status` and the route check; 422 with a `reason` when the trip is refused; 503 with `errors` when it was not planned |
+| `POST /prepare` | 200 or 202 with `state`: the chart index of the trip's region, asked for ahead of its plan                                                                        |
 
 A `/plan` body carries `from` and `to` as `[lon, lat]`, and optionally `departure` (ISO 8601),
 `speed` (m/s), `xteLimit` (m), `probability` and `draft` (m); unset options take

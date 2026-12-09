@@ -300,6 +300,6 @@ describe("a plan stopped answers the work of its sessions that ended", () => {
   test.each(Object.entries(PATHS))("on %s", async (_name, row) => {
     const work = await row.whole();
     expect(work).toBeGreaterThan(0);
-    expect(await row.stopped()).toEqual({ status: 422, body: { reason: STOPPED, work } });
+    expect(await row.stopped()).toEqual({ status: 503, body: { errors: [STOPPED], work } });
   });
 });

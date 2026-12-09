@@ -13,8 +13,8 @@ const realPasses = gated.passesAsPlanned;
 
 /**
  * A plan its signal aborts (`stop()`, the client gone) answers stopped, whatever it came to
- * (`plan.ts`, decided 2026-12-08): 422 with the abort's reason, never a route nor a provider's
- * answer to an aborted session. The provider here goes on answering as if nothing were aborted.
+ * (`plan.ts`, decided 2026-12-08): 503 with the abort's reason in `errors`, never a refusal, a
+ * route nor a provider's answer to an aborted session (decided 2026-12-09). The provider here goes on answering as if nothing were aborted.
  */
 
 const NOW = Date.parse("2026-11-18T07:00:00Z");
@@ -22,6 +22,7 @@ const HOUR = 3_600_000;
 
 interface Body {
   reason?: string;
+  errors?: string[];
   route?: { coordinates: LonLat[] };
   gate?: { reason?: string };
 }
@@ -61,13 +62,20 @@ async function stopped(
   return {
     status: r.status,
     reason: body.reason,
+    errors: body.errors,
     route: body.route,
     aborted: stop.signal.aborted,
     ...(gate !== undefined && { gate })
   };
 }
 
-const STOPPED = { status: 422, reason: "plugin stopped", route: undefined, aborted: true };
+const STOPPED = {
+  status: 503,
+  reason: undefined,
+  errors: ["plugin stopped"],
+  route: undefined,
+  aborted: true
+};
 const TRIP = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3 };
 
 describe("a plan its signal aborts", () => {
@@ -163,7 +171,7 @@ describe("a plan its signal aborts", () => {
     for (const how of ["throws", "answers"] as const) {
       const stop = new AbortController();
       const r = await plan(failing(stop, how), TRIP, stop.signal, NOW, DEFAULT_PLAN);
-      expect(r).toEqual({ status: 422, body: { reason: "plugin stopped", work } });
+      expect(r).toEqual({ status: 503, body: { errors: ["plugin stopped"], work } });
     }
   });
 
@@ -194,8 +202,8 @@ describe("a plan its signal aborts", () => {
       const stop = new AbortController();
       const r = await off(thread(answer, stop), stop.signal);
       expect(r).toEqual({
-        status: 422,
-        body: { reason: "plugin stopped", ...(answer === "route" && { work }) }
+        status: 503,
+        body: { errors: ["plugin stopped"], ...(answer === "route" && { work }) }
       });
     }
   });

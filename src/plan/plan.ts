@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, SessionParams, Status, Verdict } from "../oracle/contract";
+import { isRefusal, notPlanned, refused } from "../oracle/replies";
 import { berthable, crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
@@ -163,7 +164,7 @@ async function planAt(
   const { found, holds, met } = await nowStages(st, input, window, reuse);
   if ("error" in found) {
     return {
-      reply: { status: found.status, body: { errors: [found.error] } },
+      reply: notPlanned(found.status, [found.error]),
       base: {},
       rule,
       work: 0,
@@ -186,7 +187,7 @@ async function planAt(
       ...(r.unverified > 0 && { unverifiedSquares: r.unverified }),
       work: found.work
     };
-    return { reply: { status: 422, body }, base, rule, work: found.work, opts: own, met };
+    return { reply: refused(body), base, rule, work: found.work, opts: own, met };
   }
   const reply = await proved(api, input, signal, { base, rule, found, opts: own });
   return { reply, base, rule, found, work: found.work, opts: own, params, met };
@@ -204,17 +205,14 @@ async function proved(
   if (!("legs" in proof)) {
     return proof;
   }
-  const refused = refusal(proof, found.parts, rule) ?? overBudget(proof.legs, input.riskBudget);
-  if (refused) {
-    return {
-      status: 422,
-      body: {
-        ...base,
-        reason: refused,
-        check: { ...proof.first, legs: proof.legs, parts: proof.parts },
-        work: found.work
-      }
-    };
+  const why = refusal(proof, found.parts, rule) ?? overBudget(proof.legs, input.riskBudget);
+  if (why) {
+    return refused({
+      ...base,
+      reason: why,
+      check: { ...proof.first, legs: proof.legs, parts: proof.parts },
+      work: found.work
+    });
   }
   const body = offered(base, found.parts, proof, found);
   // A route along the fairway stage's lines may keep to the FTIA's though the request did not
@@ -306,7 +304,7 @@ async function alternatives(
   for (const [name, riskWeight] of weights) {
     const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
     work += p.work;
-    if (p.reply.status !== 200 && p.reply.status !== 422) {
+    if (p.reply.status !== 200 && !isRefusal(p.reply)) {
       return p.reply;
     }
     tried.push({ name, reply: p.reply });

@@ -3,6 +3,7 @@ import type { PlanOptions } from "./options";
 import { DEFAULT_PLAN, limitsFor } from "./options";
 import type { Bbox, PlanningApiV1, PrepareResult, Reply, Survey } from "../oracle/contract";
 import { canPeek, canPrepare, canSurvey } from "../oracle/contract";
+import { notPlanned } from "../oracle/replies";
 import { inCorridor, onPrepared } from "./prepared";
 import { boxOf, corridorsFor, mosaic, SURVEY_CELL, surveyRegion, surveyTiles } from "./corridor";
 import { holds, searchRegion, snugRegion, tripRegion } from "./regions";
@@ -496,7 +497,7 @@ export class Preparer {
         continue;
       }
       if (!r.ok) {
-        return { status: r.status, body: { errors: [r.error] } };
+        return notPlanned(r.status, [r.error]);
       }
       return onPrepared(api, r.value, r.corridor);
     }

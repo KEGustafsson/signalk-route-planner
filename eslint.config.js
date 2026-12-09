@@ -127,5 +127,25 @@ module.exports = [
       complexity: ["warn", 15]
     }
   },
+  // ── What kind of answer a reply is ──────────────────────────────────────
+  // 422 means only "the planner looked and refused the trip": the panel shows
+  // it as "No route" and offers the lowest-risk route. A stopped, unavailable
+  // or not-ready plan answers 503. Replies are built and read through
+  // src/oracle/replies.ts (`refused`, `notPlanned`, `isRefusal`), the one file
+  // that writes the status.
+  {
+    files: ["src/**/*.ts"],
+    ignores: ["src/oracle/replies.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Literal[value=422]",
+          message:
+            "Build a refusal with refused() and test one with isRefusal() (src/oracle/replies.ts); anything but the planner's refusal of the trip answers notPlanned()."
+        }
+      ]
+    }
+  },
   ...layerBoundaries
 ];

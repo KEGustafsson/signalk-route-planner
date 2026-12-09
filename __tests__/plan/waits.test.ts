@@ -47,6 +47,7 @@ function twoBars(narrow = false): Chart {
 interface Body {
   status: string;
   reason?: string;
+  errors?: string[];
   fallback?: string;
   departure?: string;
   route?: { coordinates: LonLat[] };
@@ -195,9 +196,10 @@ describe("waiting en route", () => {
       signal: stop.signal
     });
     expect(stop.signal.aborted).toBe(true);
-    expect(r.status).toBe(422);
+    // Not planned, never a refusal (decided 2026-12-09).
+    expect(r.status).toBe(503);
     expect(body.route).toBeUndefined();
-    expect(body.reason).toBe("the plan was stopped");
+    expect(body.errors).toEqual(["the plan was stopped"]);
     // Nothing more is asked of the planning API once the plan is aborted.
     expect(after).toBe(0);
   });
@@ -253,9 +255,9 @@ describe("waiting en route", () => {
             most
           )
       );
-      expect({ ...got, body: got.body.reason, r: got.r.status, pauses }).toEqual({
-        r: 422,
-        body: "the plan was stopped",
+      expect({ ...got, body: got.body.errors, r: got.r.status, pauses }).toEqual({
+        r: 503,
+        body: ["the plan was stopped"],
         after: 0,
         aborted: true,
         pauses: 2
@@ -267,9 +269,9 @@ describe("waiting en route", () => {
         stop.abort(new Error("the plan was stopped"));
         return Promise.resolve(undefined);
       });
-      expect({ r: got.r.status, reason: got.body.reason, after: got.after }).toEqual({
-        r: 422,
-        reason: "the plan was stopped",
+      expect({ r: got.r.status, errors: got.body.errors, after: got.after }).toEqual({
+        r: 503,
+        errors: ["the plan was stopped"],
         after: 0
       });
     });
@@ -302,14 +304,14 @@ describe("waiting en route", () => {
       api: aborting,
       signal: stop.signal
     });
-    expect({ status: r.status, reason: body.reason, route: body.route }).toEqual({
-      status: 422,
-      reason: "plugin stopped",
+    expect({ status: r.status, errors: body.errors, route: body.route }).toEqual({
+      status: 503,
+      errors: ["plugin stopped"],
       route: undefined
     });
   });
 
-  test("timing that stops on the planning API's error answers with the reason, never a route", async () => {
+  test("timing that stops on the planning API's error answers it not planned, never a route nor a refusal", async () => {
     // The wait's own session fails: the second over the timing's horizon, after the gate's.
     const horizonEnd = NOW + 24 * HOUR + (6000 / 1.5) * 1000;
     const failing = (a: PlanningApiV1): PlanningApiV1 => {
@@ -334,9 +336,11 @@ describe("waiting en route", () => {
       fallback: true,
       api: failing
     });
-    expect(r.status).toBe(422);
+    // The provider's error, not a refusal of the trip the panel would show as "No route" and
+    // offer the lowest-risk route for (decided 2026-12-09).
+    expect(r.status).toBe(503);
     expect(body.route).toBeUndefined();
-    expect(body.reason).toBe("the index is rebuilding");
+    expect(body.errors).toEqual(["the index is rebuilding"]);
   });
 
   test("a wait may end on the boundary a leg ahead opens at, or just past it", () => {
