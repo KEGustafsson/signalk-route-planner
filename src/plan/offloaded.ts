@@ -43,7 +43,7 @@ export default function planHosted(host: Host, a: OffloadedPlan): Promise<Reply>
         api,
         {
           coverage: api.coverage(),
-          session: (params, s, job) => api.session(params, s, job),
+          session: (params, s, job, scope) => api.session(params, s, job, scope),
           routeCheck: (body, s) => api.routeCheck(body, s),
           release: () => undefined
         },

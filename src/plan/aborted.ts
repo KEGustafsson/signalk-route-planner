@@ -1,4 +1,5 @@
 import type { PlanningApiV1, Reply } from "../oracle/contract";
+import { notPlanned } from "../oracle/replies";
 import { aroundSessions } from "./prepared";
 
 /** Why an aborted plan stopped: the abort's own message, as an aborted session answers it. */
@@ -31,18 +32,27 @@ export class WorkTally {
 }
 
 /**
- * `api` with each session's work added to `tally` when its job ends, however it ends. A route
- * check is not a session and adds nothing; a session the provider refuses ran no job and did no
- * work. Over a prepared index it is still that index (`aroundSessions`).
+ * `api` with each session's work added to `tally` when its job ends, however it ends, and each
+ * session given one scope of this plan's own (`PlanningApiV1.session`): a raster block one of its
+ * sessions read is charged a query's fixed work when another reads it, never less for a block an
+ * earlier plan in the process read (decision, 2026-12-09). A route check is not a session and
+ * adds nothing; a session the provider refuses ran no job and did no work. Over a prepared index
+ * it is still that index (`aroundSessions`).
  */
-export const counting = (api: PlanningApiV1, tally: WorkTally): PlanningApiV1 =>
-  aroundSessions(api, (job) => async (s) => {
-    try {
-      return await job(s);
-    } finally {
-      tally.add(s.work());
-    }
-  });
+export function counting(api: PlanningApiV1, tally: WorkTally): PlanningApiV1 {
+  const scope = {};
+  return aroundSessions(
+    api,
+    (job) => async (s) => {
+      try {
+        return await job(s);
+      } finally {
+        tally.add(s.work());
+      }
+    },
+    scope
+  );
+}
 
 /** The `work` a reply states, if it states one. */
 export const workOf = (r: Reply): unknown => (r.body as { work?: unknown } | null)?.work;
@@ -61,18 +71,16 @@ export function statingWork(r: Reply, tally: WorkTally): Reply {
 
 /**
  * The reply of a plan whose signal was aborted (`stop()`, the client gone), whatever it came to:
- * 422 with the abort's reason and the work of the request's searches that ended (`tally`),
- * absent when none did; never a route nor a provider's answer to an aborted session (AGENTS.md
- * lifecycle rule; invariant 5; decided 2026-12-08). One exception: a plan in the provider's
- * thread that the provider answers 503 for the aborted request brings back no reply, so its
- * searches' work is not known here and is not counted.
+ * not planned (`notPlanned`), 503 with the abort's reason in `errors` and the work of the
+ * request's searches that ended (`tally`), absent when none did; never a route nor a provider's
+ * answer to an aborted session (AGENTS.md lifecycle rule; invariant 5; decided 2026-12-08).
+ * Never a refusal (decided 2026-12-09): the planner stopped, it did not refuse the trip, and the
+ * panel shows a 422 as "No route" and offers the lowest-risk route in its place. One exception
+ * to the work: a plan in the provider's thread that the provider answers 503 for the aborted
+ * request brings back no reply, so its searches' work is not known here and is not counted.
  */
 export function stoppedReply(signal: AbortSignal, tally: WorkTally): Reply {
-  const { work } = tally;
-  return {
-    status: 422,
-    body: { reason: abortedBy(signal.reason), ...(work > 0 && { work }) }
-  };
+  return notPlanned(503, [abortedBy(signal.reason)], tally.work);
 }
 
 /**

@@ -4,10 +4,33 @@ All notable changes to signalk-route-planner are documented here.
 
 ## [0.8.0] - 2026-12-09
 
+### Compatibility
+
+- Install 0.8.0 together with signalk-underkeel 0.15.0. signalk-underkeel 0.15.0 refuses a
+  planning window outside its session, which planner 0.7.0 could ask for: with planner 0.7.0, a
+  plan that may wait for the tide (`latestDeparture`) fails with "window must lie within the
+  session's departure..until". Planner 0.8.0 asks no such window.
+- With signalk-underkeel 0.14.0 or earlier, 0.8.0 plans as before, but a plan's work can depend
+  on the plans that ran before it, so the same request near the work limit can be planned once
+  and refused at the limit another time.
+
 ### Changed
 
-- A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422
-  with the reason and the work done, never a route; the plugin stopping answered 503.
+- A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503
+  with why it stopped in `errors` and the work done, never a route nor a refusal; the panel
+  shows "Not planned". 0.7.0 answered the plugin stopping 503 too, with the provider's error
+  in place of why the plan stopped; the 422 a stopped plan answered between the two releases
+  was never released.
+- A plan signalk-underkeel fails is no longer shown as a refusal. underkeel's own 422 (no draft
+  configured) answers 503 with its error, which the panel shows as "Not planned", where it
+  showed "No route: no route found" and offered the lowest-risk route. A 422 now always means
+  the planner looked at the trip and refused it. underkeel's other failures keep their status.
+- A plan's work no longer depends on the second the request was made at: its time windows are
+  whole minutes from its departure, not from the clock's minutes. With signalk-underkeel 0.15.0
+  it no longer depends on the plans that ran before it in the server either: each plan is
+  charged for the chart blocks it reads itself, whether or not underkeel kept or loaded them for
+  an earlier plan. A request near the work limit is planned or refused the same way each time it
+  is asked.
 - A reply's `work` is the whole request's work: a trip planned again in a wider region states
   both plans' work, and the shorter route (`shorter: true`) runs on the work the plan left and
   is counted in it. Before, `work` stated the last plan's alone, and the shorter route ran on a
@@ -57,6 +80,10 @@ All notable changes to signalk-route-planner are documented here.
   of the work for the second look and the shorter route. A look from the trip's other end, one
   cut in a harbour part, and one on a route priced by risk or lines are not run; harbour and
   narrows parts are priced alike; a spliced route is drawn tight across the splice.
+- A tide-gate route, or one waiting on the way, whose route check signalk-underkeel fails
+  answers underkeel's error. Before, the first plan's reply stood in its place with "the route
+  check does not pass the route": its fallback route, or its refusal with the lowest-risk route
+  offered again.
 - A route found near the work limit is no longer refused at the limit for comparing it with the
   way along the lines: the comparison draws only on the work the route left short of the
   reserve, and without enough the route stands.

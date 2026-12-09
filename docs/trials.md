@@ -156,6 +156,18 @@ MLLW) and up to 12 h to wait. The gate finds the route's last leg touches a 0 m 
 which no state of the water level clears, and refuses naming that leg: the gate does not trade a
 wait for a leg the tide cannot open.
 
+A case's work is the same in a run of every case as alone (2026-12-09). The Miami cases share
+one index, and signalk-underkeel keeps the raster blocks a plan painted for the plans after it:
+a kept block cost less work, so `miami-fisher-island-basin` did 611 742 work units after
+`miami-fisher-island-alternatives` and 653 708 alone, `miami-bayside` 20 920 552 and
+20 962 518, `miami-beach-marina` 5 332 911 and 5 374 877. Each plan now gives its sessions a
+scope of its own, which underkeel charges the blocks to, and every case does its alone figure
+in the full run. `miami-meloy-channel-tide`, whose tide is modelled from its departure, did
+3 818 941, 3 818 949 or 3 818 957 from one run to the next: its arrival windows were on the
+clock's minutes, so its work went with the second of the minute it departed at (3 818 747 or
+3 818 755 once the gate no longer asked a slot past its session's end, plan §4.3 step 8). On
+minutes from the departure it does 3 818 747 at any second.
+
 `turku-guest-harbours-b-lines` plans Turku to Nauvo with `preferLines` on the WFS cell with the
 FTIA's navigation lines (474 of them in the area): in the same run as the table above
 (2026-11-22), 20.0 nm in 51 legs, keeping to the lines, against 19.9 nm in 31 legs without them

@@ -27,13 +27,23 @@ export interface GateInput {
 }
 
 /**
+ * Why a timing stopped short: its reason, and with the planning API's error, that error's
+ * status (`status`), which the plan answers as not planned, never as a refusal (`gated.ts`).
+ */
+export interface Short {
+  reason: string;
+  work: number;
+  status?: number;
+}
+
+/**
  * The departure, or why there is none, with the planning API work the timing did. `stopped`:
- * the timing did not finish (its work limit, or the planning API's error), so it found no
- * departure without having looked at them all.
+ * the timing did not finish (its work limit, or the planning API's error, `status`), so it found
+ * no departure without having looked at them all.
  */
 export type Timed =
   | { ok: true; departure: number; gated: number[]; work: number }
-  | { ok: false; reason: string; work: number; stopped?: true };
+  | ({ ok: false; stopped?: true } & Short);
 
 export interface Leg {
   a: LonLat;
@@ -99,8 +109,11 @@ export async function passWindows(
   legs: readonly Leg[],
   horizon: Window,
   ctx: { rule: PassRule; signal: AbortSignal; budget: number }
-): Promise<{ gated: Map<number, boolean[]>; work: number } | { reason: string; work: number }> {
-  const slots = Math.ceil((horizon.end - horizon.start) / SLOT_MS);
+): Promise<{ gated: Map<number, boolean[]>; work: number } | Short> {
+  // The slots that end within the horizon: a session throws a RangeError for a window past its
+  // `until` (signalk-underkeel 0.15.0). The timing reads none past `latest` and the trip, and
+  // the horizon ends a slot after those.
+  const slots = Math.floor((horizon.end - horizon.start) / SLOT_MS);
   const gated = new Map<number, boolean[]>();
   let work = 0;
   // One session per corridor: its cross-track limit.
@@ -152,7 +165,7 @@ export async function passWindows(
     });
     work += spent;
     if (!r.ok) {
-      return { reason: r.error, work };
+      return { reason: r.error, work, status: r.status };
     }
     if (r.value !== undefined) {
       return { reason: r.value, work };
@@ -177,7 +190,7 @@ export async function timeDeparture(
   const horizon: Window = { start: g.departure, end: g.latest + trip + SLOT_MS };
   const windows = await passWindows(api, g, legs, horizon, ctx);
   if ("reason" in windows) {
-    return { ok: false, reason: windows.reason, work: windows.work, stopped: true };
+    return { ok: false, ...windows, stopped: true };
   }
   const { gated: open, work } = windows;
   const gated = [...open.keys()];

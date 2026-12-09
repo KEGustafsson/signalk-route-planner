@@ -3,6 +3,7 @@ import { haversine, wrapLon } from "../foundation/geo";
 import type { PlanningApiV1, Window } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
 import type { GateInput, Leg } from "./gate";
+import type { Short } from "./gate";
 import { legsOf, passWindows, SLOT_MS, WORK } from "./gate";
 import { isBerth } from "./proof";
 import type { Part } from "./stages";
@@ -43,8 +44,8 @@ export type { Wait } from "./wait-table";
 
 export type Scheduled =
   | { ok: true; departure: number; waits: Wait[]; parts: Part[]; gated: number[]; work: number }
-  /** `stopped`: the timing did not finish (its work limit, or the planning API's error). */
-  | { ok: false; reason: string; work: number; stopped?: true };
+  /** `stopped`: the timing did not finish (its work limit, or the planning API's error, `status`). */
+  | ({ ok: false; stopped?: true } & Short);
 
 /**
  * The event loop's next turn: the schedule's table is built a leg at a time between them. Once
@@ -125,7 +126,7 @@ async function waitingPlaces(
   legs: readonly Leg[],
   horizon: Window,
   ctx: { rule: PassRule; signal: AbortSignal; budget: number }
-): Promise<{ places: Place[]; work: number } | { reason: string; work: number }> {
+): Promise<{ places: Place[]; work: number } | Short> {
   let spent = 0;
   const params = {
     departure: horizon.start,
@@ -145,7 +146,7 @@ async function waitingPlaces(
     }
   });
   if (!r.ok) {
-    return { reason: r.error, work: spent };
+    return { reason: r.error, work: spent, status: r.status };
   }
   return typeof r.value === "string"
     ? { reason: r.value, work: spent }
@@ -258,13 +259,13 @@ async function scheduled(
   const horizon: Window = { start: origin, end: g.latest + trip + SLOT_MS };
   const placed = await waitingPlaces(api, g, legs, horizon, ctx);
   if ("reason" in placed) {
-    return { ok: false, reason: placed.reason, work: placed.work, stopped: true };
+    return { ok: false, ...placed, stopped: true };
   }
   let work = placed.work;
   const windows = await passWindows(api, g, legs, horizon, { ...ctx, budget: ctx.budget - work });
   work += windows.work;
   if ("reason" in windows) {
-    return { ok: false, reason: windows.reason, work, stopped: true };
+    return { ok: false, ...windows, work, stopped: true };
   }
   const { gated } = windows;
   const tried = schedules(placed.places, legs, g.speed);

@@ -152,7 +152,8 @@ export interface Prepared {
   session<T>(
     params: SessionParams,
     signal: AbortSignal,
-    job: (s: Session) => Promise<T>
+    job: (s: Session) => Promise<T>,
+    scope?: object
   ): Promise<SessionResult<T>>;
   routeCheck(body: unknown, signal: AbortSignal): Promise<Reply>;
   release(): void;
@@ -244,10 +245,18 @@ export interface PlanningApiV1 {
     airHeight?: number;
     airMargin?: number;
   };
+  /**
+   * Runs `job` with a session. `scope` is an object one plan gives each of its sessions
+   * (`counting`, plan/aborted.ts): from signalk-underkeel 0.15.0 a raster block a session of the
+   * scope read before is charged a query's fixed work, one no session of it read its painting's,
+   * whether or not the provider kept the block from another plan. A plan's work is then the same
+   * whatever plans ran before it in the process. An earlier provider ignores it.
+   */
   session<T>(
     params: SessionParams,
     signal: AbortSignal,
-    job: (s: Session) => Promise<T>
+    job: (s: Session) => Promise<T>,
+    scope?: object
   ): Promise<SessionResult<T>>;
   routeCheck(body: unknown, signal: AbortSignal): Promise<Reply>;
   /**

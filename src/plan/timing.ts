@@ -47,6 +47,16 @@ export interface Timing {
 const MINUTE = 60_000;
 
 /**
+ * `t` to the minute on the grid from `origin`, down (`Math.floor`) or up (`Math.ceil`). The
+ * windows of a plan are on the minute grid from its departure, as the gate's slots are on the
+ * 15-minute grid from it (`gate.ts`): one the clock's minutes ruled reached before a departure
+ * not on a whole minute, which signalk-underkeel 0.15.0 refuses, and gave a request other
+ * windows, verdicts and work for the second it was made at, the water the same.
+ */
+const toMinute = (t: number, origin: number, round: (x: number) => number): number =>
+  origin + round((t - origin) / MINUTE) * MINUTE;
+
+/**
  * The fastest and the slowest a boat at `speed` may sail with `slack`: `speed` × (1 + `slack`)
  * and `speed` / (1 + `slack`), so a leg takes from 1 / (1 + `slack`) to (1 + `slack`) times its
  * time at `speed`. The range is not symmetric in speed: 0.2 allows 20 % faster, 16.7 % slower.
@@ -89,8 +99,8 @@ export function arrivalWindow(t: Timing, sw: LonLat, ne: LonLat, margin: number)
     return t.whole;
   }
   const w = {
-    start: Math.max(t.whole.start, Math.floor(start / MINUTE) * MINUTE),
-    end: Math.min(t.whole.end, Math.ceil(end / MINUTE) * MINUTE)
+    start: Math.max(t.whole.start, toMinute(start, t.departure, Math.floor)),
+    end: Math.min(t.whole.end, toMinute(end, t.departure, Math.ceil))
   };
   // Clamped to the session's window, a box the boat reaches only after it ends (a short trip at
   // a low speed) gave a reversed window, which signalk-underkeel refuses (2026-12-07): the
@@ -326,8 +336,8 @@ export async function passesAtOwnTiming(
   const ms = (metres: number): number => (metres / c.speed) * 1000;
   const { cuts, later } = cutsOf(legs, ms);
   const window = (from: number, to: number): Window => ({
-    start: Math.floor((c.departure + from / scale) / MINUTE) * MINUTE,
-    end: Math.ceil((c.departure + to * scale) / MINUTE) * MINUTE
+    start: toMinute(c.departure + from / scale, c.departure, Math.floor),
+    end: toMinute(c.departure + to * scale, c.departure, Math.ceil)
   });
   let work = 0;
   for (const xte of new Set(legs.map((l) => l.xteLimit))) {
@@ -412,16 +422,20 @@ export function timedApi(
     unavailable: () => api.unavailable(),
     coverage: () => api.coverage(),
     defaults: () => api.defaults(),
-    session: (params, signal, job) =>
-      api.session(params, signal, (s) =>
-        job(
-          timedSession(
-            s,
-            { ...t, whole: { start: params.departure, end: params.until } },
-            met,
-            reuse
-          )
-        )
+    session: (params, signal, job, scope) =>
+      api.session(
+        params,
+        signal,
+        (s) =>
+          job(
+            timedSession(
+              s,
+              { ...t, whole: { start: params.departure, end: params.until } },
+              met,
+              reuse
+            )
+          ),
+        scope
       ),
     routeCheck: (body, signal) => api.routeCheck(body, signal)
   };

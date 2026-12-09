@@ -21,8 +21,9 @@ commands.
 ## Requirements
 
 - Signal K server 2 with Freeboard-SK and its Plotter Extensions support.
-- signalk-underkeel 0.7.0 or later, installed, enabled and with its chart index built. The
-  planner uses its charts, water level and vessel; it builds no chart index of its own.
+- signalk-underkeel 0.7.0 or later, installed, enabled and with its chart index built; 0.15.0
+  is the version released with this one. The planner uses its charts, water level and vessel;
+  it builds no chart index of its own.
 
 Without signalk-underkeel the plugin status reads "Waiting: signalk-underkeel 0.7.0 or later is
 not running" and `/plan` answers 503 with that reason.
@@ -56,6 +57,12 @@ there until the block has loaded, and the request thread reads the block when it
 earlier signalk-underkeel, or with its **Run route work in a thread of its own** cleared, the
 search runs on the server's thread as before, as it does when underkeel's thread cannot take
 the plan.
+
+With signalk-underkeel 0.15.0 or later a plan's work, and so whether a plan near its work limit
+is offered or refused at the limit, does not depend on the plans that ran before it: each plan is
+charged for the chart blocks it reads itself. With an earlier one it can. signalk-underkeel
+0.15.0 refuses a planning window outside a session: planner 0.7.0 asked such windows, so its
+plans that may wait for the tide fail with signalk-underkeel 0.15.0. This planner asks none.
 
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
@@ -146,11 +153,11 @@ fairway there. A request with `narrows: false` turns this off.
 Base `/plugins/signalk-route-planner/v1`, open to logged-in readonly users. `POST` bodies are
 JSON sent as `application/json`; any other type is answered 415.
 
-| Route           | Answer                                                                                        |
-| --------------- | --------------------------------------------------------------------------------------------- |
-| `GET /status`   | `{ state: "ready", provider, work, defaults }` or `{ state: "off", reason }`                  |
-| `POST /plan`    | 200 with the planned `route`, its `length`, `status` and the route check; 422 with a `reason` |
-| `POST /prepare` | 200 or 202 with `state`: the chart index of the trip's region, asked for ahead of its plan    |
+| Route           | Answer                                                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /status`   | `{ state: "ready", provider, work, defaults }` or `{ state: "off", reason }`                                                                                      |
+| `POST /plan`    | 200 with the planned `route`, its `length`, `status` and the route check; 422 with a `reason` when the trip is refused; 503 with `errors` when it was not planned |
+| `POST /prepare` | 200 or 202 with `state`: the chart index of the trip's region, asked for ahead of its plan                                                                        |
 
 A `/plan` body carries `from` and `to` as `[lon, lat]`, and optionally `departure` (ISO 8601),
 `speed` (m/s), `xteLimit` (m), `probability` and `draft` (m); unset options take
@@ -166,8 +173,11 @@ builds its whole region, with a corridor's work budget either way.
 A reply's `work` is the work of the whole request: a trip planned again in a wider region counts
 both plans, and the shorter route (`shorter: true`, below) counts in it.
 
-A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 422 with
-the `reason` and the `work` done, never a route.
+A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with
+why it stopped in `errors` and the `work` done, never a route; the panel shows it as "Not
+planned". A plan signalk-underkeel fails answers underkeel's status with its error in `errors`,
+and underkeel's 422 (no draft configured) as 503: a 422 is only ever the planner's refusal of the
+trip.
 
 `defaults` gives the settings a plan takes unless the request sets them: `speed` (m/s),
 `xteLimit` (m) and `probability` from the route check, and the boat's `draft` (m) while

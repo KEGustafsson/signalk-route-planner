@@ -18,7 +18,9 @@ import { at, syntheticApi } from "../helpers/synthetic-oracle";
  */
 
 const NEVER = new AbortController().signal;
-const NOW = Date.parse("2026-11-18T07:00:00Z");
+// Not on a whole minute, as a request's departure is: a window floored to the clock's minute began
+// before it, which signalk-underkeel 0.15.0 and the synthetic oracle refuse.
+const NOW = Date.parse("2026-11-18T07:00:00Z") + 12_345;
 
 interface Body {
   reason?: string;
