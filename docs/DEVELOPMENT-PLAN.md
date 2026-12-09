@@ -94,7 +94,9 @@ the planner relies on:
   are on grids from the departure that end within it (§4.3, 2026-12-09). `scope` is one object
   per plan (`counting`, `src/plan/aborted.ts`): a raster block a session of the plan read before
   is charged a query's fixed work, one none of its sessions read the work of painting it,
-  whether or not underkeel kept it from an earlier plan (decision, 2026-12-09).
+  whether or not underkeel kept it from an earlier plan (decision, 2026-12-09). A session's
+  queries read every depth block where they reach it, however large, so their verdicts and
+  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded.
 - `work()` counts underkeel's work units and `pause()` yields, rejecting once the request is
   aborted.
 - `routeCheck(body, signal)` is the `/route-check` service itself, so the proof's statuses are
@@ -1472,8 +1474,11 @@ plan's thousands of squares and legs across a thread boundary.
   (its plan §6). A session in the thread reads the water level as it stood when its turn came,
   where on the server's thread a forecast fetched mid-session reaches the rest of it ("Frozen
   at admission"). A chart block compressed to over 256 kB that is not loaded reads as no
-  coverage on the server's thread until it has loaded, and the request thread reads it where
-  a query reaches it, when the read succeeds ("Blocks read on the spot").
+  coverage in a route check on the server's thread until it has loaded, and the request thread
+  reads it where a query reaches it, when the read succeeds ("Blocks read on the spot"). A
+  session's queries read it on the spot on either thread (underkeel's decision of 2026-12-09,
+  "A session's queries read their depth blocks on the spot"), so the search's verdicts and work
+  are the chart's whichever blocks were loaded before the plan.
 - **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
   the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
   answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.
