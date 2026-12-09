@@ -175,7 +175,9 @@ both plans, and the shorter route (`shorter: true`, below) counts in it.
 
 A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with
 why it stopped in `errors` and the `work` done, never a route; the panel shows it as "Not
-planned". A plan signalk-underkeel fails answers underkeel's status with its error in `errors`,
+planned". `work` is left out when no work was counted. A plan handed to signalk-underkeel's
+request thread that the provider answers 503 without a reply after the stop counts none of the
+thread's work, which is not known, so its `work` can be smaller than the work done or missing. A plan signalk-underkeel fails answers underkeel's status with its error in `errors`,
 and underkeel's 422 (no draft configured) as 503: a 422 is only ever the planner's refusal of the
 trip.
 
@@ -246,8 +248,9 @@ With `latestDeparture` (ISO 8601, at most 24 h after the departure), a route tha
 some states of the tide is offered leaving at the earliest departure up to then at which the
 route check passes every leg as the boat reaches it (`departure`, `gate`). The panel offers it as
 "wait for the tide, at most". When the gate finds no departure for its route, the route leaving
-now is offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit or a
-planning API error answers that reason, in `gate.reason` too, with no route. With `waitEnRoute`
+now is offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit is
+refused (422) with the reason in `reason` and `gate.reason`; timing cut short by a planning API
+error answers the provider's status with its message in `errors`. Neither gives a route. With `waitEnRoute`
 as well, when no single departure passes, the
 boat may wait on the way, in water with room to swing at anchor, as long in all as it may wait to
 leave (`gate.waits`): for two bars too far apart to cross in one high water. It waits at a charted
