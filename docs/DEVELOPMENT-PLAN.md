@@ -92,11 +92,12 @@ the planner relies on:
   one. A window given to `box` or `segment` that reaches outside the session's
   `departure..until` throws `RangeError` too (signalk-underkeel 0.15.0); the planner's windows
   are on grids from the departure that end within it (§4.3, 2026-12-09). `scope` is one object
-  per plan (`counting`, `src/plan/aborted.ts`): a raster block a session of the plan read before
-  is charged a query's fixed work, one none of its sessions read the work of painting it,
-  whether or not underkeel kept it from an earlier plan (decision, 2026-12-09). A session's
+  per plan (`counting`, `src/plan/aborted.ts`): a raster block a session of the plan read before,
+  scored the same way, is charged a query's fixed work, and any other read the work of painting
+  it, whether or not underkeel kept it from an earlier plan (decision, 2026-12-09). A session's
   queries read every depth block where they reach it, however large, so their verdicts and
-  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded. Both
+  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded,
+  except where a depth block's read failed: underkeel reads its stand-ins there. Both
   rules are signalk-underkeel 0.15.0's: 0.14.0 and earlier ignore `scope`, charge a block kept
   from any earlier plan a query's fixed work, and read a large block's stand-ins while it loads,
   so there a plan's work can depend on the plans before it.

@@ -59,10 +59,11 @@ search runs on the server's thread as before, as it does when underkeel's thread
 the plan.
 
 With signalk-underkeel 0.15.0 or later a plan's work, and so whether a plan near its work limit
-is offered or refused at the limit, does not depend on the plans that ran before it
-(`docs/DEVELOPMENT-PLAN.md` §2.1); with an earlier one it can. signalk-underkeel 0.15.0 refuses a
-planning window that is reversed or reaches outside its session. This planner asks none; planner
-0.7.0 did, so upgrade it together with signalk-underkeel 0.15.0.
+is offered or refused at the limit, does not depend on the plans that ran before it, except
+where a depth block's read failed (`docs/DEVELOPMENT-PLAN.md` §2.1); with an earlier one it can.
+signalk-underkeel 0.15.0 refuses a planning window that is reversed or reaches outside its
+session. This planner asks none; planner 0.7.0 did, so upgrade it together with
+signalk-underkeel 0.15.0.
 
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds

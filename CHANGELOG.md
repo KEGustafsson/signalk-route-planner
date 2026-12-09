@@ -32,7 +32,8 @@ All notable changes to signalk-route-planner are documented here.
   departure fell on.
 - With signalk-underkeel 0.15.0 a plan's work no longer depends on the plans that ran before it in
   the server: each plan is charged for each chart block it reads as if no earlier plan had kept or
-  loaded the block (plan §2.1).
+  loaded the block (plan §2.1). The exception is a depth block whose read failed: signalk-underkeel
+  reads its stand-ins there.
 - Where a reply states `work`, it is the whole request's: a trip planned again in a wider region,
   or after its planning box was released, states both plans' work, and the shorter route
   (`shorter: true`) runs on the work the plan left and is counted in it. The exception is a plan
