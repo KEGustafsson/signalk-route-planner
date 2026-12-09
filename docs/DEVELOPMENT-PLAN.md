@@ -777,6 +777,19 @@ windows, at the lowest water in each.
    answers with that limit in `gate.reason`, and one the planning API fails answers with its
    error; timing that does not finish answers with its reason alone, never a route, as waiting
    en route does (R3b). The reply said "close every way" with no `gate` before.
+8. Decided (2026-12-09): step 3 asks the slots that end within the horizon, `departure` to
+   `latestDeparture` plus the trip and one slot, and no further: signalk-underkeel 0.15.0 throws
+   `RangeError` for a window past a session's `until`, and the last of the slots rounded up ran
+   past it unless the horizon was a whole number of slots, so every request that reached step 3
+   with it failed (`miami-meloy-channel-tide`, and in `npm test` the gate's and waiting en
+   route's tests once the synthetic oracle refuses such windows as underkeel does). The timing
+   reads no slot past `latestDeparture` and the trip. The arrival windows of R3d and the windows
+   of the check at the boat's own timing are to the minute on the grid from the departure, not
+   from the clock's minutes: a window floored to the clock's minute began before a departure
+   not on a whole minute, which underkeel refuses, and a request's windows, verdicts and work
+   depended on the second it was made at, the water the same (`miami-meloy-channel-tide`, its
+   tide modelled from the departure, did 3 818 747 or 3 818 755 work units by the second of its
+   departure; `own-timing.test.ts` plans from a departure 12.345 s past the minute).
 
 The work of step 3 draws on what the search left of `maxWork`.
 
