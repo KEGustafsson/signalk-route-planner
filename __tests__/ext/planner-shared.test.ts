@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import P = require("../../public/planner-shared.js");
+import { stoppedReply, WorkTally } from "../../src/plan/aborted";
 
 /** What the panel computes from a host route and a /plan reply. */
 
@@ -554,6 +555,27 @@ describe("panel model", () => {
         expect(p.fields).toEqual({});
       }
       expect(P.routeParams(defaults, { risk: "normal" }).errors).toEqual([]);
+    }
+  });
+
+  test('a stopped plan reads as not planned: no "No route", no lowest-risk route offered', () => {
+    // The planner's own stopped reply, as the plugin answers it (decided 2026-12-09).
+    for (const why of ["plugin stopped", "plugin restarted", "client disconnected"]) {
+      const stop = new AbortController();
+      stop.abort(new Error(why));
+      const tally = new WorkTally();
+      tally.add(1_234);
+      const r = stoppedReply(stop.signal, tally);
+      const shown = P.summary(r.status, r.body);
+      expect({ why, shown }).toEqual({
+        why,
+        shown: { kind: "unverified", text: `Not planned: ${why}` }
+      });
+      expect(shown.text).not.toMatch(/No route/);
+      expect({ why, offered: P.offersFallback(r.status, { from: [0, 0] }) }).toEqual({
+        why,
+        offered: false
+      });
     }
   });
 

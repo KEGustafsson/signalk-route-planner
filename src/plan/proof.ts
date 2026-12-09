@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, Status } from "../oracle/contract";
+import { passedOn } from "../oracle/replies";
 import type { Part } from "./stages";
 
 /**
@@ -97,7 +98,7 @@ export async function prove(
     at += part.wait ?? 0;
     const r = await api.routeCheck(checkBody(input, part, at), signal);
     if (r.status !== 200) {
-      return r;
+      return passedOn(r);
     }
     const { legs: own, ...rest } = r.body as { legs: Omit<CheckedLeg, "part">[] };
     first ??= rest;
