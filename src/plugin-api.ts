@@ -4,6 +4,7 @@ import type { ApiProvider } from "./api/routes";
 import { publicReason } from "./foundation/public-text";
 import type { Bbox, PlanningApiV1, Reply } from "./oracle/contract";
 import { planningApi } from "./oracle/contract";
+import { isRefusal } from "./oracle/replies";
 import { haversine } from "./foundation/geo";
 import type { PlanOptions } from "./plan/options";
 import { DEFAULT_PLAN, limitsFor, requestOptions } from "./plan/options";
@@ -114,10 +115,11 @@ export function boxReleased(reply: Reply): boolean {
 
 /** A plan's reply in a few words, for the plugin's debug log. */
 function outcome(reply: Reply): string {
-  const body = reply.body as { length?: unknown; reason?: unknown } | null;
+  const body = reply.body as { length?: unknown; reason?: unknown; errors?: unknown } | null;
+  // A refusal says why in `reason`, a reply not planned in `errors` (`oracle/replies.ts`).
   return reply.status === 200
     ? `a route of ${String(body?.length)} m`
-    : `${String(reply.status)}, ${String(body?.reason)}`;
+    : `${String(reply.status)}, ${String(body?.reason ?? body?.errors)}`;
 }
 
 const within = (o: Bbox, i: Bbox): boolean =>
@@ -153,7 +155,7 @@ export function beatable(
     fallback?: unknown;
     check?: unknown;
   } | null;
-  if (reply.status === 422) {
+  if (isRefusal(reply)) {
     // No way through: the way may lie past the region. Any other refusal holds there too.
     return typeof body?.reason === "string" && body.reason.includes(NO_ROUTE_CONNECTS);
   }
