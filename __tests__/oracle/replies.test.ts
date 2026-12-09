@@ -1,6 +1,13 @@
 import fc from "fast-check";
 import P = require("../../public/planner-shared.js");
-import { isRefusal, notPlanned, passedOn, refused } from "../../src/oracle/replies";
+import {
+  failureOr,
+  isFailure,
+  isRefusal,
+  notPlanned,
+  passedOn,
+  refused
+} from "../../src/oracle/replies";
 
 /**
  * What kind of answer a reply is (decided 2026-12-09): 422 is the planner's refusal of the trip
@@ -52,6 +59,23 @@ describe("a reply's kind", () => {
         const r = { status: s, body: { errors: ["x"] }, headers: { a: "b" } };
         const on = passedOn(r);
         return !isRefusal(on) && (s === 422 ? on.status === 503 : on === r);
+      })
+    );
+  });
+
+  test("a later step's failure is answered as it is, its refusal lets the earlier answer stand", () => {
+    const earlier = { status: 200, body: { route: {}, work: 1 } };
+    fc.assert(
+      fc.property(fc.integer({ min: 200, max: 599 }), fc.nat(), (s, work) => {
+        const later = { status: s, body: { errors: ["x"] } };
+        const r = failureOr(later, work, () => earlier);
+        const failed = s !== 200 && s !== 422;
+        return (
+          isFailure(later) === failed &&
+          (failed
+            ? r.status === s && (r.body as { work?: number }).work === (work > 0 ? work : undefined)
+            : r === earlier)
+        );
       })
     );
   });

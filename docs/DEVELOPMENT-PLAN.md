@@ -158,7 +158,17 @@ and 422 alike, "Not planned" with `errors`, and a 413 or a 503 with `preparing` 
 client may do), with one exception: a provider's 422 (signalk-underkeel answers a session or
 route check without a draft so) answers 503 with its error, in the search, the route check, the
 tide gate's timing and the wait on the way alike, where before it was passed on as a refusal
-with no reason, or, in the gate, made one with the provider's error as its reason. The work is the request's own count (`WorkTally`), made by the plugin's `plan()` and
+with no reason, or, in the gate, made one with the provider's error as its reason. A step whose
+answer would replace an earlier one tells a refusal from a failure (`failureOr`, 2026-12-09,
+CodeRabbit on #53): the gate's timed route, or the one waiting on the way, refused at its
+departure leaves the first plan's reply standing with why, but one its route check failed is
+answered with the provider's error and the work done. Before, the first plan's reply stood with
+"the route check does not pass the route": its fallback route offered (proved at the requested
+departure, so its legs were verified, but the provider's error was hidden behind a false
+reason), or its refusal, with the lowest-risk route offered again. A first plan the provider
+failed is answered as it is, never timed. An optional pass that only adds to a proved answer
+(the shorter route beside it, a second look, the rival way) drops what it would add when the
+provider fails it, and the answer stands as proved. The work is the request's own count (`WorkTally`), made by the plugin's `plan()` and
 handed down. It is counted where the work is done: `plan()` runs on its planning API with each
 session's work added as the session's job ends (`counting`), before any proof of what it found,
 whichever stage, tighter reach, gate, wait, shorter route, alternative or widened region asked

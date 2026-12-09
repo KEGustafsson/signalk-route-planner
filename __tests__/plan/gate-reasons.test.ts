@@ -1,4 +1,6 @@
-import type { PlanningApiV1 } from "../../src/oracle/contract";
+import type { PlanningApiV1, Reply } from "../../src/oracle/contract";
+import P = require("../../public/planner-shared.js");
+import * as waitsModule from "../../src/plan/waits";
 import { nowStages } from "../../src/plan/now";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
@@ -227,6 +229,129 @@ describe("the provider's own 422 is no refusal of the trip (decided 2026-12-09)"
     );
     timed.mockRestore();
     expect(r).toEqual({ status: 503, body: { errors: [DRAFTLESS], work: route.work + 10 } });
+  });
+});
+
+describe("the gate's route failing its final check by the provider's error (decided 2026-12-09)", () => {
+  beforeEach(() => staged.mockReset());
+  // The bar opens two hours on: the gate times the route to then, or the wait schedule does.
+  const opening: Chart = {
+    obstacles: [],
+    tidal: [{ x: 2500, y: 0, r: 200, needs: 1 }],
+    tide: (t) => (t >= NOW + 2 * HOUR ? 2 : 0)
+  };
+  const marked: Staged = {
+    ok: true,
+    parts: [{ kind: "route", coordinates: [at(0, 0), at(5000, 0)], fallback: NO_WAY }],
+    direct: { ...direct, flags: [] },
+    work: 400,
+    squares: 1
+  };
+  /** The provider: its route checks as the chart has them, but the `failAt`th answers `fail`. */
+  const checking = (fail?: Reply, failAt = 2) => {
+    const api = syntheticApi(opening);
+    let checks = 0;
+    return {
+      ...api,
+      routeCheck: (body: unknown, signal: AbortSignal) =>
+        ++checks === failAt && fail ? Promise.resolve(fail) : api.routeCheck(body, signal)
+    } satisfies PlanningApiV1;
+  };
+  /** The first plan: the fallback's route offered, or a refusal and then the fallback's search. */
+  const first = (kind: "route" | "refusal") => {
+    if (kind === "route") {
+      staged.mockResolvedValueOnce({ found: marked, holds: "now", met: newMet() });
+    } else {
+      staged
+        .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: newMet() })
+        .mockResolvedValueOnce({ found: marked, holds: "now", met: newMet() });
+    }
+    return { ...input, fallback: kind === "route" };
+  };
+  /** The wait on the way, its schedule as given: the gate finds no single departure. */
+  const waiting = () => {
+    const timed = jest
+      .spyOn(gateModule, "timeDeparture")
+      .mockResolvedValueOnce({ ok: false, reason: "no departure", work: 10 });
+    const scheduled = jest.spyOn(waitsModule, "scheduleWithWaits").mockResolvedValueOnce({
+      ok: true,
+      departure: NOW + 2 * HOUR,
+      waits: [],
+      parts: marked.parts,
+      gated: [0],
+      work: 20
+    });
+    return () => {
+      timed.mockRestore();
+      scheduled.mockRestore();
+    };
+  };
+
+  test.each([
+    ["timed", "route"],
+    ["timed", "refusal"],
+    ["waiting", "route"],
+    ["waiting", "refusal"]
+  ] as const)("%s, after a first %s: reached, the timed route is offered", async (how, kind) => {
+    const restore = how === "waiting" ? waiting() : () => undefined;
+    const asked = first(kind);
+    const r = await plan(
+      checking(),
+      { ...asked, waitEnRoute: how === "waiting" },
+      NEVER,
+      NOW,
+      opts
+    );
+    restore();
+    expect({ status: r.status, departure: (r.body as { departure?: string }).departure }).toEqual({
+      status: 200,
+      departure: new Date(NOW + 2 * HOUR).toISOString()
+    });
+  });
+
+  test.each([
+    ["timed", "route", 422],
+    ["timed", "route", 503],
+    ["timed", "refusal", 422],
+    ["timed", "refusal", 503],
+    ["waiting", "route", 422],
+    ["waiting", "refusal", 503]
+  ] as const)(
+    "%s, after a first %s, the provider answering %d: its error, never the first plan's reply",
+    async (how, kind, status) => {
+      const restore = how === "waiting" ? waiting() : () => undefined;
+      const asked = first(kind);
+      const failed = { status, body: { errors: ["vessel draft not configured"] } };
+      // The first route check is the first plan's own, or the fallback's; the second, the timed
+      // route's.
+      const r = await plan(
+        checking(failed),
+        { ...asked, waitEnRoute: how === "waiting" },
+        NEVER,
+        NOW,
+        opts
+      );
+      restore();
+      const body = r.body as Body & { work?: number };
+      expect({ status: r.status, errors: body.errors, route: body.route }).toEqual({
+        status: 503,
+        errors: ["vessel draft not configured"],
+        route: undefined
+      });
+      expect(body.work).toBeGreaterThan(0);
+      expect(P.offersFallback(r.status, asked)).toBe(false);
+    }
+  );
+
+  test("a first plan the provider failed is answered as it is, never timed", async () => {
+    staged.mockResolvedValueOnce({
+      found: { ok: false, status: 503, error: "gone" },
+      holds: "trip",
+      met: newMet()
+    });
+    const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
+    expect(r).toEqual({ status: 503, body: { errors: ["gone"] } });
+    expect(staged).toHaveBeenCalledTimes(1);
   });
 });
 

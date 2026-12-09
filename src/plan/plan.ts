@@ -1,7 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, SessionParams, Status, Verdict } from "../oracle/contract";
-import { isRefusal, notPlanned, refused } from "../oracle/replies";
+import { isFailure, notPlanned, refused } from "../oracle/replies";
 import { berthable, crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
@@ -269,6 +269,11 @@ async function planOf(
   }
   const first = await planAt(api, input, signal, now, opts, [], lines);
   const latest = input.latestDeparture;
+  // A first plan the provider failed is answered as it is: the gate's answers fall back to the
+  // first plan's reply, which must be a route or a refusal (`failureOr`).
+  if (isFailure(first.reply)) {
+    return first.reply;
+  }
   if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
     return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
   }
@@ -304,7 +309,7 @@ async function alternatives(
   for (const [name, riskWeight] of weights) {
     const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
     work += p.work;
-    if (p.reply.status !== 200 && !isRefusal(p.reply)) {
+    if (isFailure(p.reply)) {
       return p.reply;
     }
     tried.push({ name, reply: p.reply });

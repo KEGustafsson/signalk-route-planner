@@ -1,5 +1,5 @@
 import type { PlanningApiV1, Reply } from "../oracle/contract";
-import { isRefusal, notPlanned, refused } from "../oracle/replies";
+import { failureOr, isFailure, notPlanned, refused } from "../oracle/replies";
 import type { PassRule } from "../search/passes";
 import { timeDeparture } from "./gate";
 import { retimed } from "./now";
@@ -79,7 +79,7 @@ async function toTime(
   );
   c.known.push(...metBy(again));
   const used = first.work + again.work;
-  if (again.reply.status !== 200 && !isRefusal(again.reply)) {
+  if (isFailure(again.reply)) {
     return again.reply;
   }
   if (!again.found) {
@@ -142,8 +142,9 @@ export async function gated(
     found
   });
   const leave = new Date(timed.departure).toISOString();
+  // Refused at that departure, the first plan stands with why; a failure is answered as it is.
   if (r.status !== 200) {
-    return note(`leaving at ${leave}, ${reasonOf(r)}`, used);
+    return failureOr(r, used, () => note(`leaving at ${leave}, ${reasonOf(r)}`, used));
   }
   const requested = new Date(input.departure).toISOString();
   const waitMinutes = Math.round((timed.departure - input.departure) / 60_000);
@@ -202,7 +203,7 @@ async function leavingNow(
     c.known
   );
   const work = w.used + p.work;
-  if (p.reply.status !== 200 && !isRefusal(p.reply)) {
+  if (isFailure(p.reply)) {
     return p.reply;
   }
   if (reasonOf(p.reply) === WORK_LIMIT) {
@@ -290,7 +291,9 @@ async function waited(
   const r = await w.proved(api, at, signal, { ...retimed(first, s.departure, w.sure), found });
   const iso = (t: number): string => new Date(t).toISOString();
   if (r.status !== 200) {
-    return w.note(`leaving at ${iso(s.departure)} with its waits, ${reasonOf(r)}`);
+    return failureOr(r, w.used, () =>
+      w.note(`leaving at ${iso(s.departure)} with its waits, ${reasonOf(r)}`)
+    );
   }
   const waits = s.waits.map((x) => ({
     at: x.at,

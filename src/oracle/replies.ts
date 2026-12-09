@@ -23,6 +23,33 @@ export function refused(body: RefusalBody): Reply {
 export const isRefusal = (r: Reply): boolean => r.status === REFUSED;
 
 /**
+ * Whether `r` is a failure the planner did not decide: neither a route (200) nor a refusal. A
+ * step that found nothing for want of a way refuses; one the provider failed, or a stop ended,
+ * did not look, and its answer is not the planner's to replace.
+ */
+export const isFailure = (r: Reply): boolean => r.status !== 200 && !isRefusal(r);
+
+/**
+ * What a step that would replace an earlier answer gives when `later` offers no route: a
+ * refusal lets the earlier answer stand as `keep` makes it (the gate's timed route failing its
+ * check, the first plan's with why); a failure (`isFailure`) is answered as it is, stating the
+ * request's `work`, never hidden behind the earlier answer, which the panel would show as a
+ * route or as "No route" with the lowest-risk route offered (decided 2026-12-09). Every such
+ * step goes through here. An optional pass that only adds to a proved answer (the shorter route
+ * beside it, a second look, the rival way) drops what it would add instead, and the answer
+ * stands as proved.
+ */
+export function failureOr(later: Reply, work: number, keep: () => Reply): Reply {
+  if (!isFailure(later)) {
+    return keep();
+  }
+  const body = later.body;
+  return typeof body === "object" && body !== null && work > 0
+    ? { ...later, body: { ...body, work } }
+    : later;
+}
+
+/**
  * A plan the planner did not finish looking at: `errors` say why, `work` the work done when
  * there was any. `status` is the provider's or the planner's own 4xx or 5xx, kept as it is (a
  * provider's 400, 413, 500 or 503 reaches REST so), with one exception: a provider's 422 (a

@@ -55,6 +55,10 @@ All notable changes to signalk-route-planner are documented here.
 - A 422 is only the planner's refusal of the trip. signalk-underkeel's own 422 (no draft
   configured) answers 503 with its error, where the panel showed "No route: no route found" and
   offered the lowest-risk route. Its other failures keep their status.
+- A tide-gate route, or one waiting on the way, whose route check the provider fails answers
+  the provider's error. Before, the first plan's reply stood in its place with "the route check
+  does not pass the route": its fallback route, or its refusal with the lowest-risk route
+  offered again.
 - A plan not over a prepared chart index lists the charted lines again in each search session,
   so its shorter route sees the lines of the index it runs on, not an older one's.
 - A plan at higher water is no longer refused where the same trip at lower water is offered a
