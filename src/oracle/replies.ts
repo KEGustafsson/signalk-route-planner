@@ -24,8 +24,10 @@ export const isRefusal = (r: Reply): boolean => r.status === REFUSED;
 
 /**
  * A plan the planner did not finish looking at: `errors` say why, `work` the work done when
- * there was any. `status` is the provider's or the planner's own 4xx or 5xx; a provider's 422 (a
- * session without a draft, in signalk-underkeel) is no refusal of the trip and answers 503.
+ * there was any. `status` is the provider's or the planner's own 4xx or 5xx, kept as it is (a
+ * provider's 400, 413, 500 or 503 reaches REST so), with one exception: a provider's 422 (a
+ * session without a draft, in signalk-underkeel) is no refusal of the trip and answers 503. The
+ * panel shows every status but 200 and 422 alike, "Not planned" with `errors`.
  */
 export function notPlanned(status: number, errors: string[], work = 0): Reply {
   return {
@@ -34,5 +36,8 @@ export function notPlanned(status: number, errors: string[], work = 0): Reply {
   };
 }
 
-/** A provider's reply passed on as a plan's (a route check's that is not 200): never a refusal. */
+/**
+ * A provider's reply passed on as a plan's (a route check's that is not 200): its status kept,
+ * a 400, 413, 500 or 503 as it came, but never a refusal: its 422 answers 503 (`notPlanned`).
+ */
 export const passedOn = (r: Reply): Reply => (isRefusal(r) ? { ...r, status: 503 } : r);
