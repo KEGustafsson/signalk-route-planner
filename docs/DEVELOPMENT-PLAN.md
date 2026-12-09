@@ -96,7 +96,10 @@ the planner relies on:
   is charged a query's fixed work, one none of its sessions read the work of painting it,
   whether or not underkeel kept it from an earlier plan (decision, 2026-12-09). A session's
   queries read every depth block where they reach it, however large, so their verdicts and
-  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded.
+  work do not depend on which blocks earlier plans or the vessel's look-ahead had loaded. Both
+  rules are signalk-underkeel 0.15.0's: 0.14.0 and earlier ignore `scope`, charge a block kept
+  from any earlier plan a query's fixed work, and read a large block's stand-ins while it loads,
+  so there a plan's work can depend on the plans before it.
 - `work()` counts underkeel's work units and `pause()` yields, rejecting once the request is
   aborted.
 - `routeCheck(body, signal)` is the `/route-check` service itself, so the proof's statuses are
