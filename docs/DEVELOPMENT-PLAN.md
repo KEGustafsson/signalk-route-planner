@@ -1300,12 +1300,14 @@ Reply 415 for a body not sent as `application/json` (decided 2026-12-07: a web p
 any other type across sites with no CORS preflight), 400 for one that is not JSON or not a plan.
 Reply 422 when no route exists, with `reason` and, when the search met water the check cannot
 verify, `unverifiedSquares`: how many one-unit squares it was; a 422 is only ever that refusal
-(§4, decided 2026-12-09). A reply's `work` is the whole request's (`WorkTally`, §4). Reply 503
-with `errors` when the plan was stopped (the plugin stopped or restarted, the client gone), when
-the planning API is missing or not ready, when the provider answers a session or route check 422
-(no draft configured), and with `preparing: true` and `Retry-After` while
-underkeel builds the trip's planning box (§4.2). Reply 413 when the trip's region is too large
-for underkeel to build on the machine. Any other failure of the provider's (a 400, a 500, a 503) is answered with its own status and its error in `errors`.
+(§4, decided 2026-12-09). Where a reply states `work`, it is the whole request's (`WorkTally`,
+§4). Reply 503 with `errors` when the plan was stopped (the plugin stopped or restarted, the
+client gone), when the planning API is missing or not ready, when the provider answers a session
+or route check 422 (no draft configured), with `Retry-After` when the trip needs a build past
+`MAX_BUILDS` (§4.2), and with `preparing: true` and `Retry-After` while underkeel builds the
+trip's planning box (§4.2). Reply 413 when the trip's region is too large for underkeel to build
+on the machine. Any other failure of the provider's (a 400, a 500, a 503) is answered with its
+own status and its error in `errors`.
 
 `POST /plugins/signalk-route-planner/v1/prepare` takes a `/plan` body and starts what a plan of
 it would wait for first, the index of the trip's region held, read back or built (§4.2), without
@@ -1360,9 +1362,10 @@ not each time they are asked. None of these changes a route, its length or its w
 routes in both modes and the field trials give the same, and each change's property test holds
 it to what it replaced. Drawing a route tight (`taut`) no longer prices a leg its verdict closes,
 nor a leg it measured before, and stops pricing narrow water at the plan's work limit; the
-reply's `work` falls by up to 2 % where it did. With all of them and each box's line base made
-once (§4.1; each graph is still built from it), on this machine (a Jetson, median of 3, other
-load present): GK Port–Stenskär 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against 6.7 s.
+reply's `work` falls where it did, by at most 2.1 % on the stored routes. With all of them and
+each box's line base made once (§4.1; each graph is still built from it), on this machine (a
+Jetson, median of 3, other load present): GK Port–Stenskär 11.3 s against 15.7 s,
+Parainen–Nauvo 4.1 s against 6.7 s.
 
 **Steering** (`src/plan/steer.ts`, `src/search/guide.ts`). Before the main search between the
 joined ends, a coarse pass searches the same region at squares no finer than `steerCell`: a

@@ -6,35 +6,37 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Compatibility
 
-- Install 0.8.0 together with signalk-underkeel 0.15.0. signalk-underkeel 0.15.0 refuses a
-  planning window outside its session, which planner 0.7.0 could ask for: with planner 0.7.0, a
-  plan that may wait for the tide (`latestDeparture`) fails with "window must lie within the
-  session's departure..until". Planner 0.8.0 asks no such window.
-- With signalk-underkeel 0.14.0 or earlier, 0.8.0 plans as before, but a plan's work can depend
-  on the plans that ran before it, so the same request near the work limit can be planned once
-  and refused at the limit another time.
+- Install 0.8.0 together with signalk-underkeel 0.15.0, which refuses a planning window that is
+  reversed or reaches outside its session. Planner 0.7.0 asked both: with signalk-underkeel
+  0.15.0, its tide timing (`latestDeparture`) can fail with "window must lie within the session's
+  departure..until", and a short trip at a low speed with "window must be finite epoch ms, end not
+  before start". Planner 0.7.0 also gives signalk-underkeel 0.15.0 no per-plan scope, so it is
+  charged each raster block's painting on every read and reaches the work limit sooner. Planner
+  0.8.0 asks neither window and gives the scope.
+- 0.8.0 also runs with signalk-underkeel 0.7.0 to 0.14.0, but there a plan's work can depend on
+  the plans that ran before it, so the same request near the work limit can be planned once and
+  refused at the limit another time.
 
 ### Changed
 
 - A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503
-  with why it stopped in `errors` and the work done, never a route nor a refusal; the panel
-  shows "Not planned". 0.7.0 answered the plugin stopping 503 too, with the provider's error
-  in place of why the plan stopped; the 422 a stopped plan answered between the two releases
-  was never released.
-- A plan signalk-underkeel fails is no longer shown as a refusal. underkeel's own 422 (no draft
-  configured) answers 503 with its error, which the panel shows as "Not planned", where it
-  showed "No route: no route found" and offered the lowest-risk route. A 422 now always means
-  the planner looked at the trip and refused it. underkeel's other failures keep their status.
-- A plan's work no longer depends on the second the request was made at: its time windows are
-  whole minutes from its departure, not from the clock's minutes. With signalk-underkeel 0.15.0
-  it no longer depends on the plans that ran before it in the server either: each plan is
-  charged for the chart blocks it reads itself, whether or not underkeel kept or loaded them for
-  an earlier plan. A request near the work limit is planned or refused the same way each time it
-  is asked.
-- A reply's `work` is the whole request's work: a trip planned again in a wider region states
-  both plans' work, and the shorter route (`shorter: true`) runs on the work the plan left and
-  is counted in it. Before, `work` stated the last plan's alone, and the shorter route ran on a
-  second full budget the reply did not count.
+  with why it stopped in `errors` and the work counted (README, REST API), never a route nor a
+  refusal; the panel shows "Not planned". 0.7.0 answered whatever the stopped plan came to, the
+  provider's error for its aborted session among them.
+- A plan signalk-underkeel fails is no longer answered as a refusal. underkeel's own 422 (no draft
+  configured) answers 503 with its error, which the panel shows as "Not planned", where it showed
+  "No route: no route found" and offered the lowest-risk route. underkeel's other failures keep
+  their status. A 422 now means only that the planner looked at the trip and refused it.
+- A plan's time windows are on whole minutes from its departure, where they were on the clock's
+  minutes: there, a plan's windows, verdicts and work went with the second of the minute its
+  departure fell on.
+- With signalk-underkeel 0.15.0 a plan's work no longer depends on the plans that ran before it in
+  the server: each plan is charged for each chart block it reads as if no earlier plan had kept or
+  loaded the block (plan §2.1).
+- Where a reply states `work`, it is the whole request's: a trip planned again in a wider region,
+  or after its planning box was released, states both plans' work, and the shorter route
+  (`shorter: true`) runs on the work the plan left and is counted in it. Before, `work` stated the
+  last plan's alone, and the shorter route ran on a second full budget the reply did not count.
 - `POST /plan` and `POST /prepare` answer 415 to a body not sent as `application/json`: a web
   page could send one as `text/plain` across sites with no CORS preflight.
 - `/plan` builds two chart indexes at most at once; a trip that needs a third is answered 503
@@ -45,100 +47,95 @@ All notable changes to signalk-route-planner are documented here.
 - Waiting en route past 3 million leave times refuses with "the wait schedule reached its size
   limit", where it held the server for seconds and hundreds of megabytes. The schedule is built
   between turns of the event loop, and a plan stopped meanwhile stops building it.
-- The work rate in `GET /status` counts only plans that ran alone: a plan that waited behind
-  another in signalk-underkeel's queue made the machine look slower.
-- One rule chooses between two ways a plan has in hand: a way that passes before a fallback,
-  then the lower price by more than 1 m. A second look's stretch that passes now replaces one
-  only a fallback found, though it is longer; the harbour stages' way is set against the way
-  along the lines by the price of its narrow water, not its length alone; the lines' way and the
-  search's, when within 2 % of each other, are both drawn and compared drawn. The test routes
-  and the field trials plan as before.
+- The work rate in `GET /status` counts only plans that ran while no other plan did: a plan that
+  waited behind another in signalk-underkeel's queue made the machine look slower.
+- One rule chooses between two ways a plan has in hand: a way that passes before a fallback, then
+  the lower price by more than 1 m, a way kept to the lines allowed its slack. A second look's
+  stretch that passes now replaces one only a fallback found, though it is longer; the harbour
+  stages' way is set against the way along the lines at the same price as the other choices
+  (`termsOf`). Without preference lines, where the way not chosen, the search's or the lines', is
+  at most 2 % longer, both are drawn and compared drawn, on the work the route left short of the
+  reserve for the optional passes; without enough, the route stands. On the stored routes and the
+  field trials the rule gave the routes and the work the three rules it replaced gave.
 
 ### Fixed
 
 - A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
-  was refused "also at the water the boat meets on the way": a route found longer than the
-  reach it was searched at is checked leg by leg over the time the boat sails each leg, before
-  the search runs again at a wider reach. A leg that fails whole is checked, and offered, in
-  pieces of one length along it, at most 500 m, each over the time the boat sails it. The
-  README now states the speeds such a route holds for as the check allows them: from 16.7 %
-  slower to 20 % faster than the boat's speed, not "give or take 20 %".
-- A plan at higher water is no longer refused where the same trip at lower water is offered a
-  route. The searches at the boat's own timing stopped after two reaches and answered "land,
-  shoals or obstacles close every way"; they now step the reach up to the length of the
-  shortest route that passes at it until a route fits, the reach is the whole verdict window's,
-  or the work is spent. A route the search's costs (narrow water, lines, risk) found first,
-  longer than a shorter one, no longer steps the reach past where the shorter one fits.
-- Allowing a wait for the tide no longer turns an offered route into a refusal. When the gate
-  finds no departure for its route, the plan leaving now is offered with `gate.waitMinutes: 0`
-  when it passes; when it runs out of work it answers the work limit, never a route. A
-  `latestDeparture` equal to the departure is planned as no wait. Timing that does not finish
-  answers with no route: the work limit refuses the trip and names the limit in `gate.reason`,
-  and a planning API error answers as any plan signalk-underkeel fails does (above).
+  was refused "also at the water the boat meets on the way": the shortest route found at a reach,
+  when longer than the reach, is checked leg by leg over the time the boat sails each leg, before
+  the search runs again at a wider reach. A leg over 500 m that fails whole, other than a berth
+  leg, is checked, and offered, in pieces of one length along it, at most 500 m, each over the
+  time the boat sails it. Such a route holds at any speed from 16.7 % slower to 20 % faster than
+  the boat's own.
+- The searches at the boat's own timing refused a plan at higher water where the same trip at
+  lower water was offered a route: they stopped after two reaches and answered the first search's
+  refusal. They now step the reach up to the length of the shortest route that passes at it until
+  a route fits or passes at its own timing, a search finds none, the reach is the whole verdict
+  window's, or the work is spent. A route the search's costs (narrow water, lines, risk) found
+  first, longer than a shorter one, no longer steps the reach past where the shorter one fits.
+- When the tide gate finds no departure for its route, the plan leaving now, the one the request
+  without a wait gets, runs on the work left and is offered with `gate.waitMinutes: 0` when it
+  passes; 0.7.0 answered the first plan's refusal or fallback route. Leaving now cut short by the
+  work limit answers the work limit, never a route. A `latestDeparture` equal to the departure is
+  planned as no wait. Timing that does not finish answers with no route: the work limit, or the
+  wait schedule's size limit, refuses the trip and names it in `gate.reason`, and a planning API
+  error answers as any plan signalk-underkeel fails does (above).
 - A second look at a route's ends no longer refuses the plan: a look that runs out of work or
   finds no way is dropped and the route stands. The passes that draw a route tighter keep 15 %
-  of the work for the second look and the shorter route. A look from the trip's other end, one
-  cut in a harbour part, and one on a route priced by risk or lines are not run; harbour and
-  narrows parts are priced alike; a spliced route is drawn tight across the splice.
+  of the work for the second look and the shorter route. A look from the trip's other end, and one
+  on a route priced by risk or lines, are not run; one whose way meets its cut in a harbour part
+  is dropped; harbour and narrows parts are priced alike; a spliced route is drawn tight across
+  the splice.
 - A tide-gate route, or one waiting on the way, whose route check signalk-underkeel fails
   answers underkeel's error. Before, the first plan's reply stood in its place with "the route
   check does not pass the route": its fallback route, or its refusal with the lowest-risk route
   offered again.
-- A route found near the work limit is no longer refused at the limit for comparing it with the
-  way along the lines: the comparison draws only on the work the route left short of the
-  reserve, and without enough the route stands.
-- A route already proved is offered when building a larger region's chart index fails, with
-  `region: { widened: false, reason }`, which the panel shows, and the reason names no server
-  path; the failure replaced the route.
-- A trip whose own chart index build fails, with no index held to plan on, is answered that
-  failure; it was answered `preparing: true`, and the panel asked again and again.
-- A harbour stage, or a search between harbour stages, that reaches the work limit refuses the
-  plan with the work limit; it was answered with a whole-trip fallback route or the way along
-  the lines.
-- A trip that starts near the charted lines and ends at a quay the search cannot join runs the
-  harbour stage: its way stands when it passes and is shorter than the way along the lines. The
-  search between the harbour stages keeps to the reach less the harbour parts, so at a
-  tide-timed reach it finds the way that fits with them, not one that fits only alone. Stuck at
-  a handover beside the way along the lines, it takes that way instead of refusing the plan.
-  With the lines' way in hand no fallback search runs.
+- A route already proved is offered when building a larger region's chart index fails other than
+  as too large, with `region: { widened: false, reason }`, which the panel shows, its file paths
+  hidden; the failure replaced the route.
+- A harbour stage that reaches the work limit refuses the plan with the work limit; with
+  `fallback: true` it was answered with a whole-trip fallback route.
+- A search stuck at an end with the way along the charted lines in hand runs the harbour stage,
+  bounded by that way, where 0.7.0 took the lines' way without it: the harbour stage's way stands
+  when it passes and the one rule (Changed, above) prefers it.
 - With `fallback: true` (the panel's lowest-risk route), a harbour end is reached by a way that
-  passes before any way across a shoal: every handover is tried before any with the fallback. A
-  fallback route's legs that a harbour part takes over are marked with it, so the plan offers
-  the fallback route asked for instead of refusing it for a failing leg.
-- A request's `boatRoutes: false` keeps to every line laid out for the draft, as documented; it
-  was validated and then dropped, so every plan kept to the boating routes.
+  passes before any way across a shoal: each handover the harbour stage tries is tried strictly
+  before any with the fallback. A harbour part that takes over legs of a fallback part is marked
+  as a fallback too, so the plan offers the fallback route asked for instead of refusing it for a
+  failing leg.
+- A request's `boatRoutes: false` reaches the plan: with `preferLines`, the route keeps to every
+  line laid out for the draft, as documented. 0.7.0 validated the field and dropped it, so it kept
+  to the boating routes wherever the region had them.
 - Waiting places and the detours to them are judged at the request's cross-track limit, not at
   signalk-underkeel's default.
 - The corridor of a long trip is found for the vessel's draft when the request gives none, as
-  the plan's sessions are, not for 2 m.
+  the plan's sessions are; 0.7.0 took 2 m.
 - A plan no longer asks the planning API about a reversed time window: a short trip at a low
-  speed asked about a box the boat reaches only after the session's window ends.
-  signalk-underkeel 0.15.0 refuses such a question.
+  speed asked about a box the boat reaches only after the session's window ends (Compatibility,
+  above).
 - The way along the charted lines:
   - closes every failing leg of a way each round, with no limit of 40 rounds, so beside a line
     that fails on many legs a line that passes is found;
-  - where the lines joined at an end's four nearest points give no way, joins the end to the
-    nearest point of each line near it too, four lines at most: the four nearest points could
-    all lie on one line and hide a line beyond it that passes. A way the nearest points give
-    stays as 0.7.0 drew it;
+  - where joining an end at the nearest points of its four nearest legs gives no way, joins it also
+    to the nearest point of each further line near it until four lines are joined: the four
+    nearest points could all lie on one line and hide a line beyond it that passes. Where the
+    nearest points give a way, the end is joined as in 0.7.0;
   - no longer joins two lines that run along one another at a point rounding chose, which
     differed by hundreds of metres with the order the chart listed them in;
   - for the shorter route, joins two lines where they cross only where the lines give no way
-    otherwise, as the plan's own way does; 0.7.0 turned at every crossing there;
-  - in a plan not over a prepared chart index, is listed again in each search session, so the
-    shorter route sees the lines of the index it runs on, not an older one's.
-- A search bounded by a route in hand no longer misses a shorter way that its cheapest arrivals
-  hid under weights or a step: it searches again by length alone. With preference lines, a way
-  so found replaces the way along the lines only when it is shorter outright, never within the
-  10 % a way kept to the lines is allowed. A bounded search that finds no shorter way says so
+    otherwise, as the plan's own way does; 0.7.0 turned at every crossing there.
+- A search bounded by a route in hand that finds no way within the bound searches again by length
+  alone: under weights or a step its cheapest arrivals could hide a shorter way. With preference
+  lines, a way so found replaces the way along the lines only when it is shorter outright, not by
+  the slack a way kept to the lines is allowed. A bounded search that finds no shorter way says so
   instead of searching for a fallback.
-- The band refinement no longer returns a route through a point its search had settled as
-  unreachable.
+- The band refinement no longer closes a point it had reset for want of a passing leg from an
+  older queue entry, which could return a way that does not start at the route's start.
 - A route along the charted lines that the plan took without `preferLines` credits the FTIA's
   lines it keeps to in `attributions`.
-- A trip within a few kilometres of the 180° meridian has its chart index region clipped there
-  instead of being refused by signalk-underkeel; a trip across the meridian is refused with that
-  reason. A trip whose search region reaches the meridian is still refused, with the planner's
+- A trip whose chart index region would reach past the 180° meridian has it clipped there instead
+  of being refused by signalk-underkeel; a trip across the meridian is refused (400) with that
+  reason. A trip whose search region crosses the meridian is still refused, with the planner's
   reason.
 - The panel aborts a plan that a later plan or a dragged waypoint took over, and its "building
   the chart index" line no longer writes over the later result; showing or hiding a route no
@@ -149,23 +146,24 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Performance
 
-- Plans take less of the server's time, with the same routes: a plan lists and cuts each
-  region's charted lines once, builds each graph of them from that and looks their legs up by a
-  grid; A\* and the pricing of a leg do less for each square; a raster block takes 128 kB
-  instead of 197 kB. GK Port–Stenskär takes 11.3 s against 15.7 s, Parainen–Nauvo 4.1 s against
-  6.7 s.
+- Plans take less of the server's time, with the same routes: a plan lists and cuts each box's
+  charted lines once per search session, or once per plan over a prepared chart index, builds
+  each graph of them from that and looks their legs up by a grid; A\* and the pricing of a leg do
+  less for each square; a raster block takes 131 kB instead of 197 kB. Measured during development
+  on a Jetson (median of 3, other load present; plan §6), GK Port–Stenskär took 11.3 s where it
+  took 15.7 s without these changes, Parainen–Nauvo 4.1 s where it took 6.7 s.
 - The shorter route is not looked for beside a route that lies so near the straight line between
   its ends that no way could save enough.
 - Drawing a route tight no longer prices a leg its check closes, nor a leg twice, and stops
-  pricing narrow water at the plan's work limit. A reply's `work` falls by up to 2 %; the routes
-  are the same.
-- A plan no longer asks the planning API a question it already asked at the same time window:
-  the tide gate's fallback search, a harbour stage's fallback pass and the gate's plan leaving
-  now answer from what the request's earlier searches met, so a tide-gated plan that falls back
-  to leaving now stays within its work.
-- A trip planned in a corridor is not prepared again after its plan, and a request for the same
-  trip asks signalk-underkeel for the corridor it holds before surveying and building again,
-  also when the corridor's build ended after the request that started it was answered 503.
+  pricing narrow water at the plan's work limit. On the stored routes a reply's `work` fell by at
+  most 2.1 %, the routes the same.
+- A request's later searches answer from the verdicts its earlier ones met at the same time
+  window instead of asking the planning API again: the tide gate's fallback search, a harbour
+  stage's fallback pass and the gate's plan leaving now.
+- A trip planned in a corridor is not prepared again after its plan, and a request for one of
+  the trips whose corridor the planner remembers (README) asks signalk-underkeel for that
+  corridor, as held, before surveying and building again, also when its build finished after the
+  request that started it was answered 503.
 
 ## [0.7.0] - 2026-12-07
 

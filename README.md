@@ -59,10 +59,10 @@ search runs on the server's thread as before, as it does when underkeel's thread
 the plan.
 
 With signalk-underkeel 0.15.0 or later a plan's work, and so whether a plan near its work limit
-is offered or refused at the limit, does not depend on the plans that ran before it: each plan is
-charged for the chart blocks it reads itself. With an earlier one it can. signalk-underkeel
-0.15.0 refuses a planning window outside a session: planner 0.7.0 asked such windows, so its
-plans that may wait for the tide fail with signalk-underkeel 0.15.0. This planner asks none.
+is offered or refused at the limit, does not depend on the plans that ran before it
+(`docs/DEVELOPMENT-PLAN.md` §2.1); with an earlier one it can. signalk-underkeel 0.15.0 refuses a
+planning window that is reversed or reaches outside its session. This planner asks none; planner
+0.7.0 did, so upgrade it together with signalk-underkeel 0.15.0.
 
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
@@ -170,16 +170,16 @@ route passes, the lowest risk-weighted route through charted water with its risk
 its depth survey: such a trip is planned in a corridor, or in a planning box where the machine
 builds its whole region, with a corridor's work budget either way.
 
-A reply's `work` is the work of the whole request: a trip planned again in a wider region counts
-both plans, and the shorter route (`shorter: true`, below) counts in it.
+Where a reply states `work`, it is the work of the whole request: a trip planned again in a wider
+region counts both plans, and the shorter route (`shorter: true`, below) counts in it.
 
-A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with why
-it stopped in `errors` and the `work` done, never a route; the panel shows it as "Not planned".
-`work` is left out when no work was counted. A plan handed to signalk-underkeel's request thread
-that the provider answers 503 without a reply after the stop counts none of the thread's work, which
-is not known, so its `work` can be smaller than the work done or missing. A plan signalk-underkeel
-fails answers underkeel's status with its error in `errors`, and underkeel's 422 (no draft
-configured) as 503: a 422 is only ever the planner's refusal of the trip.
+A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with
+why it stopped in `errors` and the `work` counted until then, never a route; the panel shows it as
+"Not planned". `work` is left out when none was counted. signalk-underkeel can answer a plan
+stopped in its request thread 503 without the plan's reply: the work done there is then not
+counted, and `work` is short of the work done, or left out. A plan signalk-underkeel fails answers
+underkeel's status with its error in `errors`, but underkeel's 422 (no draft configured) as 503: a
+422 is only ever the planner's refusal of the trip.
 
 `defaults` gives the settings a plan takes unless the request sets them: `speed` (m/s),
 `xteLimit` (m) and `probability` from the route check, and the boat's `draft` (m) while
@@ -207,8 +207,8 @@ the index is built while you choose the route's options. A region too large to b
 machine is 413 with underkeel's reason. Two indexes are built at most at once: a trip that needs
 a third is answered 503 with `Retry-After` and no `preparing`. A build no request has waited on
 or asked for in 90 s is stopped, and starts again when the trip is asked for. When a route is
-planned on the index at hand and building a larger region's fails, the route is offered with
-`region: { widened: false, reason }`.
+planned on the index at hand and building a larger region's fails, the route is offered, with
+`region: { widened: false, reason }` unless the region was too large for the machine.
 
 A fairway narrower than the search can resolve is followed along its charted navigation line.
 Under a bridge, where the fairway's swept areas leave a gap, a leg on the line is held to the
@@ -247,7 +247,7 @@ as the boat sails it along this route from the departure, at any speed from 16.7
 With `latestDeparture` (ISO 8601, at most 24 h after the departure), a route that passes only at
 some states of the tide is offered leaving at the earliest departure up to then at which the route
 check passes every leg as the boat reaches it (`departure`, `gate`). The panel offers it as "wait
-for the tide, at most". When the gate finds no departure for its route, the route leaving now is
+for the tide, at most". When the gate finds no departure for its route, the plan leaving now is
 offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit is refused (422)
 and names the limit in `gate.reason`; timing cut short by a planning API error answers as any plan
 signalk-underkeel fails does (above). Neither gives a route. With `waitEnRoute` as well, when no
