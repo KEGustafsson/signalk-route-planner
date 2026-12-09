@@ -155,8 +155,8 @@ The seven invariants of `signalk-underkeel` (its AGENTS.md) hold here. In additi
 Every plan below answers to its signal, which `stop()` and a client that leaves abort. Decided
 (2026-12-08): whatever a plan came to while its signal was aborted, a route, a provider's
 answer to an aborted session or an error thrown included, `plan()` answers it stopped: 503 with
-the abort's reason in `errors` and the work done, no route (`plan/aborted.ts`; invariant 5, the
-lifecycle rule). Decided (2026-12-09), reversing the 422 of 2026-12-08: a stopped plan is not
+the abort's reason in `errors` and the work counted, no route (`plan/aborted.ts`; invariant 5,
+the lifecycle rule). Decided (2026-12-09), reversing the 422 of 2026-12-08: a stopped plan is not
 planned, not refused. The panel shows a 422 as "No route: …" and offers the lowest-risk route in
 its place, so a plan the plugin's restart stopped told the user the trip had no safe route and
 invited a fallback plan; a 503 with `errors` shows "Not planned: …", which is what happened. A
@@ -179,9 +179,10 @@ departure, so its legs were verified, but the provider's error was hidden behind
 reason), or its refusal, with the lowest-risk route offered again. A first plan the provider
 failed is answered as it is, never timed. An optional pass that only adds to a proved answer
 (the shorter route beside it, a second look, the rival way) drops what it would add when the
-provider fails it, and the answer stands as proved. The work is the request's own count (`WorkTally`), made by the plugin's `plan()` and
-handed down. It is counted where the work is done: `plan()` runs on its planning API with each
-session's work added as the session's job ends (`counting`), before any proof of what it found,
+provider fails it, and the answer stands as proved. The work is the request's own count
+(`WorkTally`), made by the plugin's `plan()` and handed down. It is counted where the work is
+done: `plan()` runs on its planning API with each session's work added as the session's job
+ends (`counting`), before any proof of what it found,
 whichever stage, tighter reach, gate, wait, shorter route, alternative or widened region asked
 for the session. A route check is not a session and adds nothing. A plan run in the provider's
 thread adds the work its reply states when the reply comes back. One exception: the provider may
@@ -1296,20 +1297,21 @@ Reply 200:
 }
 ```
 
-Reply 415 for a body not sent as `application/json` (decided 2026-12-07: a web page can send
-any other type across sites with no CORS preflight), 400 for one that is not JSON or not a plan.
-Reply 422 when no route exists, with `reason` and, when the search met water the check cannot
-verify, `unverifiedSquares`: how many one-unit squares it was; a 422 is only ever that refusal
-(§4, decided 2026-12-09). Where a reply states `work`, it is the whole request's (`WorkTally`,
-§4). Reply 503 with `errors` when the plan was stopped (the plugin stopped or restarted, the
-client gone), when the planning API is missing or not ready, when the provider answers a session
-or route check 422 (no draft configured), with `Retry-After` when the trip needs a build past
-`MAX_BUILDS` (§4.2), with `Retry-After` when underkeel's request thread loses the plan or
-aborts it there (§6, "The search off the server's thread"), and with `preparing: true` and
-`Retry-After` while underkeel builds the trip's planning box (§4.2). Reply 413 when the trip's region is too large for
-underkeel to build on the machine. Any other failure of the provider's (a 400, a 500, a 503) is
-answered with its own status and its error in `errors`. A plan that throws, in underkeel's request
-thread or on the server's, is answered 500 with `internal error` and its error in the server log.
+Reply 415 for a body not sent as `application/json` (decided 2026-12-07: a web page can send any
+other type across sites with no CORS preflight), 400 for one that is not JSON or not a plan. Reply
+422 when no route exists, with `reason` and, when the search met water the check cannot verify,
+`unverifiedSquares`: how many one-unit squares it was; a 422 is only ever that refusal (§4, decided
+2026-12-09). Where a reply states `work`, it is the whole request's (`WorkTally`, §4), but for a
+plan stopped in underkeel's request thread, whose work there can be left out (§4). Reply 503 with
+`errors` when the plan was stopped (the plugin stopped or restarted, the client gone), when the
+planning API is missing or not ready, when the provider answers a session or route check 422 (no
+draft configured), with `Retry-After` when the trip needs a build past `MAX_BUILDS` (§4.2), with
+`Retry-After` when underkeel's request thread loses the plan or aborts it there (§6, "The search off
+the server's thread"), and with `preparing: true` and `Retry-After` while underkeel builds the
+trip's planning box (§4.2). Reply 413 when the trip's region is too large for underkeel to build on
+the machine. Any other failure of the provider's (a 400, a 500, a 503) is answered with its own
+status and its error in `errors`. A plan that throws, in underkeel's request thread or on the
+server's, is answered 500 with `internal error` and its error in the server log.
 
 `POST /plugins/signalk-route-planner/v1/prepare` takes a `/plan` body and starts what a plan of
 it would wait for first, the index of the trip's region held, read back or built (§4.2), without

@@ -171,7 +171,8 @@ its depth survey: such a trip is planned in a corridor, or in a planning box whe
 builds its whole region, with a corridor's work budget either way.
 
 Where a reply states `work`, it is the work of the whole request: a trip planned again in a wider
-region counts both plans, and the shorter route (`shorter: true`, below) counts in it.
+region counts both plans, and the shorter route (`shorter: true`, below) counts in it. A plan
+stopped in signalk-underkeel's request thread is the exception (below).
 
 A plan stopped while it runs (the plugin stopped or restarted, the client gone) answers 503 with
 why it stopped in `errors` and the `work` counted until then, never a route; the panel shows it as
