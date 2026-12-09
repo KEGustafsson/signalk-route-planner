@@ -1478,10 +1478,12 @@ plan's thousands of squares and legs across a thread boundary.
   where on the server's thread a forecast fetched mid-session reaches the rest of it ("Frozen
   at admission"). A chart block compressed to over 256 kB that is not loaded reads as no
   coverage in a route check on the server's thread until it has loaded, and the request thread
-  reads it where a query reaches it, when the read succeeds ("Blocks read on the spot"). A
-  session's queries read it on the spot on either thread (underkeel's decision of 2026-12-09,
-  "A session's queries read their depth blocks on the spot"), so the search's verdicts and work
-  are the chart's whichever blocks were loaded before the plan.
+  reads it where a query reaches it, when the read succeeds ("Blocks read on the spot"). From
+  signalk-underkeel 0.15.0 a session's queries read it on the spot on either thread
+  (underkeel's decision of 2026-12-09, "A session's queries read their depth blocks on the
+  spot"), so the search's verdicts and work are the chart's whichever blocks were loaded before
+  the plan. With 0.14.0 and earlier, a session on the server's thread reads such a block's
+  stand-ins until it loads, so its verdicts and work there can depend on earlier plans (§2.1).
 - **Fallback.** `offload` answering 501 (a provider without the feature, the thread turned off,
   the planner run from `src/`) runs the plan on the server's thread as before. The thread dying
   answers 503 with `Retry-After`; an error thrown by the plan is thrown again here.
