@@ -61,7 +61,7 @@ export const KEPT_WORK = 1;
  * With `kept`, blocks are kept for every session of the API, as signalk-underkeel keeps them per
  * index across plans. A block a session of the same scope (`PlanningApiV1.session`) read before
  * costs KEPT_WORK and one it did not PAINT_WORK, as underkeel charges them; without a scope a
- * block kept from any session before costs KEPT_WORK, as underkeel up to 0.15.0 charged it.
+ * block kept from any session before costs KEPT_WORK, as underkeel 0.14.0 and earlier charged it.
  */
 export function tiledApi(land: readonly [number, number][], raster: boolean, kept = false): Tiled {
   const painted = new Set<string>();

@@ -46,8 +46,8 @@ All notable changes to signalk-route-planner are documented here.
   scope read before at a query's fixed work and any other at its painting, whether or not it kept
   the block from an earlier plan. The same request near the work limit could be planned or
   refused by what ran before it (`miami-beach-marina`: 5 374 877 units alone, 5 332 911 after
-  another Miami plan; now 5 374 877 either way). Needs the signalk-underkeel release that takes
-  the scope; an earlier one ignores it.
+  another Miami plan; now 5 374 877 either way). Needs signalk-underkeel 0.15.0, which takes the
+  scope; 0.14.0 and earlier ignore it.
 - A route the boat can sail at its own timing is offered (`timing.holds: "now"`) where the plan
   was refused "also at the water the boat meets on the way": a route found longer than the
   reach it was searched at is checked leg by leg over the time the boat sails each leg along it,
