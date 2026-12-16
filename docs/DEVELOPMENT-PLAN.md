@@ -1180,6 +1180,22 @@ or a wait the request asks for.
   server with signalk-underkeel and Charts Provider, planning a Miami route from the panel, the
   plan written into Freeboard's route.
 
+### 4.6 Navigational warnings (signalk-navwarnings W5)
+
+signalk-underkeel's route check lists the navigational warnings in force over each leg's corridor
+while the boat is on it, when signalk-navwarnings runs in the same server
+(signalk-underkeel `docs/rfcs/navigational-warnings.md`). The proof checks the route part by
+part, so the plan lists the warnings of every part (`src/plan/warnings.ts`): each warning once,
+in route order; each warning source once, a source one part saw as not current kept so; and
+`reason` when no source serving the route's waters is current. A part whose check did not list
+them, or listed them unreadably, leaves the route's `check.navWarnings` as
+`{ checked: false, reason }` (invariant 5). Each leg keeps the keys its own check listed.
+
+As built, the warnings only name what the route passes: they do not change the route or any
+status (invariant 1). Next, the search costs located warning areas the way it costs risk, and a
+request option, off by default, treats them as obstacles, since a position read from a warning's
+text can be wrong.
+
 ## 5. REST API
 
 `POST /plugins/signalk-route-planner/v1/plan`
@@ -1238,10 +1254,13 @@ Reply 200:
   "riskWeight": 0,
   "status": "ok", // worst leg status
   // Underkeel's route-check legs, numbered through, each with its `part` ("harbour" or
-  // "route"), `xteLimit` and, for a berth leg, `berth: true`; `parts` spans them.
+  // "route"), `xteLimit`, for a berth leg `berth: true`, and the keys of its navigational
+  // warnings when the check lists them; `parts` spans them.
   "check": {
     "legs": [/* … */],
-    "parts": [{ "part": "harbour", "end": "start", "xteLimit": 0, "legs": [0, 4] }]
+    "parts": [{ "part": "harbour", "end": "start", "xteLimit": 0, "legs": [0, 4] }],
+    // The navigational warnings of every part (§4.6), or { "checked": false, "reason": "…" }.
+    "navWarnings": { "checked": true, "warnings": [/* … */], "sources": [/* … */], "notice": "…" }
   },
   "underway": "ok", // with berth legs: the worst status of the other legs
   // The open data the route leaned on, each to be credited where the route is shown: the FTIA's

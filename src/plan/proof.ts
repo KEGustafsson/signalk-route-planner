@@ -3,6 +3,7 @@ import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, Status } from "../oracle/contract";
 import { passedOn } from "../oracle/replies";
 import type { Part } from "./stages";
+import { routeWarnings } from "./warnings";
 
 /**
  * The proof (plan §4.1 step 5): signalk-underkeel's route check of each part of the route,
@@ -32,6 +33,8 @@ export interface CheckedLeg {
   xteLimit?: number;
   /** True for a berth leg: alongside a quay or pier, inside even the harbour corridor. */
   berth?: true;
+  /** Keys of the navigational warnings the route check lists on the leg, when it lists them. */
+  navWarnings?: string[];
 }
 
 export interface Proof {
@@ -42,7 +45,10 @@ export interface Proof {
     xteLimit?: number;
     legs: [number, number];
   }[];
-  /** The route check's own reply for the first part, without its legs (e.g. `checkedAt`). */
+  /**
+   * The route check's own reply for the first part, without its legs (e.g. `checkedAt`), and
+   * `navWarnings`, the warnings of every part (`warnings.ts`).
+   */
   first: Record<string, unknown>;
   /** When the boat reaches the end, epoch ms: the departure, the waits and the sailing time. */
   arrival: number;
@@ -93,6 +99,7 @@ export async function prove(
   const legs: CheckedLeg[] = [];
   const spans: Proof["parts"] = [];
   let first: Record<string, unknown> | undefined;
+  const warned: unknown[] = [];
   let at = input.departure;
   for (const part of parts) {
     at += part.wait ?? 0;
@@ -100,8 +107,12 @@ export async function prove(
     if (r.status !== 200) {
       return passedOn(r);
     }
-    const { legs: own, ...rest } = r.body as { legs: Omit<CheckedLeg, "part">[] };
+    const { legs: own, ...rest } = r.body as {
+      legs: Omit<CheckedLeg, "part">[];
+      navWarnings?: unknown;
+    };
     first ??= rest;
+    warned.push(rest.navWarnings);
     const from = legs.length;
     own.forEach((l, i) => {
       legs.push({
@@ -123,7 +134,12 @@ export async function prove(
     });
     at += (pathLength(part.coordinates) / input.speed) * 1000;
   }
-  return { legs, parts: spans, first: first ?? {}, arrival: at };
+  return {
+    legs,
+    parts: spans,
+    first: { ...first, navWarnings: routeWarnings(warned) },
+    arrival: at
+  };
 }
 
 /** The parts' coordinates as one line, each handover point once. */

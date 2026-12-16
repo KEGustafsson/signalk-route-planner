@@ -2,6 +2,17 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- A plan lists the navigational warnings that signalk-underkeel's route check lists for each part
+  of the route (from signalk-navwarnings in the same server): `check.navWarnings` holds each
+  warning once, in route order, with the warning sources serving the route's waters and their
+  state, and each leg keeps the keys of its own. They do not change the route or any status. When
+  a part's check did not list them, `check.navWarnings` is `{ checked: false, reason }` (plan
+  §4.6).
+
 ## [0.8.0] - 2026-12-09
 
 ### Compatibility
