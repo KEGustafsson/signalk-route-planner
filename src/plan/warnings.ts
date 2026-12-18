@@ -40,10 +40,14 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Copies of the entries, so a later change to the reply's objects does not reach them. */
+/**
+ * Copies of the entries, so a later change to the reply's objects does not reach them. Holes in
+ * the list are read as entries, which `every` alone would skip, and so refuse it.
+ */
 function records<T>(v: unknown, keyed: (r: Record<string, unknown>) => boolean): T[] | undefined {
-  return Array.isArray(v) && v.every((r) => isRecord(r) && keyed(r))
-    ? v.map((r: Record<string, unknown>) => ({ ...r }) as T)
+  const list: unknown[] | undefined = Array.isArray(v) ? Array.from(v as unknown[]) : undefined;
+  return list?.every((r) => isRecord(r) && keyed(r))
+    ? list.map((r) => ({ ...(r as Record<string, unknown>) }) as T)
     : undefined;
 }
 

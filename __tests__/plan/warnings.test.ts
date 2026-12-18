@@ -81,6 +81,16 @@ describe("a route's warnings from its parts' route checks", () => {
       "a source without a state",
       [checked([], [{ sourceId: "x" }])],
       `${NOT_LISTED}: its list could not be read`
+    ],
+    [
+      "a list of sources with a hole",
+      [checked([], Object.assign(new Array<object>(3), { 0: current("a"), 2: current("b") }))],
+      `${NOT_LISTED}: its list could not be read`
+    ],
+    [
+      "a list of warnings with a hole",
+      [checked(new Array<object>(2).fill(w("A"), 0, 1))],
+      `${NOT_LISTED}: its list could not be read`
     ]
   ])("%s leaves the warnings not checked", (_name, parts, reason) => {
     expect(routeWarnings(parts)).toEqual({ checked: false, reason });
