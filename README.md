@@ -138,6 +138,13 @@ legs marked by the route check.
 4. signalk-underkeel's route check checks the final route at its departure, each leg at its own
    arrival time. The statuses you see are that check's.
 
+When signalk-underkeel's route check lists navigational warnings (from
+[signalk-navwarnings](https://github.com/KEGustafsson/signalk-navwarnings) in the same server),
+the plan's `check.navWarnings` lists those of every part of the route, each once, with the warning
+sources serving the route's waters and their state, and each leg names the keys of its own. They
+do not change the route or any status. When any part's check did not list them, `check.navWarnings`
+is `{ "checked": false, "reason": "…" }`. No warning listed is not clear water.
+
 A sound or fairway narrower than the corridor (the route check's cross-track limit plus half the
 beam) is planned through at the harbour corridor, no cross-track limit: the hull on its line, half
 its beam each side. The search runs at that
