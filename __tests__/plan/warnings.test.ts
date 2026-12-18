@@ -2,7 +2,7 @@ import type { LonLat } from "../../src/foundation/geo";
 import type { PlanningApiV1, Reply } from "../../src/oracle/contract";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
-import { NOT_CURRENT, NOT_LISTED, routeWarnings } from "../../src/plan/warnings";
+import { NOT_CURRENT, NOT_LISTED, partWarnings, routeWarnings } from "../../src/plan/warnings";
 import type { Circle } from "../helpers/synthetic-oracle";
 import { at, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -52,6 +52,17 @@ describe("a route's warnings from its parts' route checks", () => {
     });
   });
 
+  test("a part read as its reply comes keeps the state that reply gave", () => {
+    const source: Record<string, unknown> = { ...current("traficom"), state: "stale" };
+    const first = partWarnings(checked([], [source]));
+    source.state = "current";
+    expect(routeWarnings([first, checked([], [source])])).toMatchObject({
+      sources: [{ sourceId: "traficom", state: "stale" }],
+      reason: NOT_CURRENT
+    });
+    expect(partWarnings(first)).toEqual(first);
+  });
+
   test("one part not checked leaves the route not checked, with its reason", () => {
     const off = { checked: false, reason: "signalk-navwarnings is not running in this server" };
     expect(routeWarnings([checked([w("A")]), off])).toEqual(off);
@@ -96,7 +107,10 @@ interface Body {
   };
 }
 
-/** The synthetic route check, each reply listing a warning of its own call on each leg. */
+/**
+ * The synthetic route check, each reply listing a warning of its own call on each leg. With one
+ * key per call, a route that kept only its first part's warnings would miss the others here.
+ */
 function warned(base: PlanningApiV1): PlanningApiV1 {
   let call = 0;
   return {

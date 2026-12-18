@@ -3,7 +3,7 @@ import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, Status } from "../oracle/contract";
 import { passedOn } from "../oracle/replies";
 import type { Part } from "./stages";
-import { routeWarnings } from "./warnings";
+import { partWarnings, routeWarnings } from "./warnings";
 
 /**
  * The proof (plan §4.1 step 5): signalk-underkeel's route check of each part of the route,
@@ -112,7 +112,7 @@ export async function prove(
       navWarnings?: unknown;
     };
     first ??= rest;
-    warned.push(rest.navWarnings);
+    warned.push(partWarnings(rest.navWarnings));
     const from = legs.length;
     own.forEach((l, i) => {
       legs.push({

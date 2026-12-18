@@ -1259,8 +1259,9 @@ Reply 200:
   "check": {
     "legs": [/* … */],
     "parts": [{ "part": "harbour", "end": "start", "xteLimit": 0, "legs": [0, 4] }],
-    // The navigational warnings of every part (§4.6), or { "checked": false, "reason": "…" }.
-    "navWarnings": { "checked": true, "warnings": [/* … */], "sources": [/* … */], "notice": "…" }
+    // The navigational warnings of every part, or why they were not checked (§4.6):
+    // `RouteWarnings` in src/plan/warnings.ts.
+    "navWarnings": {/* … */}
   },
   "underway": "ok", // with berth legs: the worst status of the other legs
   // The open data the route leaned on, each to be credited where the route is shown: the FTIA's

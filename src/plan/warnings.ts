@@ -40,14 +40,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Copies of the entries, so a later change to the reply's objects does not reach them. */
 function records<T>(v: unknown, keyed: (r: Record<string, unknown>) => boolean): T[] | undefined {
-  return Array.isArray(v) && v.every((r) => isRecord(r) && keyed(r)) ? (v as T[]) : undefined;
+  return Array.isArray(v) && v.every((r) => isRecord(r) && keyed(r))
+    ? v.map((r: Record<string, unknown>) => ({ ...r }) as T)
+    : undefined;
 }
 
 type Checked = Extract<RouteWarnings, { checked: true }>;
 
-/** One part's warnings as its route check gave them, or why they cannot be used. */
-function readPart(v: unknown): Checked | { checked: false; reason: string } {
+/**
+ * One part's warnings as its route check gave them, or why they cannot be used. Read when the
+ * reply comes, it keeps each source's state as that reply gave it; reading it again changes
+ * nothing.
+ */
+export function partWarnings(v: unknown): Checked | { checked: false; reason: string } {
   if (!isRecord(v) || typeof v.checked !== "boolean") {
     return { checked: false, reason: NOT_LISTED };
   }
@@ -75,7 +82,7 @@ function readPart(v: unknown): Checked | { checked: false; reason: string } {
  * each source once. A source one part saw as not current stays so for the route.
  */
 export function routeWarnings(parts: readonly unknown[]): RouteWarnings {
-  const read = parts.map(readPart);
+  const read = parts.map(partWarnings);
   const unchecked = read.find((p) => !p.checked);
   if (unchecked && !unchecked.checked) {
     return unchecked;
