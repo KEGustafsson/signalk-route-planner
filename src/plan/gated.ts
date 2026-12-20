@@ -58,7 +58,7 @@ const metBy = (p: Planned): Met[] => (p.met ? [p.met] : []);
  */
 async function toTime(
   c: Gate,
-  note: (reason: string, total: number) => Reply
+  note: (reason: string, total: number, endReason?: unknown) => Reply
 ): Promise<{ candidate: Extract<Staged, { ok: true }>; used: number } | Reply> {
   const { first, opts } = c;
   if (first.found) {
@@ -84,7 +84,8 @@ async function toTime(
   }
   if (!again.found) {
     const why = reasonOf(again.reply);
-    return note(why === WORK_LIMIT ? WORK_LIMIT : `no route to time: ${why}`, used);
+    const end = (again.reply.body as { endReason?: unknown } | null)?.endReason;
+    return note(why === WORK_LIMIT ? WORK_LIMIT : `no route to time: ${why}`, used, end);
   }
   return { candidate: again.found, used };
 }
@@ -106,9 +107,13 @@ export async function gated(
   const c: Gate = { api, input, signal, now, opts, first, planner, known: metBy(first) };
   // Held over the whole verdict window only when the strict search found it all.
   const sure = first.found?.parts.every((p) => p.fallback === undefined) === true;
-  const note = (reason: string, total: number): Reply =>
+  // A cut's end reason goes with the gate's work limit, for `plan` to state (`stated` in plan.ts).
+  const note = (reason: string, total: number, endReason?: unknown): Reply =>
     withWork(
-      { ...first.reply, body: { ...(first.reply.body as object), gate: { reason } } },
+      {
+        ...first.reply,
+        body: { ...(first.reply.body as object), gate: { reason, ...cutOf(reason, endReason) } }
+      },
       total
     );
   const t = await toTime(c, note);
@@ -174,11 +179,15 @@ function unfinished(
   endReason?: unknown
 ): Reply {
   // A cut's end reason goes with the work limit, for `plan` to state (`stated` in plan.ts).
-  const end = reason === WORK_LIMIT && typeof endReason === "string" ? { endReason } : {};
+  const end = cutOf(reason, endReason);
   return status === undefined
-    ? refused({ ...first.base, reason, ...end, gate: { reason }, work })
+    ? refused({ ...first.base, reason, ...end, gate: { reason, ...end }, work })
     : notPlanned(status, [reason], work);
 }
+
+/** The cut's end reason beside a work limit, when the plan that answered it carried one. */
+const cutOf = (reason: string, endReason: unknown): { endReason?: string } =>
+  reason === WORK_LIMIT && typeof endReason === "string" ? { endReason } : {};
 
 /**
  * When the gate's timing found no departure for its route, which is the fallback's when no

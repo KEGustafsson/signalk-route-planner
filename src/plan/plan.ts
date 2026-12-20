@@ -260,18 +260,24 @@ export function plan(
 
 /**
  * `r` as the plan answers it: a work-limit refusal that the harbour allowance cut short states the
- * end's reason (`endReason`) in its place. Only here, once every step is done: the tide gate and
+ * end's reason (`endReason`) in its place, in the reply, its gate and each alternative. Only here, once every step is done: the tide gate and
  * the ladder read the reply's reason as the work limit (CodeRabbit on PR #58).
  */
 function stated(r: Reply): Reply {
-  const body = r.body as { alternatives?: unknown } | null;
+  const body = r.body as { alternatives?: unknown; gate?: unknown } | null;
   if (body === null || typeof body !== "object") {
     return r;
   }
-  const own = statedReason(body);
-  return Array.isArray(body.alternatives)
-    ? { ...r, body: { ...own, alternatives: body.alternatives.map(statedReason) } }
-    : { ...r, body: own };
+  return {
+    ...r,
+    body: {
+      ...statedReason(body),
+      ...(Array.isArray(body.alternatives) && {
+        alternatives: body.alternatives.map(statedReason)
+      }),
+      ...(body.gate !== undefined && { gate: statedReason(body.gate) })
+    }
+  };
 }
 
 /** `o` with its work-limit `reason` the cut's `endReason`, and no `endReason` left. */

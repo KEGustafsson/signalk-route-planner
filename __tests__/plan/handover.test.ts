@@ -86,7 +86,6 @@ describe("harbour allowance", () => {
   const exhausted = () => false;
   const strict = { ...STRICT, exhausted };
 
-  /** `stuckWithin` at `failed`, on a fresh counted tree of `free`. */
   function within(
     free: (x: number, y: number) => boolean,
     allowance: HarbourAllowance,

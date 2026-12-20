@@ -30,6 +30,7 @@ const NEVER = new AbortController().signal;
 const NOW = Date.parse("2026-11-18T07:00:00Z");
 const HOUR = 3_600_000;
 const direct = { status: "fail", risk: 0.9, flags: [] } as const;
+type Refusal = Extract<Staged, { refusal: unknown }>;
 const refused = (reason: string, work = 400): Staged => ({
   ok: false,
   refusal: { ok: false, reason, direct: { ...direct, flags: [] }, squares: 3, unverified: 0, work },
@@ -71,6 +72,27 @@ describe("the gate names why it timed nothing", () => {
     const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
     expect(r.status).toBe(422);
     expect((r.body as Body).gate?.reason).toBe(WORK_LIMIT);
+  });
+
+  test("the fallback's search cut by the harbour allowance names the end it was cut at", async () => {
+    // The first plan refused for its own reason; the gate's fallback plan, on what the request's
+    // allowance left, was cut at the start.
+    const end = "no water the route check passes within 500 m of the start (LAND)";
+    const cut: Staged = {
+      ok: false,
+      refusal: { ...(refused(WORK_LIMIT, 600) as Refusal).refusal, endReason: end },
+      direct: { ...direct, flags: [] },
+      work: 600
+    };
+    staged
+      .mockResolvedValueOnce({ found: refused(NO_WAY), holds: "trip", met: newMet() })
+      .mockResolvedValueOnce({ found: cut, holds: "trip", met: newMet() });
+    const r = await plan(syntheticApi(chart), input, NEVER, NOW, opts);
+    const body = r.body as Body & { gate?: { endReason?: unknown } };
+    expect(r.status).toBe(422);
+    expect(body.reason).toBe(NO_WAY);
+    expect(body.gate?.reason).toBe(end);
+    expect(body.gate?.endReason).toBeUndefined();
   });
 
   test("the fallback's search failing answers the planning API's error", async () => {
@@ -159,9 +181,10 @@ describe("the plan leaving now, cut short or failed, answers that alone", () => 
     const r = await plan(syntheticApi(chart), { ...input, fallback: true }, NEVER, NOW, opts);
     const body = r.body as Body & { endReason?: unknown };
     expect({ status: r.status, route: body.route }).toEqual({ status: 422, route: undefined });
-    expect(body.gate?.reason).toBe(WORK_LIMIT);
-    // The gate decides on the work limit; the reply states the end's reason.
-    expect(body.reason).toBe("no water the route check passes within 500 m of the start (LAND)");
+    // The gate decides on the work limit; the reply and its gate state the end's reason.
+    const end = "no water the route check passes within 500 m of the start (LAND)";
+    expect(body.reason).toBe(end);
+    expect(body.gate?.reason).toBe(end);
     expect(body.endReason).toBeUndefined();
   });
 

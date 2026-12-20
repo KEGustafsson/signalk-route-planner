@@ -309,8 +309,8 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     the reply as the work limit. The gate still plans once more with the fallback when the first
     plan left work (`toTime`), on the request's allowance, so that plan's lookup is cut at once
     (CodeRabbit on PR #58). Only `plan` itself, once every step is done, states why the end the
-    lookup was cut at could not be joined (`endReason`) in place of the work limit's, in the reply
-    and in each alternative listed. The main search then runs between the handover points, and every
+    lookup was cut at could not be joined (`endReason`) in place of the work limit's, in the reply,
+    its gate and each alternative listed. The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from
