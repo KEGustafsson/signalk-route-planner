@@ -6,7 +6,7 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Compatibility
 
-- 0.9.0 runs with signalk-underkeel 0.15.0 and 0.16.0, as 0.8.0 does. The navigational warnings
+- 0.9.0 runs with signalk-underkeel 0.15.0 to 0.17.0; 0.8.0 ran with 0.15.0 and 0.16.0. The navigational warnings
   below need signalk-underkeel 0.17.0 or later, whose route check lists them; with 0.16.0 or
   earlier, `check.navWarnings` is `{ checked: false, reason }` and the plan is otherwise the same.
 
