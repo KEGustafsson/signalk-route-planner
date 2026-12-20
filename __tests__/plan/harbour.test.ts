@@ -361,6 +361,20 @@ describe("harbour allowance in a plan", () => {
     }
   });
 
+  test("a cut at the destination is refused for the destination, not for the start", async () => {
+    // Neither end joins: the start's lookup finds the water off its small island, the
+    // destination's, in the middle of the large one, is cut.
+    const both: Chart = {
+      obstacles: [
+        { x: 0, y: 0, r: 300 },
+        { x: 12000, y: 0, r: 4000 }
+      ]
+    };
+    const r = await plan(syntheticApi(both), { ...request, to: at(12000, 0) }, NEVER, NOW, opts);
+    expect(r.status).toBe(422);
+    expect((r.body as Body).reason).toMatch(/within 500 m of the destination/);
+  });
+
   test("with no allowance left over, the same start answers the work limit as before", async () => {
     // The whole plan's work for the handover: the disc outgrows the search's share.
     const r = await plan(syntheticApi(chart), request, NEVER, NOW, { ...opts, harbourShare: 1 });

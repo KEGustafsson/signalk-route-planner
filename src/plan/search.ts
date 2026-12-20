@@ -24,8 +24,9 @@ import type { Guide } from "../search/guide";
 import { memoBoxes } from "../search/guide";
 import { ashore, toward } from "./ashore";
 import { between } from "./between";
-import type { FailedEnds, HarbourAllowance } from "./handover";
-import { harbourAllowance, stuckWithin } from "./handover";
+import type { HarbourAllowance, Stop } from "./handover";
+import { WORK_LIMIT } from "./reasons";
+import { harbourAllowance, isStop, stuckWithin } from "./handover";
 import type { Mode } from "./modes";
 import { fallbackMode, narrowing, preferring, riskCostOf, strictMode } from "./modes";
 import { pricedPull } from "./priced";
@@ -112,8 +113,7 @@ interface Access {
   berth?: LonLat;
 }
 
-export const WORK_LIMIT =
-  "the search reached its work limit; plan a shorter passage or add a waypoint between";
+export { WORK_LIMIT };
 
 /** The search reached every square it could from both joined ends, and none led through. */
 export const NO_WAY =
@@ -252,8 +252,9 @@ function exactEnds(points: LonLat[], first?: LonLat, last?: LonLat): LonLat[] {
   return out;
 }
 
+/** A refusal at an end names, in `stuck`, why each end it could not join could not be. */
 type Attempt =
-  { path: LonLat[]; berths: Berths } | { reason: string; stuck?: { start: boolean; end: boolean } };
+  { path: LonLat[]; berths: Berths } | { reason: string; stuck?: { start?: string; end?: string } };
 
 /** The path through the search's points, with the joined ends and their berth legs. */
 function pathOf(
@@ -307,7 +308,10 @@ async function attempt(
   if (typeof start === "string" || typeof goal === "string") {
     return {
       reason: typeof start === "string" ? start : (goal as string),
-      stuck: { start: typeof start === "string", end: typeof goal === "string" }
+      stuck: {
+        ...(typeof start === "string" && { start }),
+        ...(typeof goal === "string" && { end: goal })
+      }
     };
   }
   const found = await between(tree, session, [start, goal], opts, { mode, exhausted, guide });
@@ -326,10 +330,6 @@ type Searched =
 
 /** May a search fall back: after its strict attempt, or at once after one refused for `after`. */
 export type Fallback = boolean | { after: string };
-
-/** A handover lookup that did not finish: the work limit; cut by the allowance, `reason` too. */
-const stopped = (h: "work" | "cut", reason: string): Searched =>
-  h === "cut" ? { reason: WORK_LIMIT, endReason: reason } : { reason: WORK_LIMIT };
 
 /** A strict search cut short, or bounded by a route in hand, looks for no fallback. */
 const fallsBack = (how: Fallback, reason: string): boolean =>
@@ -374,11 +374,11 @@ async function searchTree(
   // Refused only at an end: the harbour stage plans that end in its own small region, so
   // the route stays strict and no fallback floods the whole region (plan §4.1).
   const exhausted = () => session.work() >= opts.maxWork * opts.searchShare;
-  const near = (failed: FailedEnds, mode: Mode) =>
-    stuckWithin(tree, session, ends, failed, opts, { ...mode, exhausted }, allowance);
-  const handover = near(strict.stuck, strictMode(how.rule));
-  if (typeof handover === "string") {
-    return stopped(handover, strict.reason);
+  const near = (a: Extract<Attempt, { reason: string }>, mode: Mode) =>
+    stuckWithin(tree, session, ends, a, opts, { ...mode, exhausted }, allowance);
+  const handover = near(strict, strictMode(how.rule));
+  if (isStop(handover)) {
+    return handover;
   }
   if (handover) {
     return { reason: strict.reason, stuck: handover };
@@ -398,9 +398,9 @@ async function searchTree(
   if (again?.reason === WORK_LIMIT) {
     return { reason: WORK_LIMIT };
   }
-  const fallen = again ? near(again.stuck, fallbackMode()) : undefined;
-  if (typeof fallen === "string") {
-    return stopped(fallen, strict.reason);
+  const fallen = again ? near({ ...again, reason: strict.reason }, fallbackMode()) : undefined;
+  if (isStop(fallen)) {
+    return fallen;
   }
   return { reason: strict.reason, ...(fallen && { stuck: fallen }) };
 }

@@ -4,6 +4,7 @@ import type { Session } from "../oracle/contract";
 import type { QuadNode, QuadTree } from "../search/quadtree";
 import { centre } from "../search/quadtree";
 import type { PlanOptions } from "./options";
+import { WORK_LIMIT } from "./reasons";
 import type { Mode, Stuck } from "./search";
 
 /**
@@ -141,22 +142,31 @@ const nearby = (nearest: number): number => Math.max(1.5 * nearest, nearest + 30
 export type FailedEnds = { start: boolean; end: boolean } | undefined;
 
 /**
- * `stuckEnds` on `allowance`: its queries stop once they have done the work left in it, and the
- * work they did is taken from it, whatever they found. "cut" when the allowance stopped a query
- * before it finished, whatever it had found: as at the work limit, neither a fallback nor a
- * harbour stage to handovers ranked on part of the water may stand in for it. A query that
- * finished on the allowance's last work is not cut: `spent` is asked only while it has water
- * left to rank (CodeRabbit on PR #58).
+ * A handover lookup that did not finish, as the search's refusal: the work limit, and cut by
+ * the allowance, the reason of the end it was cut at (`SearchOutcome.endReason`).
+ */
+export type Stop = { reason: string; endReason?: string };
+
+export const isStop = (h: Stuck | Stop | undefined): h is Stop => h !== undefined && "reason" in h;
+
+/**
+ * `stuckEnds` for the ends `failed` could not join, on `allowance`: its queries stop once they
+ * have done the work left in it, and the work they did is taken from it, whatever they found. A
+ * query the allowance stopped before it finished, whatever it had found, cuts the lookup short:
+ * the work limit, as at the search's own, so neither a fallback nor a harbour stage to handovers
+ * ranked on part of the water may stand in for it; its `endReason` is why the end it was cut at
+ * could not be joined, else `failed.reason`. A query that finished on the allowance's last work
+ * is not cut: `spent` is asked only while it has water left to rank (CodeRabbit on PR #58).
  */
 export function stuckWithin(
   tree: QuadTree,
   session: Session,
   ends: [LonLat, LonLat],
-  failed: FailedEnds,
+  failed: { reason: string; stuck?: { start?: string; end?: string } },
   opts: PlanOptions,
   mode: Mode & { exhausted: () => boolean },
   allowance: HarbourAllowance
-): Stuck | "work" | "cut" | undefined {
+): Stuck | Stop | undefined {
   const from = session.work();
   // Whether `spent` stopped a query: `QuadTree.nearest` asks it only before ranking more.
   let stopped = false;
@@ -164,10 +174,35 @@ export function stuckWithin(
     stopped ||= session.work() - from >= allowance.left;
     return stopped;
   };
-  const found = stuckEnds(tree, ends, failed, opts, { ...mode, spent });
-  const cut = found !== "work" && stopped;
+  // Each end on its own, as `stuckEnds` takes them, so a cut names the end it stopped at.
+  const out: Stuck = {};
+  let none = false;
+  let answer: Stop | undefined;
+  for (const end of ["start", "end"] as const) {
+    const why = failed.stuck?.[end];
+    if (why === undefined) {
+      continue;
+    }
+    const one = stuckEnds(tree, ends, { start: end === "start", end: end === "end" }, opts, {
+      ...mode,
+      spent
+    });
+    answer =
+      one === "work"
+        ? { reason: WORK_LIMIT }
+        : stopped
+          ? { reason: WORK_LIMIT, endReason: why || failed.reason }
+          : undefined;
+    if (answer) {
+      break;
+    }
+    none ||= one === undefined;
+    if (one !== undefined && one !== "work") {
+      out[end] = one[end];
+    }
+  }
   allowance.spend(session.work() - from);
-  return cut ? "cut" : found;
+  return answer ?? (none || failed.stuck === undefined ? undefined : out);
 }
 
 /** Handover candidates for each end a failed attempt could not join, when there are any. */

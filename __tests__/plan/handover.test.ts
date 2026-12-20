@@ -3,6 +3,7 @@ import { frameAt } from "../../src/foundation/geo";
 import type { Session, Verdict } from "../../src/oracle/contract";
 import { HarbourAllowance, stuckEnds, stuckWithin } from "../../src/plan/handover";
 import { DEFAULT_PLAN } from "../../src/plan/options";
+import { WORK_LIMIT } from "../../src/plan/search";
 import type { QuadNode } from "../../src/search/quadtree";
 import { QuadTree } from "../../src/search/quadtree";
 
@@ -69,145 +70,101 @@ describe("harbour handovers", () => {
  * Charts, and again at each retry at the boat's own timing (2026-12-20).
  */
 describe("harbour allowance", () => {
-  // All land: 256 × 256 squares of 10 m, the end in the middle, the disc 1 km across.
+  // 256 × 256 squares of 10 m; the start in the middle, the disc 1 km across.
   const LAND = () => false;
+  // Free water in a band 200 m north of the start and 1 km south of the destination.
+  const BAND = (_x: number, y: number) => y >= 148 && y <= 150;
   const ends = (tree: QuadTree): [LonLat, LonLat] => [
     tree.lonLat(128.5, 128.5),
     tree.lonLat(128.5, 250)
   ];
   const opts = { ...DEFAULT_PLAN, harbourMetres: 500 };
   const START = { start: true, end: false };
+  // As an attempt that could not join the start says it.
+  const AT_START = { reason: "no water at the start", stuck: { start: "no water at the start" } };
+  const CUT = { reason: WORK_LIMIT, endReason: "no water at the start" };
   const exhausted = () => false;
+  const strict = { ...STRICT, exhausted };
+
+  /** `stuckWithin` at `failed`, on a fresh counted tree of `free`. */
+  function within(
+    free: (x: number, y: number) => boolean,
+    allowance: HarbourAllowance,
+    failed: Parameters<typeof stuckWithin>[3] = AT_START,
+    mode = strict
+  ) {
+    const { tree, session } = countedTree(free, 256);
+    const found = stuckWithin(tree, session, ends(tree), failed, opts, mode, allowance);
+    return { found, work: session.work() };
+  }
 
   test("an end with no water stops at the allowance, cut short, and offers no handover", () => {
-    const { tree, session } = countedTree(LAND, 256);
     const allowance = new HarbourAllowance(2000);
-    const found = stuckWithin(
-      tree,
-      session,
-      ends(tree),
-      START,
-      opts,
-      { ...STRICT, exhausted },
-      allowance
-    );
+    const { found, work } = within(LAND, allowance);
     // Cut, not finished: a fallback may not stand in for a handover it did not look for.
-    expect(found).toBe("cut");
+    expect(found).toEqual(CUT);
     // Stopped within one box of the allowance, where the whole disc is about 7 900 squares.
-    expect(session.work()).toBeGreaterThanOrEqual(2000);
-    expect(session.work()).toBeLessThanOrEqual(2001);
+    expect(work).toBeGreaterThanOrEqual(2000);
+    expect(work).toBeLessThanOrEqual(2001);
     expect(allowance.left).toBe(0);
   });
 
   test("the same disc swept whole without an allowance finds none, for scale", () => {
     const { tree, session } = countedTree(LAND, 256);
-    expect(stuckEnds(tree, ends(tree), START, opts, { ...STRICT, exhausted })).toBeUndefined();
+    expect(stuckEnds(tree, ends(tree), START, opts, strict)).toBeUndefined();
     expect(session.work()).toBeGreaterThan(7000);
   });
 
   test("a spent allowance makes a later search's handover query do no work", () => {
     const allowance = new HarbourAllowance(2000);
-    const a = countedTree(LAND, 256);
-    stuckWithin(a.tree, a.session, ends(a.tree), START, opts, { ...STRICT, exhausted }, allowance);
+    within(LAND, allowance);
     // A second search of the same plan, in a session of its own, as a retry at another timing.
-    const b = countedTree(LAND, 256);
-    const found = stuckWithin(
-      b.tree,
-      b.session,
-      ends(b.tree),
-      START,
-      opts,
-      { ...STRICT, exhausted },
-      allowance
-    );
-    expect(found).toBe("cut");
-    expect(b.session.work()).toBe(0);
+    const again = within(LAND, allowance);
+    expect(again.found).toEqual(CUT);
+    expect(again.work).toBe(0);
   });
 
-  test("the search's own work limit still answers work, not no handover", () => {
-    const { tree, session } = countedTree(LAND, 256);
-    const limit = { ...STRICT, exhausted: () => session.work() >= 500 };
-    const found = stuckWithin(
-      tree,
-      session,
-      ends(tree),
-      START,
-      opts,
-      limit,
-      new HarbourAllowance(2000)
-    );
-    expect(found).toBe("work");
+  test("the search's own work limit still answers the work limit, with no end's reason", () => {
+    let spentBy = 0;
+    const limit = { ...STRICT, exhausted: () => ++spentBy > 500 };
+    const { found } = within(LAND, new HarbourAllowance(2000), AT_START, limit);
+    expect(found).toEqual({ reason: WORK_LIMIT });
   });
 
   test("water within the allowance is offered as before, and its work is taken from it", () => {
-    // Free water in a band 200 m north of the end.
-    const free = (x: number, y: number) => y >= 148 && y <= 150;
-    const plain = countedTree(free, 256);
-    const before = stuckEnds(plain.tree, ends(plain.tree), START, opts, { ...STRICT, exhausted });
-    const { tree, session } = countedTree(free, 256);
+    const plain = countedTree(BAND, 256);
+    const before = stuckEnds(plain.tree, ends(plain.tree), START, opts, strict);
+    expect(before !== "work" && before?.start?.length).toBeGreaterThan(0);
     const allowance = new HarbourAllowance(1_000_000);
-    const found = stuckWithin(
-      tree,
-      session,
-      ends(tree),
-      START,
-      opts,
-      { ...STRICT, exhausted },
-      allowance
-    );
+    const { found, work } = within(BAND, allowance);
     expect(found).toEqual(before);
-    expect(typeof found === "object" && found.start?.length).toBeGreaterThan(0);
-    expect(allowance.left).toBe(1_000_000 - session.work());
+    expect(allowance.left).toBe(1_000_000 - work);
   });
 
   test("an allowance spent between its two queries cuts the lookup short, the nearest not offered", () => {
-    const free = (x: number, y: number) => y >= 148 && y <= 150;
-    const { tree, session } = countedTree(free, 256);
     // Exactly the work the first query does to find the nearest water: none left for the second,
     // which would rank the water about as near; a harbour stage to the nearest alone could fall
     // back where a handover past it passes (CodeRabbit on PR #58).
-    const nearestOnly = new HarbourAllowance(firstQueryWork(free));
-    const found = stuckWithin(
-      tree,
-      session,
-      ends(tree),
-      START,
-      opts,
-      { ...STRICT, exhausted },
-      nearestOnly
-    );
-    expect(found).toBe("cut");
+    const { found } = within(BAND, new HarbourAllowance(firstQueryWork(BAND)));
+    expect(found).toEqual(CUT);
   });
-});
 
-describe("harbour allowance at its last work", () => {
   test("a lookup that finishes on the allowance's last work is not cut", () => {
-    const free = (x: number, y: number) => y >= 148 && y <= 150;
-    const opts = { ...DEFAULT_PLAN, harbourMetres: 500 };
-    const START = { start: true, end: false };
-    const ends = (tree: QuadTree): [LonLat, LonLat] => [
-      tree.lonLat(128.5, 128.5),
-      tree.lonLat(128.5, 250)
-    ];
-    const whole = countedTree(free, 256);
-    const before = stuckEnds(whole.tree, ends(whole.tree), START, opts, {
-      ...STRICT,
-      exhausted: () => false
-    });
+    const whole = countedTree(BAND, 256);
+    const before = stuckEnds(whole.tree, ends(whole.tree), START, opts, strict);
     // Exactly the work the whole lookup does: it finishes as the allowance runs out.
-    const { tree, session } = countedTree(free, 256);
     const allowance = new HarbourAllowance(whole.session.work());
-    const found = stuckWithin(
-      tree,
-      session,
-      ends(tree),
-      START,
-      opts,
-      { ...STRICT, exhausted: () => false },
-      allowance
-    );
-    expect(found).toEqual(before);
+    expect(within(BAND, allowance).found).toEqual(before);
     expect(allowance.left).toBe(0);
+  });
+
+  test("a cut at the destination names the destination's reason, not the start's", () => {
+    // Both ends failed: the start's lookup finishes in the band, the destination's sweeps its
+    // whole disc, 1 km from the band, and is cut.
+    const startWork = within(BAND, new HarbourAllowance(Infinity)).work;
+    const both = { reason: "start", stuck: { start: "start", end: "destination" } };
+    const { found } = within(BAND, new HarbourAllowance(startWork + 1000), both);
+    expect(found).toEqual({ reason: WORK_LIMIT, endReason: "destination" });
   });
 });
 

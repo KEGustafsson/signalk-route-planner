@@ -305,9 +305,12 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     finish, whatever water it found so far (one that finished on the allowance's last work did), and
     every decision reads it as the work limit: no
     fallback search or route, and no harbour stage to handovers ranked on part of the water,
-    stands in for it, no retry runs, and the tide gate reads the reply as the work limit
-    (CodeRabbit on PR #58). Only `plan` itself, once every step is done, states the end's own
-    reason (`endReason`) in place of the work limit's, in the reply and in each alternative listed. The main search then runs between the handover points, and every
+    stands in for it, the retry at the boat's own timing does not run, and the tide gate reads
+    the reply as the work limit. The gate still plans once more with the fallback when the first
+    plan left work (`toTime`), on the request's allowance, so that plan's lookup is cut at once
+    (CodeRabbit on PR #58). Only `plan` itself, once every step is done, states why the end the
+    lookup was cut at could not be joined (`endReason`) in place of the work limit's, in the reply
+    and in each alternative listed. The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from
