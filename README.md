@@ -122,6 +122,12 @@ or destination is not in water the check passes, or the search reached its work 
 legs marked**: the lowest risk-weighted route through charted water, never over land, its risky
 legs marked by the route check.
 
+A start or destination clicked on land, with no water the check passes nearby, is refused for that
+end ("no water the route check passes within 500 m of the start"), not for the work limit. A quay
+in a depth area charted only as 0–3 m, as at many guest harbours, is read at its shallow bound,
+0 m, so a route to it is offered only as the lowest-risk route, the leg to the quay marked `fail`:
+steer it by eye.
+
 ## How a plan is made
 
 1. The straight line between start and destination is checked first; when it passes, it is the
@@ -240,8 +246,10 @@ passage narrower than it is planned at the harbour corridor (above), in parts th
 (`check.parts[].part: "narrows"`, `xteLimit: 0`).
 
 An end in a harbour narrower than the corridor (a guest harbour in a river, a marina) is planned
-out to open water in a harbour stage at the harbour corridor, and a point alongside a quay leaves
-by a short berth leg the reply marks (`berths`, and `underway` for the status of every other leg). A
+out to open water in a harbour stage at the harbour corridor. The planner looks for that water up to
+3 km from the end (`harbourMetres`), on at most a quarter of the request's work budget
+(`harbourShare`); an end it finds none for within that is refused for its own reason. A point
+alongside a quay leaves by a short berth leg the reply marks (`berths`, and `underway` for the status of every other leg). A
 berth leg may touch its quay (the route check's `LAND`); a leg whose own line crosses land
 (`LAND_CROSSED`, signalk-underkeel 0.8.0) is no berth leg and no leg of any route, so a boat
 behind a breakwater is routed round it or refused with the reason.
