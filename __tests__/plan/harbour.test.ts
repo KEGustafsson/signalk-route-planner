@@ -333,6 +333,34 @@ describe("harbour allowance in a plan", () => {
     expect(body.route).toBeUndefined();
   });
 
+  test("the tide gate's plans draw on the same allowance and do not look again", async () => {
+    // Asked with a latest departure, the gate plans again with the fallback when the first plan
+    // has no route: on the request's one allowance, its lookup is cut at once.
+    const plain = await plan(syntheticApi(chart), request, NEVER, NOW, opts);
+    const gated = await plan(
+      syntheticApi(chart),
+      { ...request, latestDeparture: NOW + 6 * 3_600_000 },
+      NEVER,
+      NOW,
+      opts
+    );
+    const work = (r: typeof plain) => (r.body as { work: number }).work;
+    expect(gated.status).toBe(422);
+    expect((gated.body as Body).reason).toMatch(/within 500 m of the start/);
+    expect(work(gated)).toBe(work(plain));
+  });
+
+  test("each alternative listed states the end's reason, not the work limit", async () => {
+    const r = await plan(syntheticApi(chart), { ...request, alternatives: true }, NEVER, NOW, opts);
+    const listed = (r.body as { alternatives: { reason?: string; endReason?: unknown }[] })
+      .alternatives;
+    expect(listed).toHaveLength(3);
+    for (const a of listed) {
+      expect(a.reason).toMatch(/within 500 m of the start/);
+      expect(a.endReason).toBeUndefined();
+    }
+  });
+
   test("with no allowance left over, the same start answers the work limit as before", async () => {
     // The whole plan's work for the handover: the disc outgrows the search's share.
     const r = await plan(syntheticApi(chart), request, NEVER, NOW, { ...opts, harbourShare: 1 });

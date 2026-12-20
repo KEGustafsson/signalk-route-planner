@@ -180,6 +180,37 @@ describe("harbour allowance", () => {
   });
 });
 
+describe("harbour allowance at its last work", () => {
+  test("a lookup that finishes on the allowance's last work is not cut", () => {
+    const free = (x: number, y: number) => y >= 148 && y <= 150;
+    const opts = { ...DEFAULT_PLAN, harbourMetres: 500 };
+    const START = { start: true, end: false };
+    const ends = (tree: QuadTree): [LonLat, LonLat] => [
+      tree.lonLat(128.5, 128.5),
+      tree.lonLat(128.5, 250)
+    ];
+    const whole = countedTree(free, 256);
+    const before = stuckEnds(whole.tree, ends(whole.tree), START, opts, {
+      ...STRICT,
+      exhausted: () => false
+    });
+    // Exactly the work the whole lookup does: it finishes as the allowance runs out.
+    const { tree, session } = countedTree(free, 256);
+    const allowance = new HarbourAllowance(whole.session.work());
+    const found = stuckWithin(
+      tree,
+      session,
+      ends(tree),
+      START,
+      opts,
+      { ...STRICT, exhausted: () => false },
+      allowance
+    );
+    expect(found).toEqual(before);
+    expect(allowance.left).toBe(0);
+  });
+});
+
 /** The work `handovers`' first query does to find the nearest water, on a fresh tree. */
 function firstQueryWork(free: (x: number, y: number) => boolean): number {
   const { tree, session } = countedTree(free, 256);

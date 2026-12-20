@@ -44,8 +44,8 @@ export const harbourAllowance = (opts: PlanOptions): HarbourAllowance =>
 
 /**
  * What stops a handover query: `exhausted`, the search's share of the work, which refuses the
- * plan at the work limit; `spent`, the harbour allowance, after which the query offers what it
- * has found.
+ * plan at the work limit; `spent`, the harbour allowance, which cuts the lookup short
+ * (`stuckWithin`).
  */
 type Limits = { exhausted: () => boolean; spent?: () => boolean };
 
@@ -142,9 +142,11 @@ export type FailedEnds = { start: boolean; end: boolean } | undefined;
 
 /**
  * `stuckEnds` on `allowance`: its queries stop once they have done the work left in it, and the
- * work they did is taken from it, whatever they found. "cut" when the allowance stopped them: the
- * lookup did not finish, as at the work limit, so neither a fallback nor a harbour stage to
- * handovers ranked on part of the water may stand in for it (CodeRabbit on PR #58).
+ * work they did is taken from it, whatever they found. "cut" when the allowance stopped a query
+ * before it finished, whatever it had found: as at the work limit, neither a fallback nor a
+ * harbour stage to handovers ranked on part of the water may stand in for it. A query that
+ * finished on the allowance's last work is not cut: `spent` is asked only while it has water
+ * left to rank (CodeRabbit on PR #58).
  */
 export function stuckWithin(
   tree: QuadTree,
@@ -156,9 +158,14 @@ export function stuckWithin(
   allowance: HarbourAllowance
 ): Stuck | "work" | "cut" | undefined {
   const from = session.work();
-  const spent = (): boolean => session.work() - from >= allowance.left;
+  // Whether `spent` stopped a query: `QuadTree.nearest` asks it only before ranking more.
+  let stopped = false;
+  const spent = (): boolean => {
+    stopped ||= session.work() - from >= allowance.left;
+    return stopped;
+  };
   const found = stuckEnds(tree, ends, failed, opts, { ...mode, spent });
-  const cut = found !== "work" && failed !== undefined && opts.harbourMetres > 0 && spent();
+  const cut = found !== "work" && stopped;
   allowance.spend(session.work() - from);
   return cut ? "cut" : found;
 }

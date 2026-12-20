@@ -166,9 +166,17 @@ export async function gated(
  * limit refuses the trip; the planning API's error (`status`) answers it not planned, as an
  * error in the search does (`notPlanned`), never as a refusal.
  */
-function unfinished(first: Planned, reason: string, work: number, status?: number): Reply {
+function unfinished(
+  first: Planned,
+  reason: string,
+  work: number,
+  status?: number,
+  endReason?: unknown
+): Reply {
+  // A cut's end reason goes with the work limit, for `plan` to state (`stated` in plan.ts).
+  const end = reason === WORK_LIMIT && typeof endReason === "string" ? { endReason } : {};
   return status === undefined
-    ? refused({ ...first.base, reason, gate: { reason }, work })
+    ? refused({ ...first.base, reason, ...end, gate: { reason }, work })
     : notPlanned(status, [reason], work);
 }
 
@@ -207,7 +215,8 @@ async function leavingNow(
     return p.reply;
   }
   if (reasonOf(p.reply) === WORK_LIMIT) {
-    return unfinished(c.first, WORK_LIMIT, work);
+    const end = (p.reply.body as { endReason?: unknown } | null)?.endReason;
+    return unfinished(c.first, WORK_LIMIT, work, undefined, end);
   }
   if (!passesAsPlanned(p.reply)) {
     return withWork(w.note(reason), work);

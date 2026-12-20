@@ -157,9 +157,12 @@ describe("the plan leaving now, cut short or failed, answers that alone", () => 
       .mockResolvedValueOnce({ found: fallen, holds: "now", met: newMet() })
       .mockResolvedValueOnce({ found: cut, holds: "trip", met: newMet() });
     const r = await plan(syntheticApi(chart), { ...input, fallback: true }, NEVER, NOW, opts);
-    const body = r.body as Body;
+    const body = r.body as Body & { endReason?: unknown };
     expect({ status: r.status, route: body.route }).toEqual({ status: 422, route: undefined });
     expect(body.gate?.reason).toBe(WORK_LIMIT);
+    // The gate decides on the work limit; the reply states the end's reason.
+    expect(body.reason).toBe("no water the route check passes within 500 m of the start (LAND)");
+    expect(body.endReason).toBeUndefined();
   });
 
   test("with no work left for it: the work limit, never the fallback route", async () => {
