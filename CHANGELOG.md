@@ -2,7 +2,13 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-20
+
+### Compatibility
+
+- 0.9.0 runs with signalk-underkeel 0.15.0 to 0.17.0. The navigational warnings below need
+  signalk-underkeel 0.17.0 or later, whose route check lists them; with 0.16.0 or earlier,
+  `check.navWarnings` is `{ checked: false, reason }` and the plan is otherwise the same.
 
 ### Added
 
@@ -15,13 +21,17 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Fixed
 
-- A start or destination on land, with no water the route check passes within `harbourMetres`
-  (3 km), is refused for its own reason ("no water the route check passes within 500 m of the
-  start") instead of "the search reached its work limit". The search for water near such an end
-  classified every 10 m square of the 3 km disc, about 12 M work on Open Data Charts in the Turku
-  archipelago, and each retry at the boat's own timing did it again. A plan's handover searches
-  now share one allowance, `harbourShare` (0.25) of `maxWork`. On a 12 M budget, a start on land
-  took 3.7 M work and 3.8 s against 9.6 M and 12.2 s.
+- A start or destination with no water the route check passes nearby, such as a point on land, is
+  refused for its own reason ("no water the route check passes within 500 m of the start") instead
+  of "the search reached its work limit". The search for water to hand over to near such an end
+  classified every 10 m square within `harbourMetres` (3 km), about 12 M work on Open Data Charts
+  in the Turku archipelago, and the retry at the boat's own timing did it again. The searches for
+  water near the ends of one request now share an allowance of a quarter of its work budget
+  (`harbourShare`, not a plugin setting); the tide gate's plans draw on it, the optional second
+  look has its own. A search the allowance stops counts as the work limit in every decision, so no
+  lowest-risk route or retry stands in for it, and the reply names the end it stopped at, as do
+  the tide gate's reason and each alternative listed. On a 12 M budget, a start on land took 3.7 M
+  work and 3.7 s against 9.6 M and 12.2 s; routes whose ends join plan as before.
 
 ## [0.8.0] - 2026-12-09
 
