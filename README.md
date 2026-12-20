@@ -144,7 +144,8 @@ steer it by eye.
 4. signalk-underkeel's route check checks the final route at its departure, each leg at its own
    arrival time. The statuses you see are that check's.
 
-When signalk-underkeel's route check lists navigational warnings (from
+When signalk-underkeel's route check lists navigational warnings (signalk-underkeel 0.17.0 or
+later, from
 [signalk-navwarnings](https://github.com/KEGustafsson/signalk-navwarnings) in the same server),
 the plan's `check.navWarnings` lists those of every part of the route, each once, with the warning
 sources serving the route's waters and their state, and each leg names the keys of its own. They
