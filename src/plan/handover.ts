@@ -18,8 +18,9 @@ import type { Mode, Stuck } from "./search";
  * 2026-12-20). Best first, a query classifies every square nearer than the water it finds: an end
  * with none within `harbourMetres` (a point on land) cost a whole 3 km disc of 10 m squares, about
  * 12 M work, swept again by each retry, and the plan answered the work limit in place of why the
- * end has no water. Spent, a query offers what it found so far, or none: the end's own refusal
- * stands, never a route (invariant 5).
+ * end has no water. Spent, a query offers what it found so far; one that found none for an end
+ * is cut short (`stuckWithin`), which every decision reads as the work limit, so no fallback
+ * stands in for it, and the reply states the end's own reason (invariant 5).
  */
 export class HarbourAllowance {
   constructor(private remaining: number) {}
@@ -140,7 +141,9 @@ export type FailedEnds = { start: boolean; end: boolean } | undefined;
 
 /**
  * `stuckEnds` on `allowance`: its queries stop once they have done the work left in it, and the
- * work they did is taken from it, whatever they found.
+ * work they did is taken from it, whatever they found. "cut" when the allowance ran out before
+ * every end the attempt could not join had a handover: the lookup did not finish, as at the work
+ * limit, so no fallback may stand in for the harbour stage it would have offered.
  */
 export function stuckWithin(
   tree: QuadTree,
@@ -150,12 +153,13 @@ export function stuckWithin(
   opts: PlanOptions,
   mode: Mode & { exhausted: () => boolean },
   allowance: HarbourAllowance
-): Stuck | "work" | undefined {
+): Stuck | "work" | "cut" | undefined {
   const from = session.work();
   const spent = (): boolean => session.work() - from >= allowance.left;
   const found = stuckEnds(tree, ends, failed, opts, { ...mode, spent });
+  const cut = found === undefined && failed !== undefined && opts.harbourMetres > 0 && spent();
   allowance.spend(session.work() - from);
-  return found;
+  return cut ? "cut" : found;
 }
 
 /** Handover candidates for each end a failed attempt could not join, when there are any. */

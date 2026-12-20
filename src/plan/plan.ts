@@ -16,6 +16,7 @@ import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
 import { harbourAllowance } from "./handover";
+import { WORK_LIMIT } from "./search";
 import { counting, unlessStopped, WorkTally } from "./aborted";
 import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
@@ -195,7 +196,8 @@ async function planAt(
     const r = found.refusal;
     const body = {
       ...base,
-      reason: r.reason,
+      // Cut short by the harbour allowance: why the end could not be joined (`endReason`).
+      reason: r.reason === WORK_LIMIT && r.endReason !== undefined ? r.endReason : r.reason,
       ...(r.unverified > 0 && { unverifiedSquares: r.unverified }),
       work: found.work
     };

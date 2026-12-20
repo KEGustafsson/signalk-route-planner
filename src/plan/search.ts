@@ -67,6 +67,8 @@ export type SearchOutcome =
        * end, nearest first, where a harbour stage may hand over (plan §4.1, harbour stage).
        */
       stuck?: Stuck;
+      /** With `WORK_LIMIT` cut by the harbour allowance: the end's reason, the reply's. */
+      endReason?: string;
     };
 
 /** The berth leg's inner point at the start or the destination. */
@@ -320,10 +322,14 @@ async function attempt(
 
 type Searched =
   | { path: LonLat[]; berths: Berths; shortcut?: Shortcut; priced?: Priced; fallback?: string }
-  | { reason: string; stuck?: Stuck };
+  | { reason: string; stuck?: Stuck; endReason?: string };
 
 /** May a search fall back: after its strict attempt, or at once after one refused for `after`. */
 export type Fallback = boolean | { after: string };
+
+/** A handover lookup that did not finish: the work limit; cut by the allowance, `reason` too. */
+const stopped = (h: "work" | "cut", reason: string): Searched =>
+  h === "cut" ? { reason: WORK_LIMIT, endReason: reason } : { reason: WORK_LIMIT };
 
 /** A strict search cut short, or bounded by a route in hand, looks for no fallback. */
 const fallsBack = (how: Fallback, reason: string): boolean =>
@@ -338,14 +344,8 @@ async function searchTree(
   session: Session,
   ends: [LonLat, LonLat],
   opts: PlanOptions,
-  how: {
-    rule: PassRule;
-    fallback: Fallback;
-    berth: number;
-    pref?: Preferred;
-    narrow?: Narrow;
-    harbour?: HarbourAllowance;
-  }
+  how: { rule: PassRule; fallback: Fallback; berth: number; pref?: Preferred; narrow?: Narrow },
+  allowance: HarbourAllowance
 ): Promise<Searched> {
   const cost = riskCostOf(opts, how.rule);
   const { pref, narrow } = how;
@@ -374,12 +374,11 @@ async function searchTree(
   // Refused only at an end: the harbour stage plans that end in its own small region, so
   // the route stays strict and no fallback floods the whole region (plan §4.1).
   const exhausted = () => session.work() >= opts.maxWork * opts.searchShare;
-  const allowance = how.harbour ?? harbourAllowance(opts);
   const near = (failed: FailedEnds, mode: Mode) =>
     stuckWithin(tree, session, ends, failed, opts, { ...mode, exhausted }, allowance);
   const handover = near(strict.stuck, strictMode(how.rule));
-  if (handover === "work") {
-    return { reason: WORK_LIMIT };
+  if (typeof handover === "string") {
+    return stopped(handover, strict.reason);
   }
   if (handover) {
     return { reason: strict.reason, stuck: handover };
@@ -400,8 +399,8 @@ async function searchTree(
     return { reason: WORK_LIMIT };
   }
   const fallen = again ? near(again.stuck, fallbackMode()) : undefined;
-  if (fallen === "work") {
-    return { reason: WORK_LIMIT };
+  if (typeof fallen === "string") {
+    return stopped(fallen, strict.reason);
   }
   return { reason: strict.reason, ...(fallen && { stuck: fallen }) };
 }
@@ -427,14 +426,15 @@ export async function searchRoute(
   const cost = riskCostOf(opts, rule);
   const { tree, pref, narrow, shapeError } = treeFor(session, [from, to], opts, rule, cost);
   const spent = (): boolean => session.work() >= opts.maxWork;
-  const refuse = (reason: string, stuck?: Stuck): SearchOutcome => ({
+  const refuse = (reason: string, stuck?: Stuck, endReason?: string): SearchOutcome => ({
     ok: false,
     reason,
     direct,
     squares: tree?.classified ?? 0,
     unverified: tree?.unverified ?? 0,
     work: session.work(),
-    ...(stuck && { stuck })
+    ...(stuck && { stuck }),
+    ...(endReason !== undefined && { endReason })
   });
   if (keepsDirect(direct, { rule, opts, cost, tree, pref, narrow, stop: spent }, [from, to])) {
     // Classifying its narrow water may have spent the work, and stopped before it was done.
@@ -445,16 +445,16 @@ export async function searchRoute(
   if (!tree) {
     return refuse(shapeError as string);
   }
-  const found = await searchTree(tree, session, [from, to], opts, {
-    rule,
-    fallback,
-    berth,
-    pref,
-    narrow,
-    ...(harbour && { harbour })
-  });
+  const found = await searchTree(
+    tree,
+    session,
+    [from, to],
+    opts,
+    { rule, fallback, berth, pref, narrow },
+    harbour ?? harbourAllowance(opts)
+  );
   if ("reason" in found) {
-    return refuse(found.reason, found.stuck);
+    return refuse(found.reason, found.stuck, found.endReason);
   }
   const coordinates = await pull(
     found.path,

@@ -310,6 +310,19 @@ describe("harbour allowance in a plan", () => {
     expect(body.work).toBeLessThan(opts.maxWork * opts.searchShare);
   });
 
+  test("with fallback, a start whose lookup the allowance cut short is offered no fallback route", async () => {
+    // A shoal 1.2 km across round the start: the fallback may cross it, the strict search may
+    // not, and the allowance stops the lookup for strict water past it. A lookup cut short never
+    // showed there is no strict harbour way out, so no fallback stands in for one.
+    const shoal: Chart = { obstacles: [], shallows: [{ x: 0, y: 0, r: 600 }] };
+    const tiny = { ...opts, harbourShare: 0.01 };
+    const r = await plan(syntheticApi(shoal), { ...request, fallback: true }, NEVER, NOW, tiny);
+    const body = r.body as Body;
+    expect(r.status).toBe(422);
+    expect(body.reason).toMatch(/within 500 m of the start/);
+    expect(body.route).toBeUndefined();
+  });
+
   test("with no allowance left over, the same start answers the work limit as before", async () => {
     // The whole plan's work for the handover: the disc outgrows the search's share.
     const r = await plan(syntheticApi(chart), request, NEVER, NOW, { ...opts, harbourShare: 1 });

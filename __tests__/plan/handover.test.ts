@@ -79,7 +79,7 @@ describe("harbour allowance", () => {
   const START = { start: true, end: false };
   const exhausted = () => false;
 
-  test("an end with no water stops at the allowance and offers no handover", () => {
+  test("an end with no water stops at the allowance, cut short, and offers no handover", () => {
     const { tree, session } = countedTree(LAND, 256);
     const allowance = new HarbourAllowance(2000);
     const found = stuckWithin(
@@ -91,14 +91,15 @@ describe("harbour allowance", () => {
       { ...STRICT, exhausted },
       allowance
     );
-    expect(found).toBeUndefined();
+    // Cut, not finished: a fallback may not stand in for a handover it did not look for.
+    expect(found).toBe("cut");
     // Stopped within one box of the allowance, where the whole disc is about 7 900 squares.
     expect(session.work()).toBeGreaterThanOrEqual(2000);
     expect(session.work()).toBeLessThanOrEqual(2001);
     expect(allowance.left).toBe(0);
   });
 
-  test("the same disc swept whole without an allowance, for scale", () => {
+  test("the same disc swept whole without an allowance finds none, for scale", () => {
     const { tree, session } = countedTree(LAND, 256);
     expect(stuckEnds(tree, ends(tree), START, opts, { ...STRICT, exhausted })).toBeUndefined();
     expect(session.work()).toBeGreaterThan(7000);
@@ -119,7 +120,7 @@ describe("harbour allowance", () => {
       { ...STRICT, exhausted },
       allowance
     );
-    expect(found).toBeUndefined();
+    expect(found).toBe("cut");
     expect(b.session.work()).toBe(0);
   });
 
@@ -155,7 +156,7 @@ describe("harbour allowance", () => {
       allowance
     );
     expect(found).toEqual(before);
-    expect(found !== "work" && found?.start?.length).toBeGreaterThan(0);
+    expect(typeof found === "object" && found.start?.length).toBeGreaterThan(0);
     expect(allowance.left).toBe(1_000_000 - session.work());
   });
 
@@ -173,7 +174,7 @@ describe("harbour allowance", () => {
       { ...STRICT, exhausted },
       nearestOnly
     );
-    expect(found !== "work" && found?.start).toHaveLength(1);
+    expect(typeof found === "object" && found.start).toHaveLength(1);
   });
 });
 
