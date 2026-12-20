@@ -15,6 +15,9 @@ import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
+import type { HarbourAllowance } from "./handover";
+import { harbourAllowance } from "./handover";
+import { WORK_LIMIT } from "./search";
 import { counting, unlessStopped, WorkTally } from "./aborted";
 import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
@@ -138,7 +141,8 @@ async function planAt(
   now: number,
   opts: PlanOptions,
   reuse: readonly Met[] = [],
-  lines: LineMemo = new LineMemo()
+  lines: LineMemo = new LineMemo(),
+  shared?: HarbourAllowance
 ): Promise<Planned> {
   const d = haversine(input.from, input.to);
   const window = Math.ceil(
@@ -160,7 +164,19 @@ async function planAt(
   };
   const own = requestOptions(opts, input);
   const { riskWeight } = own;
-  const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true, lines };
+  // One harbour allowance for the plan, its retries at the boat's own timing and, given `shared`,
+  // the request's other plans (the tide gate's) drawing on it too.
+  const harbour = shared ?? harbourAllowance(own);
+  const st = {
+    api,
+    params,
+    signal,
+    opts: own,
+    rule,
+    fallback: input.fallback === true,
+    lines,
+    harbour
+  };
   const { found, holds, met } = await nowStages(st, input, window, reuse);
   if ("error" in found) {
     return {
@@ -184,6 +200,8 @@ async function planAt(
     const body = {
       ...base,
       reason: r.reason,
+      // Cut short by the harbour allowance: the end's reason, stated by `plan` alone (`stated`).
+      ...(r.reason === WORK_LIMIT && r.endReason !== undefined && { endReason: r.endReason }),
       ...(r.unverified > 0 && { unverifiedSquares: r.unverified }),
       work: found.work
     };
@@ -237,7 +255,39 @@ export function plan(
   tally: WorkTally = new WorkTally()
 ): Promise<Reply> {
   const counted = counting(api, tally);
-  return unlessStopped(signal, tally, () => planOf(counted, input, signal, now, opts));
+  return unlessStopped(signal, tally, () => planOf(counted, input, signal, now, opts)).then(stated);
+}
+
+/**
+ * `r` as the plan answers it: a work-limit refusal that the harbour allowance cut short states the
+ * end's reason (`endReason`) in its place, in the reply, its gate and each alternative. Only here, once every step is done: the tide gate and
+ * the ladder read the reply's reason as the work limit (CodeRabbit on PR #58).
+ */
+function stated(r: Reply): Reply {
+  const body = r.body as { alternatives?: unknown; gate?: unknown } | null;
+  if (body === null || typeof body !== "object") {
+    return r;
+  }
+  return {
+    ...r,
+    body: {
+      ...statedReason(body),
+      ...(Array.isArray(body.alternatives) && {
+        alternatives: body.alternatives.map(statedReason)
+      }),
+      ...(body.gate !== undefined && { gate: statedReason(body.gate) })
+    }
+  };
+}
+
+/** `o` with its work-limit `reason` the cut's `endReason`, and no `endReason` left. */
+function statedReason(o: unknown): object {
+  if (typeof o !== "object" || o === null || !("endReason" in o)) {
+    return o as object;
+  }
+  const { endReason, ...rest } = o as { reason?: unknown; endReason?: unknown };
+  const cut = rest.reason === WORK_LIMIT && typeof endReason === "string";
+  return cut ? { ...rest, reason: endReason } : rest;
 }
 
 async function planOf(
@@ -267,7 +317,10 @@ async function planOf(
   if (input.alternatives === true) {
     return alternatives(api, input, signal, now, opts, lines);
   }
-  const first = await planAt(api, input, signal, now, opts, [], lines);
+  // One harbour allowance for the request: the tide gate's plans do not restart a lookup the
+  // first plan's allowance cut short (CodeRabbit on PR #58).
+  const harbour = harbourAllowance(requestOptions(opts, input));
+  const first = await planAt(api, input, signal, now, opts, [], lines, harbour);
   const latest = input.latestDeparture;
   // A first plan the provider failed is answered as it is: the gate's answers fall back to the
   // first plan's reply, which must be a route or a refusal (`failureOr`).
@@ -278,7 +331,7 @@ async function planOf(
     return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
   }
   const planner: Planner = {
-    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines),
+    planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines, harbour),
     proved
   };
   return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);

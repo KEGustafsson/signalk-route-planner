@@ -55,7 +55,14 @@ async function wayRound(
   const passage = lengthOf(p.coordinates);
   // By length alone as by the mode's costs, the way round must be shorter than this.
   const bound = passage + c.margin;
-  const opts = { ...c.st.opts, maxWork: c.budget, lengthBound: bound, plainBound: bound };
+  // No handover lookup: a refusal here is dropped, the free water it names with it.
+  const opts = {
+    ...c.st.opts,
+    maxWork: c.budget,
+    lengthBound: bound,
+    plainBound: bound,
+    harbourMetres: 0
+  };
   const o = await searchRoute(s, a, b, opts, c.st.rule, false);
   if (!o.ok || o.fallback !== undefined || s.work() >= c.budget) {
     return undefined;

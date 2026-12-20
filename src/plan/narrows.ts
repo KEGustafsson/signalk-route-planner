@@ -209,7 +209,7 @@ export async function mainSearch(
 ): Promise<SessionResult<Main>> {
   if (!narrowsOn(st, xteLimit)) {
     return st.api.session(st.params, st.signal, (s) =>
-      searchRoute(s, ends[0], ends[1], { ...st.opts, ...opts }, st.rule, st.fallback)
+      searchRoute(s, ends[0], ends[1], { ...st.opts, ...opts }, st.rule, st.fallback, 0, st.harbour)
     );
   }
   const budget = opts.maxWork ?? st.opts.maxWork;
@@ -235,7 +235,9 @@ export async function mainSearch(
       ends[1],
       { ...search, ...(bounded && { lengthBound: bound, plainBound: plain }) },
       st.rule,
-      st.fallback && !bounded
+      st.fallback && !bounded,
+      0,
+      st.harbour
     );
     const chosen = shorter(o, f, { slack: slack(st), work: s.work() });
     return { ...chosen, rival: rivalOf(st, o, f, chosen, search.lengthBound) };

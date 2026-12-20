@@ -206,9 +206,14 @@ describe("harbour stage", () => {
     const used = (full.body as unknown as { work: number }).work;
     expect(full.r.status).toBe(200);
     // With the budget at 60 % of what the four sessions used together, a later stage
-    // reaches the limit and the plan is refused, not offered past it.
+    // reaches the limit and the plan is refused, not offered past it. The whole budget is the
+    // harbour lookup's too: the allowance is not what this measures.
     expect(full.api.sessions).toHaveLength(4);
-    const tight = await planFrom(at(20, 0), { ...HARBOUR, maxWork: Math.floor(used * 0.6) });
+    const tight = await planFrom(at(20, 0), {
+      ...HARBOUR,
+      maxWork: Math.floor(used * 0.6),
+      harbourShare: 1
+    });
     expect(tight.r.status).toBe(422);
     expect(tight.body.reason).toMatch(/work limit/);
   });
@@ -216,8 +221,13 @@ describe("harbour stage", () => {
   test("a harbour stage that runs out of work refuses with the work limit itself", async () => {
     const full = await planFrom(at(20, 0));
     const used = (full.body as unknown as { work: number }).work;
-    // At 70 % the main search finishes and the harbour stage at the start runs out.
-    const tight = await planFrom(at(20, 0), { ...HARBOUR, maxWork: Math.floor(used * 0.7) });
+    // At 70 % the main search finishes and the harbour stage at the start runs out (the whole
+    // budget the harbour lookup's too, as above).
+    const tight = await planFrom(at(20, 0), {
+      ...HARBOUR,
+      maxWork: Math.floor(used * 0.7),
+      harbourShare: 1
+    });
     expect(tight.api.sessions).toHaveLength(2);
     expect(tight.r.status).toBe(422);
     expect(tight.body.reason).toBe(WORK_LIMIT);
@@ -286,5 +296,88 @@ describe("harbour stage", () => {
     expect(r.status).toBe(422);
     expect(body.reason).toMatch(/work limit/);
     expect(api.sessions).toHaveLength(1);
+  });
+});
+
+/**
+ * A point on land with no water within the harbour stage's reach (2026-12-20): the handover
+ * query classified every 10 m square of the 3 km disc, more work than the plan had, and the plan
+ * answered the work limit. On its harbour allowance it answers why the end has no water.
+ */
+describe("harbour allowance in a plan", () => {
+  // An island 8 km across; the start in its middle, the destination at sea east of it.
+  const chart: Chart = { obstacles: [{ x: 0, y: 0, r: 4000 }] };
+  const request = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+  const opts = { ...HARBOUR, maxWork: 6_000_000 };
+
+  test("a start far inland is refused for its own reason, not the work limit", async () => {
+    const r = await plan(syntheticApi(chart), request, NEVER, NOW, opts);
+    const body = r.body as Body & { work: number };
+    expect(r.status).toBe(422);
+    expect(body.reason).not.toBe(WORK_LIMIT);
+    expect(body.reason).toMatch(/within 500 m of the start/);
+    // The handover queries stopped at their share: the plan kept well inside its work.
+    expect(body.work).toBeLessThan(opts.maxWork * opts.searchShare);
+  });
+
+  test("with fallback, a start whose lookup the allowance cut short is offered no fallback route", async () => {
+    // A shoal 1.2 km across round the start: the fallback may cross it, the strict search may
+    // not, and the allowance stops the lookup for strict water past it. A lookup cut short never
+    // showed there is no strict harbour way out, so no fallback stands in for one.
+    const shoal: Chart = { obstacles: [], shallows: [{ x: 0, y: 0, r: 600 }] };
+    const tiny = { ...opts, harbourShare: 0.01 };
+    const r = await plan(syntheticApi(shoal), { ...request, fallback: true }, NEVER, NOW, tiny);
+    const body = r.body as Body;
+    expect(r.status).toBe(422);
+    expect(body.reason).toMatch(/within 500 m of the start/);
+    expect(body.route).toBeUndefined();
+  });
+
+  test("the tide gate's plans draw on the same allowance and do not look again", async () => {
+    // Asked with a latest departure, the gate plans again with the fallback when the first plan
+    // has no route: on the request's one allowance, its lookup is cut at once.
+    const plain = await plan(syntheticApi(chart), request, NEVER, NOW, opts);
+    const gated = await plan(
+      syntheticApi(chart),
+      { ...request, latestDeparture: NOW + 6 * 3_600_000 },
+      NEVER,
+      NOW,
+      opts
+    );
+    const work = (r: typeof plain) => (r.body as { work: number }).work;
+    expect(gated.status).toBe(422);
+    expect((gated.body as Body).reason).toMatch(/within 500 m of the start/);
+    expect(work(gated)).toBe(work(plain));
+  });
+
+  test("each alternative listed states the end's reason, not the work limit", async () => {
+    const r = await plan(syntheticApi(chart), { ...request, alternatives: true }, NEVER, NOW, opts);
+    const listed = (r.body as { alternatives: { reason?: string; endReason?: unknown }[] })
+      .alternatives;
+    expect(listed).toHaveLength(3);
+    for (const a of listed) {
+      expect(a.reason).toMatch(/within 500 m of the start/);
+      expect(a.endReason).toBeUndefined();
+    }
+  });
+
+  test("a cut at the destination is refused for the destination, not for the start", async () => {
+    // Neither end joins: the start's lookup finds the water off its small island, the
+    // destination's, in the middle of the large one, is cut.
+    const both: Chart = {
+      obstacles: [
+        { x: 0, y: 0, r: 300 },
+        { x: 12000, y: 0, r: 4000 }
+      ]
+    };
+    const r = await plan(syntheticApi(both), { ...request, to: at(12000, 0) }, NEVER, NOW, opts);
+    expect(r.status).toBe(422);
+    expect((r.body as Body).reason).toMatch(/within 500 m of the destination/);
+  });
+
+  test("with no allowance left over, the same start answers the work limit as before", async () => {
+    // The whole plan's work for the handover: the disc outgrows the search's share.
+    const r = await plan(syntheticApi(chart), request, NEVER, NOW, { ...opts, harbourShare: 1 });
+    expect((r.body as Body).reason).toBe(WORK_LIMIT);
   });
 });

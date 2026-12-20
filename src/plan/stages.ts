@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanningApiV1, SessionParams, SessionResult, Verdict } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
+import type { HarbourAllowance } from "./handover";
 import type { LineMemo } from "./line-base";
 import { CHOICE_MARGIN, replaces, termsOf } from "./choice";
 import { eased, easedAcross } from "./joint";
@@ -65,6 +66,8 @@ export interface Stage {
   reserve?: number;
   /** The plan's line bases (`LineMemo`), shared by its fairway stages; absent, each its own. */
   lines?: LineMemo;
+  /** The plan's harbour allowance, shared by its searches; absent, each search its own. */
+  harbour?: HarbourAllowance;
 }
 
 /**
@@ -293,11 +296,14 @@ export async function stages(
   if (st.opts.riskWeight > 0 || st.opts.preferLines) {
     return found;
   }
+  // A look is itself optional: it keeps nothing back, and spends none of the plan's harbour
+  // allowance, which the strict searches after it still need; each of its searches has one of its
+  // own, on the look's work (CodeRabbit on PR #58).
+  const { harbour: _plans, ...look } = st;
   return secondLook(
     found,
-    // A look is itself optional: it keeps nothing back.
     (a, b, maxWork) =>
-      stagesOnce({ ...st, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
+      stagesOnce({ ...look, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
     {
       maxWork: budget.maxWork,
       ...termsOf(st.opts),

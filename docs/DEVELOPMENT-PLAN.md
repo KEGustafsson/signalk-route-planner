@@ -296,7 +296,23 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     its work limit refuses the plan with it, as every search does (invariant 5). The review
     proposed the whole trip at the harbour corridor the first search used; on the Miami Beach
     Marina trial its fallback search queried every 10 m square of the region, 35 M work against
-    6 M, so it stays at the request's corridor (2026-12-07). The main search then runs between the handover points, and every
+    6 M, so it stays at the request's corridor (2026-12-07). The handover queries of one request,
+    its retries at the boat's own timing and the tide gate's plans included, share one allowance,
+    `harbourShare` of `maxWork` (decision, 2026-12-20; each alternative of `alternatives` is a plan
+    of its own and has its own, and the second look, optional, spends none of it: each of its
+    searches has its own, so a look whose answer is dropped leaves the strict searches after it
+    what they need): an end on land with no water within `harbourMetres` had every
+    10 m square of the 3 km disc classified, about 12 M work on Open Data Charts, swept again by
+    the retry, and the plan answered the work limit. A lookup the allowance stops did not
+    finish, whatever water it found so far (one that finished on the allowance's last work did), and
+    every decision reads it as the work limit: no
+    fallback search or route, and no harbour stage to handovers ranked on part of the water,
+    stands in for it, the retry at the boat's own timing does not run, and the tide gate reads
+    the reply as the work limit. The gate still plans once more with the fallback when the first
+    plan left work (`toTime`), on the request's allowance, so that plan's lookup is cut at once
+    (CodeRabbit on PR #58). Only `plan` itself, once every step is done, states why the end the
+    lookup was cut at could not be joined (`endReason`) in place of the work limit's, in the reply,
+    its gate and each alternative listed. The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.
     The harbour stage and the main search each find the shortest way of their own, to and from

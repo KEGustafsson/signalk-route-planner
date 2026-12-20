@@ -68,7 +68,14 @@ export function listing(
   tried: readonly { name: string; reply: Reply }[]
 ): object {
   if (reply.status !== 200) {
-    return { name, riskWeight, reason: reasonOf(reply) };
+    // A cut's end reason goes with it, for `plan` to state (`stated` in plan.ts).
+    const end = (reply.body as { endReason?: unknown } | null)?.endReason;
+    return {
+      name,
+      riskWeight,
+      reason: reasonOf(reply),
+      ...(end !== undefined && { endReason: end })
+    };
   }
   const o = reply.body as Offered;
   const key = JSON.stringify(o.route.coordinates);
