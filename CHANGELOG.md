@@ -13,6 +13,16 @@ All notable changes to signalk-route-planner are documented here.
   a part's check did not list them, `check.navWarnings` is `{ checked: false, reason }` (plan
   §4.6).
 
+### Fixed
+
+- A start or destination on land, with no water the route check passes within `harbourMetres`
+  (3 km), is refused for its own reason ("no water the route check passes within 500 m of the
+  start") instead of "the search reached its work limit". The search for water near such an end
+  classified every 10 m square of the 3 km disc, about 12 M work on Open Data Charts in the Turku
+  archipelago, and each retry at the boat's own timing did it again. A plan's handover searches
+  now share one allowance, `harbourShare` (0.25) of `maxWork`. On a 12 M budget, a start on land
+  took 3.7 M work and 3.8 s against 9.6 M and 12.2 s.
+
 ## [0.8.0] - 2026-12-09
 
 ### Compatibility

@@ -24,7 +24,8 @@ import type { Guide } from "../search/guide";
 import { memoBoxes } from "../search/guide";
 import { ashore, toward } from "./ashore";
 import { between } from "./between";
-import { stuckEnds } from "./handover";
+import type { FailedEnds, HarbourAllowance } from "./handover";
+import { harbourAllowance, stuckWithin } from "./handover";
 import type { Mode } from "./modes";
 import { fallbackMode, narrowing, preferring, riskCostOf, strictMode } from "./modes";
 import { pricedPull } from "./priced";
@@ -337,7 +338,14 @@ async function searchTree(
   session: Session,
   ends: [LonLat, LonLat],
   opts: PlanOptions,
-  how: { rule: PassRule; fallback: Fallback; berth: number; pref?: Preferred; narrow?: Narrow }
+  how: {
+    rule: PassRule;
+    fallback: Fallback;
+    berth: number;
+    pref?: Preferred;
+    narrow?: Narrow;
+    harbour?: HarbourAllowance;
+  }
 ): Promise<Searched> {
   const cost = riskCostOf(opts, how.rule);
   const { pref, narrow } = how;
@@ -366,10 +374,10 @@ async function searchTree(
   // Refused only at an end: the harbour stage plans that end in its own small region, so
   // the route stays strict and no fallback floods the whole region (plan §4.1).
   const exhausted = () => session.work() >= opts.maxWork * opts.searchShare;
-  const handover = stuckEnds(tree, ends, strict.stuck, opts, {
-    ...strictMode(how.rule),
-    exhausted
-  });
+  const allowance = how.harbour ?? harbourAllowance(opts);
+  const near = (failed: FailedEnds, mode: Mode) =>
+    stuckWithin(tree, session, ends, failed, opts, { ...mode, exhausted }, allowance);
+  const handover = near(strict.stuck, strictMode(how.rule));
   if (handover === "work") {
     return { reason: WORK_LIMIT };
   }
@@ -391,19 +399,18 @@ async function searchTree(
   if (again?.reason === WORK_LIMIT) {
     return { reason: WORK_LIMIT };
   }
-  const near = again
-    ? stuckEnds(tree, ends, again.stuck, opts, { ...fallbackMode(), exhausted })
-    : undefined;
-  if (near === "work") {
+  const fallen = again ? near(again.stuck, fallbackMode()) : undefined;
+  if (fallen === "work") {
     return { reason: WORK_LIMIT };
   }
-  return { reason: strict.reason, ...(near && { stuck: near }) };
+  return { reason: strict.reason, ...(fallen && { stuck: fallen }) };
 }
 
 /**
  * The search between `from` and `to`. `berth` > 0 lets each end join by a berth leg of at
  * most that many metres (the harbour stage); `opts.harbourMetres` > 0 makes a refusal at an
- * end name the free water near it (`stuck`).
+ * end name the free water near it (`stuck`), on `harbour`, the plan's harbour allowance (absent,
+ * one of this search's own).
  */
 export async function searchRoute(
   chart: Session,
@@ -412,7 +419,8 @@ export async function searchRoute(
   opts: PlanOptions,
   rule: PassRule = OK_ONLY,
   fallback: Fallback = false,
-  berth = 0
+  berth = 0,
+  harbour?: HarbourAllowance
 ): Promise<SearchOutcome> {
   const session = memoBoxes(chart);
   const direct = checkLeg(session, from, to);
@@ -442,7 +450,8 @@ export async function searchRoute(
     fallback,
     berth,
     pref,
-    narrow
+    narrow,
+    ...(harbour && { harbour })
   });
   if ("reason" in found) {
     return refuse(found.reason, found.stuck);

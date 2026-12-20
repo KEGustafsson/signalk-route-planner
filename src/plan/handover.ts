@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { EARTH_RADIUS, haversine } from "../foundation/geo";
+import type { Session } from "../oracle/contract";
 import type { QuadNode, QuadTree } from "../search/quadtree";
 import { centre } from "../search/quadtree";
 import type { PlanOptions } from "./options";
@@ -7,8 +8,44 @@ import type { Mode, Stuck } from "./search";
 
 /**
  * Where a harbour stage may hand over (plan §4.1, harbour stage): free water near an end the
- * search could not join, chosen best first within the search's share of the work.
+ * search could not join, chosen best first within the search's share of the work and the plan's
+ * harbour allowance.
  */
+
+/**
+ * The work one plan's handover queries may still do (`PlanOptions.harbourShare`), shared by
+ * every search of the plan, its retries at the boat's own timing included (decision,
+ * 2026-12-20). Best first, a query classifies every square nearer than the water it finds: an end
+ * with none within `harbourMetres` (a point on land) cost a whole 3 km disc of 10 m squares, about
+ * 12 M work, swept again by each retry, and the plan answered the work limit in place of why the
+ * end has no water. Spent, a query offers what it found so far, or none: the end's own refusal
+ * stands, never a route (invariant 5).
+ */
+export class HarbourAllowance {
+  constructor(private remaining: number) {}
+
+  get left(): number {
+    return this.remaining;
+  }
+
+  /** Takes `work` off what is left; anything but a positive count takes nothing. */
+  spend(work: number): void {
+    if (Number.isFinite(work) && work > 0) {
+      this.remaining = Math.max(0, this.remaining - work);
+    }
+  }
+}
+
+/** A plan's harbour allowance: `harbourShare` of its `maxWork`. */
+export const harbourAllowance = (opts: PlanOptions): HarbourAllowance =>
+  new HarbourAllowance(Math.max(0, Math.min(1, opts.harbourShare)) * opts.maxWork);
+
+/**
+ * What stops a handover query: `exhausted`, the search's share of the work, which refuses the
+ * plan at the work limit; `spent`, the harbour allowance, after which the query offers what it
+ * has found.
+ */
+type Limits = { exhausted: () => boolean; spent?: () => boolean };
 
 /**
  * Squares near `p`, within `harbourMetres`, that `mode` may enter, as their centres: where a
@@ -21,7 +58,7 @@ function handovers(
   p: LonLat,
   other: LonLat,
   opts: PlanOptions,
-  mode: Mode & { exhausted: () => boolean }
+  mode: Mode & Limits
 ): LonLat[] | "work" {
   const [ux, uy] = tree.units(p);
   const within =
@@ -31,15 +68,17 @@ function handovers(
       return haversine(p, tree.lonLat(c[0], c[1])) <= metres;
     };
   // Best first, as `access`: only squares nearer than the candidates are classified, and
-  // the query stops at the search's share of the work, the search with it. Only usable
-  // handovers count, so one whose centre is out of range does not crowd out a nearer one.
+  // the query stops at the search's share of the work, the search with it, or at the harbour
+  // allowance. Only usable handovers count, so one whose centre is out of range does not crowd
+  // out a nearer one.
+  const stop = (): boolean => mode.exhausted() || mode.spent?.() === true;
   const [first] = tree.nearest(
     ux,
     uy,
     reach(tree, p, opts.harbourMetres),
     (n) => mode.enter(n) && within(opts.harbourMetres)(n),
     1,
-    mode.exhausted
+    stop
   );
   if (mode.exhausted()) {
     return "work";
@@ -58,13 +97,14 @@ function handovers(
     reach(tree, p, metres),
     (n) => mode.enter(n) && within(metres)(n),
     2 * HANDOVERS,
-    mode.exhausted,
+    stop,
     tree.units(other)
   );
   if (mode.exhausted()) {
     return "work";
   }
-  return found
+  // The allowance spent before the second query reached the nearest again: the nearest alone.
+  return (found.length > 0 ? found : [first])
     .map((n) => {
       const c = centre(n);
       const cl = tree.lonLat(c[0], c[1]);
@@ -95,13 +135,36 @@ function reach(tree: QuadTree, p: LonLat, metres: number): number {
 /** Handovers not much farther than the nearest: a harbour stage costs about its region's area. */
 const nearby = (nearest: number): number => Math.max(1.5 * nearest, nearest + 300);
 
+/** The ends an attempt could not join, when it failed at one. */
+export type FailedEnds = { start: boolean; end: boolean } | undefined;
+
+/**
+ * `stuckEnds` on `allowance`: its queries stop once they have done the work left in it, and the
+ * work they did is taken from it, whatever they found.
+ */
+export function stuckWithin(
+  tree: QuadTree,
+  session: Session,
+  ends: [LonLat, LonLat],
+  failed: FailedEnds,
+  opts: PlanOptions,
+  mode: Mode & { exhausted: () => boolean },
+  allowance: HarbourAllowance
+): Stuck | "work" | undefined {
+  const from = session.work();
+  const spent = (): boolean => session.work() - from >= allowance.left;
+  const found = stuckEnds(tree, ends, failed, opts, { ...mode, spent });
+  allowance.spend(session.work() - from);
+  return found;
+}
+
 /** Handover candidates for each end a failed attempt could not join, when there are any. */
 export function stuckEnds(
   tree: QuadTree,
   ends: [LonLat, LonLat],
-  failed: { start: boolean; end: boolean } | undefined,
+  failed: FailedEnds,
   opts: PlanOptions,
-  mode: Mode & { exhausted: () => boolean }
+  mode: Mode & Limits
 ): Stuck | "work" | undefined {
   if (!failed || opts.harbourMetres <= 0) {
     return undefined;

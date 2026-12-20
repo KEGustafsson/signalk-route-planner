@@ -15,6 +15,7 @@ import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
 import { gated, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
+import { harbourAllowance } from "./handover";
 import { counting, unlessStopped, WorkTally } from "./aborted";
 import { preparedOf } from "./prepare";
 import { listing, overBudget, refusal, routeRisk } from "./risk";
@@ -160,7 +161,18 @@ async function planAt(
   };
   const own = requestOptions(opts, input);
   const { riskWeight } = own;
-  const st = { api, params, signal, opts: own, rule, fallback: input.fallback === true, lines };
+  // One harbour allowance for the plan: its retries at the boat's own timing draw on it too.
+  const harbour = harbourAllowance(own);
+  const st = {
+    api,
+    params,
+    signal,
+    opts: own,
+    rule,
+    fallback: input.fallback === true,
+    lines,
+    harbour
+  };
   const { found, holds, met } = await nowStages(st, input, window, reuse);
   if ("error" in found) {
     return {

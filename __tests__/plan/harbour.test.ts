@@ -288,3 +288,31 @@ describe("harbour stage", () => {
     expect(api.sessions).toHaveLength(1);
   });
 });
+
+/**
+ * A point on land with no water within the harbour stage's reach (2026-12-20): the handover
+ * query classified every 10 m square of the 3 km disc, more work than the plan had, and the plan
+ * answered the work limit. On its harbour allowance it answers why the end has no water.
+ */
+describe("harbour allowance in a plan", () => {
+  // An island 8 km across; the start in its middle, the destination at sea east of it.
+  const chart: Chart = { obstacles: [{ x: 0, y: 0, r: 4000 }] };
+  const request = { from: at(0, 0), to: at(6000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+  const opts = { ...HARBOUR, maxWork: 6_000_000 };
+
+  test("a start far inland is refused for its own reason, not the work limit", async () => {
+    const r = await plan(syntheticApi(chart), request, NEVER, NOW, opts);
+    const body = r.body as Body & { work: number };
+    expect(r.status).toBe(422);
+    expect(body.reason).not.toBe(WORK_LIMIT);
+    expect(body.reason).toMatch(/within 500 m of the start/);
+    // The handover queries stopped at their share: the plan kept well inside its work.
+    expect(body.work).toBeLessThan(opts.maxWork * opts.searchShare);
+  });
+
+  test("with no allowance left over, the same start answers the work limit as before", async () => {
+    // The whole plan's work for the handover: the disc outgrows the search's share.
+    const r = await plan(syntheticApi(chart), request, NEVER, NOW, { ...opts, harbourShare: 1 });
+    expect((r.body as Body).reason).toBe(WORK_LIMIT);
+  });
+});

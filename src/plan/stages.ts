@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import type { PlanningApiV1, SessionParams, SessionResult, Verdict } from "../oracle/contract";
 import type { PassRule } from "../search/passes";
+import type { HarbourAllowance } from "./handover";
 import type { LineMemo } from "./line-base";
 import { CHOICE_MARGIN, replaces, termsOf } from "./choice";
 import { eased, easedAcross } from "./joint";
@@ -65,6 +66,8 @@ export interface Stage {
   reserve?: number;
   /** The plan's line bases (`LineMemo`), shared by its fairway stages; absent, each its own. */
   lines?: LineMemo;
+  /** The plan's harbour allowance, shared by its searches; absent, each search its own. */
+  harbour?: HarbourAllowance;
 }
 
 /**

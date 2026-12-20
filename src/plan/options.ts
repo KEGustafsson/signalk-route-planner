@@ -116,6 +116,12 @@ export interface PlanOptions {
   wideMargin: number;
   /** The harbour stage reaches at most this far from its end, metres. */
   harbourMetres: number;
+  /**
+   * The share of `maxWork` one plan's searches for a harbour handover may do in all
+   * (`HarbourAllowance`): past it, an end with no handover found is refused for its own reason,
+   * not the work limit.
+   */
+  harbourShare: number;
   /** The harbour stage's region reaches past its end and its handover by this, metres. */
   harbourMargin: number;
   /**
@@ -209,6 +215,7 @@ export const DEFAULT_PLAN: PlanOptions = {
   narrowWeightLines: 1,
   wideMargin: 0,
   harbourMetres: 3000,
+  harbourShare: 0.25,
   harbourMargin: 300,
   berthMetres: 40,
   waitSwing: 60,
