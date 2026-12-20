@@ -299,7 +299,9 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     6 M, so it stays at the request's corridor (2026-12-07). The handover queries of one request,
     its retries at the boat's own timing and the tide gate's plans included, share one allowance,
     `harbourShare` of `maxWork` (decision, 2026-12-20; each alternative of `alternatives` is a plan
-    of its own and has its own): an end on land with no water within `harbourMetres` had every
+    of its own and has its own, and the second look, optional, spends none of it: each of its
+    searches has its own, so a look whose answer is dropped leaves the strict searches after it
+    what they need): an end on land with no water within `harbourMetres` had every
     10 m square of the 3 km disc classified, about 12 M work on Open Data Charts, swept again by
     the retry, and the plan answered the work limit. A lookup the allowance stops did not
     finish, whatever water it found so far (one that finished on the allowance's last work did), and

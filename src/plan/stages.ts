@@ -296,11 +296,14 @@ export async function stages(
   if (st.opts.riskWeight > 0 || st.opts.preferLines) {
     return found;
   }
+  // A look is itself optional: it keeps nothing back, and spends none of the plan's harbour
+  // allowance, which the strict searches after it still need; each of its searches has one of its
+  // own, on the look's work (CodeRabbit on PR #58).
+  const { harbour: _plans, ...look } = st;
   return secondLook(
     found,
-    // A look is itself optional: it keeps nothing back.
     (a, b, maxWork) =>
-      stagesOnce({ ...st, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
+      stagesOnce({ ...look, reserve: 0, opts: { ...st.opts, maxWork } }, a, b, xteLimit),
     {
       maxWork: budget.maxWork,
       ...termsOf(st.opts),
