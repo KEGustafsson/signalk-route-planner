@@ -300,10 +300,11 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     its retries at the boat's own timing included, share one allowance, `harbourShare` of
     `maxWork` (decision, 2026-12-20): an end on land with no water within `harbourMetres` had every
     10 m square of the 3 km disc classified, about 12 M work on Open Data Charts, swept again by
-    the retry, and the plan answered the work limit. Once the allowance is spent the query offers
-    the water it found; one that found none for an end did not finish, and every decision reads
-    it as the work limit: no fallback search or route stands in for the harbour stage it might
-    have offered, and no retry runs (CodeRabbit on PR #58). Only the reply states the end's own
+    the retry, and the plan answered the work limit. A lookup the allowance stops did not
+    finish, whatever water it found so far, and every decision reads it as the work limit: no
+    fallback search or route, and no harbour stage to handovers ranked on part of the water,
+    stands in for it, no retry runs, and the tide gate reads the reply as the work limit
+    (CodeRabbit on PR #58). Only `plan` itself, once every step is done, states the end's own
     reason (`endReason`) in place of the work limit's. The main search then runs between the handover points, and every
     stage draws on the plan's one work budget. Each part is proved by its own route check at its
     own corridor, from the time the boat reaches it, and every leg names its part and corridor.

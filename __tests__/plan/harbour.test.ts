@@ -206,9 +206,14 @@ describe("harbour stage", () => {
     const used = (full.body as unknown as { work: number }).work;
     expect(full.r.status).toBe(200);
     // With the budget at 60 % of what the four sessions used together, a later stage
-    // reaches the limit and the plan is refused, not offered past it.
+    // reaches the limit and the plan is refused, not offered past it. The whole budget is the
+    // harbour lookup's too: the allowance is not what this measures.
     expect(full.api.sessions).toHaveLength(4);
-    const tight = await planFrom(at(20, 0), { ...HARBOUR, maxWork: Math.floor(used * 0.6) });
+    const tight = await planFrom(at(20, 0), {
+      ...HARBOUR,
+      maxWork: Math.floor(used * 0.6),
+      harbourShare: 1
+    });
     expect(tight.r.status).toBe(422);
     expect(tight.body.reason).toMatch(/work limit/);
   });
@@ -216,8 +221,13 @@ describe("harbour stage", () => {
   test("a harbour stage that runs out of work refuses with the work limit itself", async () => {
     const full = await planFrom(at(20, 0));
     const used = (full.body as unknown as { work: number }).work;
-    // At 70 % the main search finishes and the harbour stage at the start runs out.
-    const tight = await planFrom(at(20, 0), { ...HARBOUR, maxWork: Math.floor(used * 0.7) });
+    // At 70 % the main search finishes and the harbour stage at the start runs out (the whole
+    // budget the harbour lookup's too, as above).
+    const tight = await planFrom(at(20, 0), {
+      ...HARBOUR,
+      maxWork: Math.floor(used * 0.7),
+      harbourShare: 1
+    });
     expect(tight.api.sessions).toHaveLength(2);
     expect(tight.r.status).toBe(422);
     expect(tight.body.reason).toBe(WORK_LIMIT);

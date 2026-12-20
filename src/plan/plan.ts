@@ -196,8 +196,9 @@ async function planAt(
     const r = found.refusal;
     const body = {
       ...base,
-      // Cut short by the harbour allowance: why the end could not be joined (`endReason`).
-      reason: r.reason === WORK_LIMIT && r.endReason !== undefined ? r.endReason : r.reason,
+      reason: r.reason,
+      // Cut short by the harbour allowance: the end's reason, stated by `plan` alone (`stated`).
+      ...(r.reason === WORK_LIMIT && r.endReason !== undefined && { endReason: r.endReason }),
       ...(r.unverified > 0 && { unverifiedSquares: r.unverified }),
       work: found.work
     };
@@ -251,7 +252,22 @@ export function plan(
   tally: WorkTally = new WorkTally()
 ): Promise<Reply> {
   const counted = counting(api, tally);
-  return unlessStopped(signal, tally, () => planOf(counted, input, signal, now, opts));
+  return unlessStopped(signal, tally, () => planOf(counted, input, signal, now, opts)).then(stated);
+}
+
+/**
+ * `r` as the plan answers it: a work-limit refusal that the harbour allowance cut short states the
+ * end's reason (`endReason`) in its place. Only here, once every step is done: the tide gate and
+ * the ladder read the reply's reason as the work limit (CodeRabbit on PR #58).
+ */
+function stated(r: Reply): Reply {
+  const body = r.body as { reason?: unknown; endReason?: unknown } | null;
+  if (body === null || typeof body !== "object" || !("endReason" in body)) {
+    return r;
+  }
+  const { endReason, ...rest } = body;
+  const cut = rest.reason === WORK_LIMIT && typeof endReason === "string";
+  return { ...r, body: cut ? { ...rest, reason: endReason } : rest };
 }
 
 async function planOf(

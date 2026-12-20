@@ -136,6 +136,32 @@ describe("the plan leaving now, cut short or failed, answers that alone", () => 
     expect(body.gate?.reason).toBe(WORK_LIMIT);
   });
 
+  test("cut short by the harbour allowance: never the first plan's fallback route", async () => {
+    // As at the work limit, the plan leaving now refused for want of work; here its handover
+    // lookup was cut by the harbour allowance, and the refusal carries the end's own reason.
+    const cut: Staged = {
+      ok: false,
+      refusal: {
+        ok: false,
+        reason: WORK_LIMIT,
+        endReason: "no water the route check passes within 500 m of the start (LAND)",
+        direct: { ...direct, flags: [] },
+        squares: 3,
+        unverified: 0,
+        work: 600
+      },
+      direct: { ...direct, flags: [] },
+      work: 600
+    };
+    staged
+      .mockResolvedValueOnce({ found: fallen, holds: "now", met: newMet() })
+      .mockResolvedValueOnce({ found: cut, holds: "trip", met: newMet() });
+    const r = await plan(syntheticApi(chart), { ...input, fallback: true }, NEVER, NOW, opts);
+    const body = r.body as Body;
+    expect({ status: r.status, route: body.route }).toEqual({ status: 422, route: undefined });
+    expect(body.gate?.reason).toBe(WORK_LIMIT);
+  });
+
   test("with no work left for it: the work limit, never the fallback route", async () => {
     // The timing finds no departure on the last of the work.
     const timed = jest

@@ -18,9 +18,10 @@ import type { Mode, Stuck } from "./search";
  * 2026-12-20). Best first, a query classifies every square nearer than the water it finds: an end
  * with none within `harbourMetres` (a point on land) cost a whole 3 km disc of 10 m squares, about
  * 12 M work, swept again by each retry, and the plan answered the work limit in place of why the
- * end has no water. Spent, a query offers what it found so far; one that found none for an end
- * is cut short (`stuckWithin`), which every decision reads as the work limit, so no fallback
- * stands in for it, and the reply states the end's own reason (invariant 5).
+ * end has no water. A lookup the allowance stops is cut short (`stuckWithin`), whatever it found
+ * so far: every decision reads it as the work limit, so neither a fallback nor a handover ranked
+ * on part of the water stands in for the lookup, and the reply states the end's own reason
+ * (invariant 5).
  */
 export class HarbourAllowance {
   constructor(private remaining: number) {}
@@ -104,8 +105,8 @@ function handovers(
   if (mode.exhausted()) {
     return "work";
   }
-  // The allowance spent before the second query reached the nearest again: the nearest alone.
-  return (found.length > 0 ? found : [first])
+  // Cut short by the allowance, the list is not offered (`stuckWithin`).
+  return found
     .map((n) => {
       const c = centre(n);
       const cl = tree.lonLat(c[0], c[1]);
@@ -141,9 +142,9 @@ export type FailedEnds = { start: boolean; end: boolean } | undefined;
 
 /**
  * `stuckEnds` on `allowance`: its queries stop once they have done the work left in it, and the
- * work they did is taken from it, whatever they found. "cut" when the allowance ran out before
- * every end the attempt could not join had a handover: the lookup did not finish, as at the work
- * limit, so no fallback may stand in for the harbour stage it would have offered.
+ * work they did is taken from it, whatever they found. "cut" when the allowance stopped them: the
+ * lookup did not finish, as at the work limit, so neither a fallback nor a harbour stage to
+ * handovers ranked on part of the water may stand in for it (CodeRabbit on PR #58).
  */
 export function stuckWithin(
   tree: QuadTree,
@@ -157,7 +158,7 @@ export function stuckWithin(
   const from = session.work();
   const spent = (): boolean => session.work() - from >= allowance.left;
   const found = stuckEnds(tree, ends, failed, opts, { ...mode, spent });
-  const cut = found === undefined && failed !== undefined && opts.harbourMetres > 0 && spent();
+  const cut = found !== "work" && failed !== undefined && opts.harbourMetres > 0 && spent();
   allowance.spend(session.work() - from);
   return cut ? "cut" : found;
 }

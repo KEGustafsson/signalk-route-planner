@@ -160,10 +160,12 @@ describe("harbour allowance", () => {
     expect(allowance.left).toBe(1_000_000 - session.work());
   });
 
-  test("an allowance spent between its two queries offers the nearest water alone", () => {
+  test("an allowance spent between its two queries cuts the lookup short, the nearest not offered", () => {
     const free = (x: number, y: number) => y >= 148 && y <= 150;
     const { tree, session } = countedTree(free, 256);
-    // Exactly the work the first query does to find the nearest water: none left for the second.
+    // Exactly the work the first query does to find the nearest water: none left for the second,
+    // which would rank the water about as near; a harbour stage to the nearest alone could fall
+    // back where a handover past it passes (CodeRabbit on PR #58).
     const nearestOnly = new HarbourAllowance(firstQueryWork(free));
     const found = stuckWithin(
       tree,
@@ -174,7 +176,7 @@ describe("harbour allowance", () => {
       { ...STRICT, exhausted },
       nearestOnly
     );
-    expect(typeof found === "object" && found.start).toHaveLength(1);
+    expect(found).toBe("cut");
   });
 });
 
