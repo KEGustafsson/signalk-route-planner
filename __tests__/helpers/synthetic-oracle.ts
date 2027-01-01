@@ -33,7 +33,8 @@ export interface Chart {
   obstacles: Circle[];
   /** Charted shallows: fail, but the fallback may cross them. */
   shallows?: Circle[];
-  unverified?: Circle[];
+  /** Water the check cannot verify: NO_COVERAGE, or the circle's own flag. */
+  unverified?: (Circle & { flag?: string })[];
   /** Water the check passes with a warning: marginal, at P(UKC < 0) 0.005. */
   marginal?: Circle[];
   /** Water the check passes, `ok`, at this P(UKC < 0): near the margin, not over it. */
@@ -45,9 +46,10 @@ export interface Chart {
   /**
    * Bridges, each with its clearance above the water level's datum, metres: a boat whose air
    * height plus 0.5 m is above the clearance less the highest water while it is there fails
-   * (`AIR_DRAFT`), as signalk-underkeel holds it.
+   * (`AIR_DRAFT`), as signalk-underkeel holds it. Without a clearance, water under it is
+   * `unverified` (`CLEARANCE_UNKNOWN`).
    */
-  bridges?: (Circle & { clearance: number })[];
+  bridges?: (Circle & { clearance?: number })[];
   /** Lines a session lists as chart objects (feature "objects"), metres east and north. */
   lines?: { class: string; points: [number, number][]; twoWay?: boolean; designDraft?: number }[];
   /** Areas a session lists as chart objects, such as anchorages: one ring, metres east and north. */
@@ -131,10 +133,15 @@ function lowest(chart: Chart, w?: { start: number; end: number }): number {
  */
 function judge(chart: Chart, near: (c: Circle) => boolean, level = 0, air?: Air): Verdict {
   const v = judgeDepth(chart, near, level);
-  const low = (chart.bridges ?? []).some(
-    (b) => air !== undefined && near(b) && b.clearance - air.level < air.height + 0.5
-  );
-  return low ? { status: "fail", risk: v.risk, flags: [...v.flags, "AIR_DRAFT"] } : v;
+  const over = air === undefined ? [] : (chart.bridges ?? []).filter(near);
+  if (over.some((b) => (b.clearance ?? Infinity) - (air?.level ?? 0) < (air?.height ?? 0) + 0.5)) {
+    return { status: "fail", risk: v.risk, flags: [...v.flags, "AIR_DRAFT"] };
+  }
+  if (over.some((b) => b.clearance === undefined)) {
+    const status = v.status === "fail" ? "fail" : "unverified";
+    return { status, risk: v.risk, flags: [...v.flags, "CLEARANCE_UNKNOWN"] };
+  }
+  return v;
 }
 
 function judgeDepth(chart: Chart, near: (c: Circle) => boolean, level: number): Verdict {
@@ -144,15 +151,15 @@ function judgeDepth(chart: Chart, near: (c: Circle) => boolean, level: number): 
   const closed = (chart.closed ?? []).filter(near).map((c) => c.flag);
   const dry = (chart.tidal ?? []).some((c) => near(c) && level < c.needs);
   const shallow = dry || (chart.shallows ?? []).some(near);
-  const unverified = (chart.unverified ?? []).some(near);
-  const flags = [...(land ? ["LAND"] : []), ...closed, ...(unverified ? ["NO_COVERAGE"] : [])];
+  const unverified = (chart.unverified ?? []).filter(near).map((c) => c.flag ?? "NO_COVERAGE");
+  const flags = [...(land ? ["LAND"] : []), ...closed, ...new Set(unverified)];
   if (land || shallow) {
     return { status: "fail", risk: 0.9, flags };
   }
   if (closed.length > 0) {
     return { status: "fail", risk: 0, flags };
   }
-  if (unverified) {
+  if (unverified.length > 0) {
     return { status: "unverified", risk: 0, flags };
   }
   // As underkeel: a flag that leaves the water unchecked makes it unverified, not marginal or ok.

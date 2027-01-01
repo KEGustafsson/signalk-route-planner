@@ -1,5 +1,6 @@
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { LonLat } from "../../src/foundation/geo";
+import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import { crossable } from "../../src/search/fallback";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -16,9 +17,10 @@ const NOW = Date.parse("2026-11-18T07:00:00Z");
 
 /**
  * Land across x = 2000 with the bridged gap at y = 0 and an open gap at y = 2500; `closed`
- * fills the open gap and the sea past the land's ends, so the bridge is the only way through.
+ * fills the open gap and the sea past the land's ends, so the bridge is the only way through. A
+ * `clearance` of 0 is one the chart does not give.
  */
-function bridged(tide: number, closed = false): Chart {
+function bridged(tide: number, closed = false, clearance = 18): Chart {
   const wall = [
     { x: 2000, y: 2525, r: 200 },
     { x: 2000, y: 12_000, r: 6500 },
@@ -33,7 +35,7 @@ function bridged(tide: number, closed = false): Chart {
     ],
     // The bridge spans the whole gap (-120..150 m at x = 2000): nothing passes beside it, not
     // even at the narrow corridor of a harbour stage or narrows.
-    bridges: [{ x: 2000, y: 0, r: 160, clearance: 18 }],
+    bridges: [{ x: 2000, y: 0, r: 160, ...(clearance > 0 && { clearance }) }],
     tide: () => tide
   };
 }
@@ -50,10 +52,10 @@ async function planned(
   tide: number,
   airHeight?: number,
   features = ["objects"],
-  over: { closed?: boolean; fallback?: boolean } = {}
+  over: { closed?: boolean; fallback?: boolean; clearance?: number; maxWork?: number } = {}
 ) {
   const r = await plan(
-    syntheticApi(bridged(tide, over.closed), { features }),
+    syntheticApi(bridged(tide, over.closed, over.clearance), { features }),
     {
       from: at(0, 0),
       to: at(4000, 0),
@@ -63,7 +65,8 @@ async function planned(
       ...(over.fallback !== undefined && { fallback: over.fallback })
     },
     NEVER,
-    NOW
+    NOW,
+    { ...DEFAULT_PLAN, ...(over.maxWork !== undefined && { maxWork: over.maxWork }) }
   );
   return { r, body: r.body as Body };
 }
@@ -118,6 +121,26 @@ describe("air height under a bridge", () => {
     const low = await planned(0, 17, ["objects"], closed);
     expect(low.r.status).toBe(200);
     expect(underBridge(low.body.route?.coordinates ?? [])).toBe(true);
+  });
+
+  test("where a bridge of unknown clearance is the only way, only the fallback offers it, unverified", async () => {
+    // The strict search must finish before the fallback starts: more than the default budget here.
+    const only = { closed: true, clearance: 0, maxWork: 10_000_000 };
+    const strict = await planned(0, 17, ["objects"], only);
+    expect(strict.r.status).not.toBe(200);
+    expect(strict.body.route).toBeUndefined();
+    const { r, body } = await planned(0, 17, ["objects"], { ...only, fallback: true });
+    expect(r.status).toBe(200);
+    expect(underBridge(body.route?.coordinates ?? [])).toBe(true);
+    const under = (body.check?.legs ?? []).filter((l) => l.flags.includes("CLEARANCE_UNKNOWN"));
+    expect(under.length).toBeGreaterThan(0);
+    expect(under.every((l) => l.status === "unverified")).toBe(true);
+  });
+
+  test("with another way open, the fallback keeps off a bridge of unknown clearance", async () => {
+    const { r, body } = await planned(0, 17, ["objects"], { clearance: 0, fallback: true });
+    expect(r.status).toBe(200);
+    expect(underBridge(body.route?.coordinates ?? [])).toBe(false);
   });
 
   test("the flags a bridge too low and the hard rules carry are never crossable", () => {

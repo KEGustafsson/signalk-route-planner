@@ -11,6 +11,11 @@ import type { Verdict } from "../oracle/contract";
 export interface PassRule {
   accept: readonly string[];
   probability: number;
+  /**
+   * The route is for the tide gate to time (`plan/gated.ts`): its fallback crosses only water
+   * a tide may open, not what the chart does not state (`unstated` in `fallback.ts`).
+   */
+  toTime?: boolean;
 }
 
 /** Flags a request may accept: the source is not for navigation, the water is charted. */

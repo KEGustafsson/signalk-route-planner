@@ -11,6 +11,17 @@ All notable changes to signalk-route-planner are documented here.
   obstruction that fails a leg or leaves it marginal, or else the leg's charted depth (by jrehm,
   #62).
 
+### Changed
+
+- The lowest-risk route (`fallback: true`) may cross what the chart does not state: pass under a
+  bridge whose clearance is not charted (`CLEARANCE_UNKNOWN`), or over an obstruction in a dredged
+  channel whose depth is not charted (`DEPTH_UNKNOWN`, signalk-underkeel's next release). The leg
+  stays `unverified` with the reason. Before, such a trip was refused; with that release's chart
+  fixes, Lake St. Clair to western Lake Erie now gives an 89.9 km route, 27 of its 34 legs `ok`.
+  A bridge charted too low, land, water with no chart and a hard rule stay closed, and a plan that
+  passes, a berth leg, the shorter route and the wait for the tide are as before (idea and bridge
+  tests by jrehm, #62).
+
 ## [0.9.0] - 2026-12-20
 
 ### Compatibility

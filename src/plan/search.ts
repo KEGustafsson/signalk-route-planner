@@ -5,13 +5,7 @@ import { aStar } from "../search/astar";
 import type { PassRule } from "../search/passes";
 import { OK_ONLY, passes } from "../search/passes";
 import type { RiskCost } from "../search/fallback";
-import {
-  berthable,
-  crossable,
-  fallbackWeight,
-  riskyShortcut,
-  strictWeight
-} from "../search/fallback";
+import { berthable, riskyShortcut } from "../search/fallback";
 import type { Narrow } from "../search/narrow";
 import type { Preferred, PreferredLine } from "../search/prefer";
 import { offLine, preferredIn, splitsForLines } from "../search/prefer";
@@ -350,7 +344,7 @@ async function searchTree(
   const cost = riskCostOf(opts, how.rule);
   const { pref, narrow } = how;
   const strictWith = narrowing(preferring(strictMode(how.rule, cost), pref), narrow);
-  const fallbackWith = narrowing(preferring(fallbackMode(cost), pref), narrow);
+  const fallbackWith = narrowing(preferring(fallbackMode(how.rule, cost), pref), narrow);
   const guide = guides(tree, session, how.rule, ends, opts);
   const strict: Attempt =
     typeof how.fallback === "object"
@@ -367,7 +361,7 @@ async function searchTree(
   if ("path" in strict) {
     return {
       ...strict,
-      shortcut: riskyShortcut(tree, strict.path, (v) => v.status === "marginal"),
+      shortcut: riskyShortcut(tree, strict.path, strictWith.joins),
       ...pulling(strict.path, strictWith, false)
     };
   }
@@ -389,7 +383,7 @@ async function searchTree(
   if (again && "path" in again) {
     return {
       ...again,
-      shortcut: riskyShortcut(tree, again.path, crossable),
+      shortcut: riskyShortcut(tree, again.path, fallbackWith.joins),
       ...pulling(again.path, fallbackWith, true),
       fallback: strict.reason
     };
@@ -398,7 +392,9 @@ async function searchTree(
   if (again?.reason === WORK_LIMIT) {
     return { reason: WORK_LIMIT };
   }
-  const fallen = again ? near({ ...again, reason: strict.reason }, fallbackMode()) : undefined;
+  const fallen = again
+    ? near({ ...again, reason: strict.reason }, fallbackMode(how.rule))
+    : undefined;
   if (isStop(fallen)) {
     return fallen;
   }

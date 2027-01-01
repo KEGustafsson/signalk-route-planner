@@ -1,10 +1,12 @@
 import type { PlanningApiV1, Reply } from "../oracle/contract";
 import { failureOr, isFailure, notPlanned, refused } from "../oracle/replies";
+import { unstated } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { timeDeparture } from "./gate";
 import { retimed } from "./now";
 import type { PlanOptions } from "./options";
 import type { Planned, PlanInput } from "./plan";
+import type { CheckedLeg } from "./proof";
 import { reasonOf, withWork } from "./risk";
 import { WORK_LIMIT } from "./search";
 import type { Staged } from "./stages";
@@ -52,16 +54,21 @@ interface Gate {
 
 const metBy = (p: Planned): Met[] => (p.met ? [p.met] : []);
 
+/** Whether the plan's route crosses what the chart does not state: no tide opens that. */
+const crossesUnstated = (p: Planned): boolean =>
+  (p.reply.body as { check?: { legs: CheckedLeg[] } }).check?.legs.some(unstated) === true;
+
 /**
- * The route the gate times: the plan's, or the fallback's when none passed, on the work left,
- * with the work used so far; or the reply that says why there is none (`note` names it).
+ * The route the gate times: the plan's, or the fallback's when none passed or the plan's crosses
+ * what no tide opens, on the work left, with the work used so far; or the reply that says why
+ * there is none (`note` names it).
  */
 async function toTime(
   c: Gate,
   note: (reason: string, total: number, endReason?: unknown) => Reply
 ): Promise<{ candidate: Extract<Staged, { ok: true }>; used: number } | Reply> {
   const { first, opts } = c;
-  if (first.found) {
+  if (first.found && !crossesUnstated(first)) {
     return { candidate: first.found, used: first.work };
   }
   const left = opts.maxWork - first.work;
@@ -74,7 +81,7 @@ async function toTime(
     { ...c.input, fallback: true },
     c.signal,
     c.now,
-    { ...opts, maxWork: left },
+    { ...opts, maxWork: left, toTime: true },
     c.known
   );
   c.known.push(...metBy(again));

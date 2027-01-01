@@ -312,6 +312,7 @@
     LAND_CROSSED: "crosses land",
     AIR_DRAFT: "a bridge or overhead cable too low for the mast",
     CLEARANCE_UNKNOWN: "a bridge or cable whose clearance is not known",
+    DEPTH_UNKNOWN: "an obstruction across the channel, its depth not charted",
     CLEARANCE_RISE_ASSUMED: "a bridge passed on an assumed rise of the water",
     ENTRY_PROHIBITED: "an area entry is prohibited in",
     TSS_WRONG_WAY: "a traffic lane against its direction",

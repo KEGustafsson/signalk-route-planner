@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
 import { plan } from "../../src/plan/plan";
-import { berthable, crossable } from "../../src/search/fallback";
+import { berthable, crossable, reviewable } from "../../src/search/fallback";
+import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle } from "../helpers/synthetic-oracle";
 import { at, legVerdict, syntheticApi } from "../helpers/synthetic-oracle";
 
@@ -40,7 +41,7 @@ interface Body {
   status: string;
   fallback?: string;
   route: { coordinates: LonLat[] };
-  check: { legs: { status: string }[] };
+  check: { legs: { status: string; flags: string[] }[] };
 }
 
 describe("fallback", () => {
@@ -75,7 +76,38 @@ describe("fallback", () => {
     expect((await run(chart, true)).status).toBe(422);
   });
 
-  test("the fallback crosses only flags it knows; anything else stays closed", () => {
+  test("on, over pipelines of unknown depth: kept to the channel, the legs over them unverified", async () => {
+    // The pipelines lie across the whole gap: in the channel at a depth not charted, at 0 m beside it.
+    const chart = wall();
+    chart.unverified = [{ x: 2500, y: 0, r: 120, flag: "DEPTH_UNKNOWN" }];
+    chart.shallows = [-260, 260].map((y) => ({ x: 2500, y, r: 90 }));
+    expect((await run(chart)).status).toBe(422);
+    const r = await run(chart, true);
+    expect(r.status).toBe(200);
+    // One straight leg over them: the crossing is drawn tight as the rest of the route is.
+    const over = (r.body as Body).check.legs.filter((l) => l.status !== "ok");
+    expect(over).toMatchObject([{ status: "unverified", flags: ["DEPTH_UNKNOWN"] }]);
+  });
+
+  test("the lowest-risk route crosses what the chart does not state, told by the status", () => {
+    for (const flag of ["CLEARANCE_UNKNOWN", "DEPTH_UNKNOWN", "A_FLAG_TO_COME"]) {
+      const flags = ["DREDGED", flag];
+      expect(reviewable({ status: "unverified", flags }, OK_ONLY)).toBe(true);
+      // Failed with the same flag, a rule closes the water; and no tide opens it unstated.
+      expect(reviewable({ status: "fail", flags }, OK_ONLY)).toBe(false);
+      expect(reviewable({ status: "unverified", flags }, { ...OK_ONLY, toTime: true })).toBe(false);
+      // No other plan crosses it, nor does a berth leg.
+      expect(crossable({ flags })).toBe(false);
+      expect(berthable({ flags: ["LAND", flag] })).toBe(false);
+    }
+    // No chart, never asked or answered without flags: nothing to review.
+    for (const f of ["NO_COVERAGE", "BOX_TOO_LARGE", "TOO_LONG_FOR_ONE_LEG", "FLAGS_MISSING"]) {
+      const v = { status: "unverified" as const, flags: ["CLEARANCE_UNKNOWN", f] };
+      expect(reviewable(v, OK_ONLY)).toBe(false);
+    }
+  });
+
+  test("any plan crosses only flags it knows; anything else stays closed", () => {
     for (const flag of ["UNASSESSED", "NOT_FOR_NAVIGATION", "DREDGED", "WATER_LEVEL_FALLBACK"]) {
       expect(crossable({ flags: [flag] })).toBe(true);
     }
