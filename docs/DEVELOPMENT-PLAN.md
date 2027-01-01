@@ -272,6 +272,17 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
    (step 15) and finding none shorter, runs no fallback (decision, 2026-12-07): the first
    refuses with the limit, the second leaves the route in hand standing (`BOUNDED` in
    `src/plan/search.ts`).
+   What blocks the way is looked at closer (decision, 2027-01-02, #62, `src/plan/closer.ts`): a
+   trip's squares grow with its length, and a channel narrower than they are is closed, so the
+   fallback crossed a pipeline beside the dredged channel, at P = 94 %, on a 99 km trip whose
+   squares were 40 m. Each stretch that does not pass, with 250 m of the route to each side of it,
+   is now a trip of its own in a small region. Where its squares are finer it is planned again on
+   half the work left, and the cheaper of the two ways stands; a route whose every stretch then
+   passes is a fallback's no more. Only what is blocked is looked at: a route that passes
+   costs nothing more, and a trip already on the finest squares is not looked at again. With the
+   pulling of step 14 four lowest-risk routes of 90 to 99 km through the Detroit River take 20.7 to
+   25.2 M work, from 17.3 to 19.8 M. Finer squares for the whole trip instead (`maxSideUnits` 8192)
+   took 25.3 and 41.9 M on two of them.
 9. **Diagonal channels.** Squares that meet only at a corner are joined through that corner: a
    path through it lies in the two squares, so its corridor stays in their checked footprints.
 10. **Bounded work.** The search and string pulling count underkeel work units and stop at a
@@ -422,6 +433,15 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     - Decided: on by default. A corridor of the request's xte is a choice of comfort the
       archipelago's fairways do not leave room for; the legs it does not hold to are named, and
       the route check still decides each leg at the corridor it is planned at.
+    - Decided (2027-01-02, #62, found by jrehm): a fallback route is an ordinary one wherever it
+      passes. Its lines are pulled at the same price of narrow water, unless it keeps to lines, so
+      they no longer cut a corner the search had kept out of; its `route` parts are pulled straight
+      at the request's corridor; and a leg that passes at the harbour corridor alone is a `narrows`
+      leg there. Before, the route check held such a leg to the request's corridor and failed it,
+      and a larger accepted probability could give a failing leg where a smaller one gave none. Of
+      31 legs from Lake St. Clair to western Lake Erie at xte 30 m, 8 failed; 1 of 36 does, and no
+      leg is narrow. A leg the check cannot verify at the request's corridor stays there, so that
+      a bridge or an obstruction beside the line is still named (§4.4).
     - Cost: proving no way at the harbour corridor asks about about three times the squares the
       request's corridor does (a tide-gated bar: 0.80 M work against 0.16 M), so the plan's
       budget runs out sooner where no strict route exists.

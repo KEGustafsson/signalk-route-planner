@@ -1,7 +1,9 @@
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { LonLat } from "../../src/foundation/geo";
 import { plan } from "../../src/plan/plan";
-import { listing, reasonOf, routeRisk } from "../../src/plan/risk";
+import type { Proof } from "../../src/plan/proof";
+import { listing, reasonOf, refusal, routeRisk } from "../../src/plan/risk";
+import { OK_ONLY } from "../../src/search/passes";
 import type { Chart } from "../helpers/synthetic-oracle";
 import { at, syntheticApi, xy } from "../helpers/synthetic-oracle";
 
@@ -236,5 +238,36 @@ describe("listing alternatives", () => {
     >;
     expect(listed.dominatedBy).toBeUndefined();
     expect(listed.legs).toEqual([{ status: "ok", risk: 0.01, length: 1100, flags: [] }]);
+  });
+});
+
+describe("what the route check makes of a plan", () => {
+  const leg = (status: "ok" | "fail", flags: string[] = []) => ({
+    index: 0,
+    status,
+    length: 100,
+    risk: 0,
+    flags,
+    part: "route" as const
+  });
+  const proof = (legs: Proof["legs"]): Proof => ({ legs, parts: [], first: {}, arrival: NOW });
+  const coordinates = [at(0, 0), at(100, 0)];
+  const plain = [{ kind: "route" as const, coordinates }];
+  const fell = [...plain, { kind: "route" as const, coordinates, fallback: "none passed" }];
+
+  test("a plan that passes is refused for a leg that fails, a lowest-risk one offers it marked", () => {
+    const failing = proof([leg("ok"), leg("fail")]);
+    expect(refusal(failing, plain, OK_ONLY)).toMatch(/does not pass 1 of the 2 planned legs/);
+    expect(refusal(failing, fell, OK_ONLY)).toBeUndefined();
+  });
+
+  test("neither takes a leg that land or a hard rule closes", () => {
+    for (const flag of ["LAND", "ENTRY_PROHIBITED", "AIR_DRAFT"]) {
+      const closed = proof([leg("ok"), leg("fail", [flag])]);
+      expect(refusal(closed, plain, OK_ONLY)).toBeDefined();
+      expect(refusal(closed, fell, OK_ONLY)).toMatch(
+        /1 of the 2 planned legs cross water no route/
+      );
+    }
   });
 });

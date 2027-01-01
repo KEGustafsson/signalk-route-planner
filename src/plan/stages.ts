@@ -34,7 +34,7 @@ export interface Part {
   coordinates: LonLat[];
   /** The cross-track limit the part was searched at and is proved at; absent: the default. */
   xteLimit?: number;
-  /** Set when no route passed and this part is the lowest risk-weighted route: why none passed. */
+  /** Set when no route passed and the lowest risk-weighted one alone takes this part: why none did. */
   fallback?: string;
   /** The inner point of the part's berth leg, from or to the end point. */
   berth?: LonLat;

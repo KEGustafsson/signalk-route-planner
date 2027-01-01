@@ -33,12 +33,35 @@ function sound(r: number): Chart {
   };
 }
 
+/** Land across `x` past the region's edges, its one gap `half` metres each side of y = 0. */
+const wall = (x: number, half: number): Circle[] =>
+  [1, -1].flatMap((side) =>
+    Array.from({ length: 30 }, (_, i) => ({ x, y: side * (half + 110 + i * 200), r: 110 }))
+  );
+
+/** A shoal all across that gap at x = 3500, thinnest on y = 0: crossed clear of the land. */
+const bar: Circle[] = Array.from({ length: 13 }, (_, i) => ({
+  x: 3500,
+  y: (i - 6) * 55,
+  r: i === 6 ? 35 : 60
+}));
+
+/**
+ * Each leg's status beside what the chart gives it at the harbour corridor, the buffer 10 m: a
+ * leg that fails where that passes it was held to a corridor it need not be.
+ */
+const atHarbourCorridor = (chart: Chart, body: Body): string[] =>
+  body.check.legs.map((l, i) => {
+    const [a, b] = body.route.coordinates.slice(i, i + 2) as [LonLat, LonLat];
+    return `${l.status}/${legStatus(chart, a, b, 10)}`;
+  });
+
 interface Body {
   reason?: string;
   length: number;
   route: { coordinates: LonLat[] };
   check: {
-    legs: { status: string; part: string; xteLimit?: number }[];
+    legs: { status: string; part: string; length: number; xteLimit?: number; flags: string[] }[];
     parts: { part: string; xteLimit?: number; legs: [number, number] }[];
   };
 }
@@ -237,6 +260,61 @@ describe("narrows", () => {
     expect(fallback.api.sessions.map((s) => s.xteLimit)).toEqual([0, 30]);
   });
 
+  describe("in a lowest-risk route, over a bar across x = 3500", () => {
+    const lowestRisk = async (chart: Chart): Promise<Body> => {
+      const over = { to: at(5000, 0), fallback: true };
+      const { r, body } = await planned(chart, over, { ...DEFAULT_PLAN, maxWork: 20_000_000 });
+      expect(r.status).toBe(200);
+      return body;
+    };
+
+    test("only what fails at the harbour corridor too is marked failing", async () => {
+      // Shoals leave 60 m of water at x = 1500, where the request's corridor is 80 m wide.
+      const shoals = [1, -1].map((side) => ({ x: 1500, y: side * 180, r: 150 }));
+      const obstacles = [...wall(1500, 300), ...wall(3500, 300)];
+      const chart = { obstacles, shallows: [...shoals, ...bar] };
+      const body = await lowestRisk(chart);
+      expect(body.check.legs[0]).toMatchObject({ status: "ok", part: "narrows", xteLimit: 0 });
+      // The bar is crossed in one straight leg.
+      expect(atHarbourCorridor(chart, body).filter((s) => s === "fail/fail")).toHaveLength(1);
+      expect(atHarbourCorridor(chart, body)).not.toContain("fail/ok");
+    });
+
+    test("a shoal beside its line is passed at the request's corridor where that costs little", async () => {
+      // The straight line runs 15 m off it: the hull passes there, the corridor 25 m further out.
+      const shoal = { x: 1500, y: -45, r: 30 };
+      const chart = { obstacles: wall(3500, 300), shallows: [shoal, ...bar] };
+      const { check } = await lowestRisk(chart);
+      // The legs to and from the bar are ordinary ones, but for the 250 m next to it.
+      const near = (l: { length: number }) => l.length <= 251;
+      expect(check.legs.filter((l) => l.status !== "ok" || l.part !== "route").every(near)).toBe(
+        true
+      );
+      expect(check.legs.filter((l) => !near(l)).length).toBeGreaterThan(2);
+    });
+
+    test("what passes is drawn straight, as in any other route", async () => {
+      const shoals = [
+        { x: 1000, y: 100, r: 250 },
+        { x: 2200, y: -100, r: 250 }
+      ];
+      const chart = { obstacles: wall(3500, 300), shallows: [...shoals, ...bar] };
+      const { check } = await lowestRisk(chart);
+      // Two legs between the shoals, the bar with the 250 m to each side of it, and one on.
+      expect(check.legs.map((l) => l.status)).toEqual(["ok", "ok", "ok", "fail", "ok", "ok"]);
+    });
+
+    test("what the check cannot verify beside a leg stays marked, at the request's corridor", async () => {
+      // 70 m of water each side of it: a leg there keeps off it and off the land by 10 m, not 40.
+      const beside = { x: 1500, y: 0, r: 130, flag: "DEPTH_UNKNOWN" };
+      const obstacles = [...wall(1500, 200), ...wall(3500, 300)];
+      const { check } = await lowestRisk({ obstacles, shallows: bar, unverified: [beside] });
+      const by = check.legs.filter((l) => l.flags.includes(beside.flag));
+      expect(by.length).toBeGreaterThan(0);
+      expect(by.every((l) => l.status === "unverified" && l.part === "route")).toBe(true);
+    });
+  });
+
   test("a narrow search that reaches the work limit refuses the plan, never offers a route", async () => {
     const chart = sound(1500);
     const full = await planned(chart);
@@ -358,14 +436,22 @@ describe("narrows", () => {
   test("legs group into parts by the corridor that passes them", () => {
     const p = (x: number): LonLat => [x, 0];
     const route = [p(0), p(1), p(2), p(3), p(4), p(5)];
-    expect(narrowParts(route, [true, false, false, true, true], 30, 0)).toEqual([
+    const taken = (...wide: boolean[]) => wide.map((w) => ({ wide: w }));
+    expect(narrowParts(route, taken(true, false, false, true, true), 30, 0)).toEqual([
       { kind: "route", coordinates: [p(0), p(1)], xteLimit: 30 },
       { kind: "narrows", coordinates: [p(1), p(2), p(3)], xteLimit: 0 },
       { kind: "route", coordinates: [p(3), p(4), p(5)], xteLimit: 30 }
     ]);
     // The request's default corridor stays unnamed, as for a route part without narrows.
-    expect(narrowParts(route.slice(0, 2), [false], undefined, 0)).toEqual([
+    expect(narrowParts(route.slice(0, 2), taken(false), undefined, 0)).toEqual([
       { kind: "narrows", coordinates: [p(0), p(1)], xteLimit: 0 }
+    ]);
+    // Of a fallback route only what it alone takes carries its reason.
+    const fell = [{ wide: true }, { wide: true, crossing: true }, { wide: false }];
+    expect(narrowParts(route.slice(0, 4), fell, 30, 0, "none passed")).toEqual([
+      { kind: "route", coordinates: [p(0), p(1)], xteLimit: 30 },
+      { kind: "route", coordinates: [p(1), p(2)], xteLimit: 30, fallback: "none passed" },
+      { kind: "narrows", coordinates: [p(2), p(3)], xteLimit: 0 }
     ]);
   });
 
@@ -396,6 +482,24 @@ const lengthOf = (c: LonLat[]): number =>
   c.slice(1).reduce((s, p, i) => s + haversine(c[i] as LonLat, p), 0);
 
 describe("narrows properties", () => {
+  test("no leg of a lowest-risk route fails that passes at the harbour corridor", async () => {
+    const opts = { ...DEFAULT_PLAN, maxWork: 20_000_000 };
+    const over = { to: at(5000, 0), fallback: true };
+    let offered = 0;
+    await fc.assert(
+      fc.asyncProperty(charts, async ({ obstacles }) => {
+        // The islands as shoals before the bar, clear of it.
+        const shoals = obstacles.filter((c) => c.x + c.r < 3200);
+        const chart = { obstacles: wall(3500, 300), shallows: [...shoals, ...bar] };
+        const { r, body } = await planned(chart, over, opts);
+        offered += r.status === 200 ? 1 : 0;
+        return r.status !== 200 || !atHarbourCorridor(chart, body).includes("fail/ok");
+      }),
+      { numRuns: 15 }
+    );
+    expect(offered).toBeGreaterThan(7);
+  }, 60_000);
+
   test("every leg of an offered route passes the chart's check at its own part's corridor", async () => {
     await fc.assert(
       fc.asyncProperty(charts, async (chart) => {

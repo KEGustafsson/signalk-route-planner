@@ -104,31 +104,28 @@ export function listing(
 }
 
 /**
- * Why the proved legs are not offered, if they are not. The search's legs passed over the
- * trip window; the proof checks each at its own arrival. A part searched without
- * `fallback` is offered only when every leg still passes (or is marginal); a fallback
- * part is offered with its risky legs marked, as the request asked, but never over water
- * the fallback may not cross (land, no chart, a hard rule). A berth leg touches its quay
- * by design, so its `LAND` is not counted, but a berth leg a hard rule or no chart closes is.
- */
-/**
- * Whether a leg of a strict part fails: not passed by `rule`, except a `marginal` leg the
+ * Whether a leg of a strict plan fails: not passed by `rule`, except a `marginal` leg the
  * fallback may cross, which the strict search prices as passing (`strictMode`).
  */
 export const strictFails = (l: CheckedLeg, rule: PassRule): boolean =>
   !(l.status === "marginal" && crossable(l)) && !passes(l, rule);
 
+/**
+ * Why the proved legs are not offered, if they are not. The search's legs passed over the
+ * trip window; the proof checks each at its own arrival. A plan without a fallback part is
+ * offered only when every leg still passes (or is marginal); one with such a part with its risky
+ * legs marked, as the request asked, but never over water the fallback may not cross (land, no
+ * chart, a hard rule). A berth leg touches its quay by design, so its `LAND` is not counted, but
+ * a berth leg a hard rule or no chart closes is.
+ */
 export function refusal(proof: Proof, parts: readonly Part[], rule: PassRule): string | undefined {
-  let strict = 0;
-  let closed = proof.legs.filter((l) => l.berth && !berthable(l)).length;
-  proof.parts.forEach((span, k) => {
-    const own = proof.legs.slice(span.legs[0], span.legs[1] + 1).filter((l) => !l.berth);
-    if (parts[k]?.fallback === undefined) {
-      strict += own.filter((l) => strictFails(l, rule)).length;
-    } else {
-      closed += own.filter((l) => !reviewable(l, rule)).length;
-    }
-  });
+  const fell = parts.some((p) => p.fallback !== undefined);
+  const berths = proof.legs.filter((l) => l.berth);
+  const under = proof.legs.filter((l) => !l.berth);
+  const strict = fell ? 0 : under.filter((l) => strictFails(l, rule)).length;
+  const closed =
+    berths.filter((l) => !berthable(l)).length +
+    (fell ? under.filter((l) => !reviewable(l, rule)).length : 0);
   const n = proof.legs.length;
   if (strict > 0) {
     return `the route check does not pass ${strict} of the ${n} planned legs at the departure`;

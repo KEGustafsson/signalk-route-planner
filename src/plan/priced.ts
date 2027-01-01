@@ -27,9 +27,10 @@ export function pricedPull(
 ): { priced?: Priced } {
   const { rule, cost, pref, narrow } = how;
   const { path, mode, fallback } = found;
-  // A fallback route is straightened by its own rule (`riskyShortcut`) unless it carries a
-  // risk cost: priced at a whole leg's verdict, its shortcuts through risky water never pass.
-  if (!cost && (fallback || (!pref && !narrow))) {
+  // A fallback route keeps off narrow water as any other. One kept to lines is straightened by
+  // its own rule alone (`riskyShortcut`), unless it carries a risk cost: priced at a whole leg's
+  // verdict, its shortcuts through risky water never pass.
+  if (!cost && (pref ? fallback : !narrow)) {
     return {};
   }
   const stop = () => session.work() >= opts.maxWork;
