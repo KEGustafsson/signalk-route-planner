@@ -2,6 +2,15 @@
 
 All notable changes to signalk-route-planner are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Click a leg in the panel's table to see it on the chart: the chart zooms to the leg and draws it,
+  with a mark at its worst point unless it is `ok`. The Why column names the rock, wreck or
+  obstruction that fails a leg or leaves it marginal, or else the leg's charted depth (by jrehm,
+  #62).
+
 ## [0.9.0] - 2026-12-20
 
 ### Compatibility

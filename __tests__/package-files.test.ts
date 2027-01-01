@@ -36,6 +36,7 @@ describe("published package", () => {
       "public/panel.html",
       "public/panel.js",
       "public/planner-shared.js",
+      "public/selectedleg-style.json",
       "CHANGELOG.md"
     ]) {
       expect(packed).toContain(f);

@@ -122,6 +122,9 @@ or destination is not in water the check passes, or the search reached its work 
 legs marked**: the lowest risk-weighted route through charted water, never over land, its risky
 legs marked by the route check.
 
+Click a leg in the panel's table to zoom the chart to it. The leg is drawn on the chart, with a
+mark at its worst point unless it is `ok`.
+
 A start or destination clicked on land, with no water the check passes nearby, is refused for that
 end ("no water the route check passes within 500 m of the start"), not for the work limit. A quay
 in a depth area charted only as 0–3 m, as at many guest harbours, is read at its shallow bound,

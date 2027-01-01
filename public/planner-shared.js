@@ -337,6 +337,69 @@
       .join("; ");
   }
 
+  /** Chart object classes a leg's worst point may name. */
+  const HAZARD_NAMES = { OBSTRN: "obstruction", WRECKS: "wreck", UWTROC: "rock" };
+
+  /**
+   * Why a leg has its status, for the leg table: the hazard at the worst point of a failing or
+   * marginal leg, or else its charted depth, then its flags.
+   */
+  function legWhy(leg) {
+    const parts = [];
+    if (leg && (leg.status === "fail" || leg.status === "marginal")) {
+      const h = leg.worst && leg.worst.hazard;
+      if (h) {
+        // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
+        parts.push(
+          (HAZARD_NAMES[h.class] || h.class) +
+            (h.valsou > 0 ? ", " + h.valsou.toFixed(1) + " m" : ", depth 0 m or not charted")
+        );
+      } else if (Number.isFinite(leg.charted)) {
+        parts.push("charted depth " + leg.charted.toFixed(1) + " m");
+      }
+    }
+    const note = legNote(leg);
+    return (note ? parts.concat(note) : parts).join("; ");
+  }
+
+  /** The bounds [west, south, east, north] of a leg and its worst point, `margin` metres wider. */
+  function legBounds(leg, margin) {
+    const points = [leg.from, leg.to, leg.worst && leg.worst.position].filter(Array.isArray);
+    const lons = points.map(function (p) {
+      return p[0];
+    });
+    const lats = points.map(function (p) {
+      return p[1];
+    });
+    const dLat = margin / 111320;
+    const dLon = dLat / Math.cos((lats[0] * Math.PI) / 180);
+    return [
+      Math.min.apply(null, lons) - dLon,
+      Math.min.apply(null, lats) - dLat,
+      Math.max.apply(null, lons) + dLon,
+      Math.max.apply(null, lats) + dLat
+    ];
+  }
+
+  /** What the chart draws for the picked leg: its line, and its worst point unless it is ok. */
+  function legFeatures(leg) {
+    const feature = function (kind, type, coordinates) {
+      return {
+        type: "Feature",
+        properties: { kind: kind },
+        geometry: { type: type, coordinates: coordinates }
+      };
+    };
+    const features = [];
+    if (leg) {
+      features.push(feature("leg", "LineString", [leg.from, leg.to]));
+      if (leg.status !== "ok" && leg.worst && Array.isArray(leg.worst.position)) {
+        features.push(feature("worst", "Point", leg.worst.position));
+      }
+    }
+    return { type: "FeatureCollection", features: features };
+  }
+
   /** Whether `position` is a known one: a longitude and a latitude, both finite. */
   function hasPosition(position) {
     return (
@@ -704,6 +767,9 @@
     reachedAt: reachedAt,
     spliceLegs: spliceLegs,
     legNote: legNote,
+    legWhy: legWhy,
+    legBounds: legBounds,
+    legFeatures: legFeatures,
     fromBoat: fromBoat,
     hasPosition: hasPosition,
     worstStatus: worstStatus,

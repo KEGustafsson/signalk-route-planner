@@ -27,9 +27,12 @@ function serve(
 }
 
 describe("extension assets", () => {
-  test("every page the manifest names exists in public/", () => {
+  test("every page and style the manifest names exists in public/", () => {
     const m = buildManifest("0")[PLUGIN_ID];
-    const urls = (m?.panels ?? []).map((c) => c.url);
+    const urls = [
+      ...(m?.panels ?? []).map((c) => c.url),
+      ...(m?.overlays ?? []).map((o) => o.style)
+    ];
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls) {
       const rel = url.replace(`/plotterext/${PLUGIN_ID}/`, "");
@@ -121,14 +124,14 @@ describe("extension assets", () => {
     expect(mounts).toEqual([`/plotterext/${PLUGIN_ID}`]);
   });
 
-  test("the manifest offers routePlan at the plugin's REST base, and no map overlay", () => {
+  test("the manifest offers routePlan at the plugin's REST base, and one map overlay, the picked leg", () => {
     const m = buildManifest("0")[PLUGIN_ID];
     expect(m?.services.navigationSafety).toEqual({
       apiVersion: "1",
       base: "/plugins/signalk-route-planner/v1",
       provides: ["routePlan"]
     });
-    expect(m).not.toHaveProperty("overlays");
-    expect(m?.optional).not.toContain("overlays.data");
+    expect(m?.overlays.map((o) => o.id)).toEqual(["selectedleg"]);
+    expect(m?.optional).toContain("overlays.data");
   });
 });

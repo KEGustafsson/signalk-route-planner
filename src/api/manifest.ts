@@ -28,6 +28,16 @@ export interface Manifest {
     icon: string;
     action: { type: "togglePanel"; panel: string };
   }[];
+  /** The leg picked in the panel's leg table, drawn on the chart. */
+  overlays: {
+    id: string;
+    title: string;
+    type: "data";
+    band: "aboveResources";
+    visible: boolean;
+    opacity: number;
+    style: string;
+  }[];
   /**
    * The provider-neutral services Freeboard calls (plan §4.5): `routePlan` is `POST {base}/plan`
    * with the request and reply of plan §5.
@@ -47,7 +57,13 @@ export function buildManifest(version: string): Record<string, Manifest> {
       version,
       apiVersion: "1",
       requires: ["panels.iframe", "routes"],
-      optional: ["buttons", "nightMode", "signalk.stream", "x-freeboard.services.navigationSafety"],
+      optional: [
+        "buttons",
+        "nightMode",
+        "signalk.stream",
+        "overlays.data",
+        "x-freeboard.services.navigationSafety"
+      ],
       panels: [
         {
           id: "planner",
@@ -64,6 +80,17 @@ export function buildManifest(version: string): Record<string, Manifest> {
           slot: "mapToolbar",
           icon: "alt_route",
           action: { type: "togglePanel", panel: "planner" }
+        }
+      ],
+      overlays: [
+        {
+          id: "selectedleg",
+          title: "Route planner selected leg",
+          type: "data",
+          band: "aboveResources",
+          visible: true,
+          opacity: 1,
+          style: `${ASSET_BASE}/selectedleg-style.json`
         }
       ],
       services: {

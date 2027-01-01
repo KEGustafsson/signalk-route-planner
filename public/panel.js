@@ -85,7 +85,48 @@ async function listRoutes() {
   }
 }
 
+/** Metres kept clear round a picked leg on the chart. */
+const LEG_MARGIN = 250;
+
+/** Draws `leg` on the chart, or nothing without one. */
+async function highlightLeg(leg) {
+  if (has("overlays.data")) {
+    await client.call("overlay.setData", {
+      overlayId: "selectedleg",
+      source: "leg",
+      data: P.legFeatures(leg)
+    });
+  }
+}
+function clearHighlight() {
+  highlightLeg().catch((err) => console.warn("route planner selected leg", err));
+}
+// The chart keeps the leg drawn when the panel closes.
+clearHighlight();
+
+/** Shows the leg of row `tr` on the chart; a step the chart refuses is said in the row. */
+async function pickLeg(leg, tr) {
+  for (const row of table.querySelectorAll("tr.picked")) {
+    row.classList.remove("picked");
+  }
+  tr.classList.add("picked");
+  const failed = (what, err) => {
+    tr.lastElementChild.textContent = what + (err && err.message ? err.message : String(err));
+  };
+  try {
+    await client.call("map.fitBounds", { bounds: P.legBounds(leg, LEG_MARGIN) });
+  } catch (err) {
+    failed("The chart did not move: ", err);
+  }
+  try {
+    await highlightLeg(leg);
+  } catch (err) {
+    failed("The leg was not drawn: ", err);
+  }
+}
+
 function showLegs(legs) {
+  clearHighlight();
   const body = table.querySelector("tbody");
   body.replaceChildren(
     ...legs.map((l, i) => {
@@ -95,7 +136,7 @@ function showLegs(legs) {
         [P.nm(l.length), ""],
         [P.legLabel(l), l.status],
         [(l.risk * 100).toFixed(2) + " %", ""],
-        [P.legNote(l), "muted"]
+        [P.legWhy(l), "muted"]
       ]) {
         const td = document.createElement("td");
         td.textContent = text;
@@ -104,6 +145,14 @@ function showLegs(legs) {
         }
         tr.append(td);
       }
+      tr.tabIndex = 0;
+      tr.title = "Show this leg on the chart";
+      tr.addEventListener("click", () => void pickLeg(l, tr));
+      tr.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          void pickLeg(l, tr);
+        }
+      });
       return tr;
     })
   );

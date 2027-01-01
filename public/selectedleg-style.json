@@ -1,0 +1,70 @@
+{
+  "version": 8,
+  "id": "route-planner-selected-leg",
+  "name": "Selected route leg",
+  "sources": {
+    "leg": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": []
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "casing",
+      "type": "line",
+      "source": "leg",
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "leg"
+      ],
+      "paint": {
+        "line-color": "#202020",
+        "line-width": 12,
+        "line-opacity": 0.9
+      }
+    },
+    {
+      "id": "leg",
+      "type": "line",
+      "source": "leg",
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "leg"
+      ],
+      "paint": {
+        "line-color": "#ffeb00",
+        "line-width": 8
+      }
+    },
+    {
+      "id": "worst",
+      "type": "circle",
+      "source": "leg",
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "worst"
+      ],
+      "paint": {
+        "circle-radius": 8,
+        "circle-color": "#ffffff",
+        "circle-stroke-color": "#d7301f",
+        "circle-stroke-width": 4
+      }
+    }
+  ]
+}
