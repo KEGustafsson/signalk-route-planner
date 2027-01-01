@@ -6,11 +6,13 @@ All notable changes to signalk-route-planner are documented here.
 
 ### Added
 
-- Click a leg in the panel's table to see it on the chart: the chart zooms to the leg and draws it,
-  with a mark at its worst point unless it is `ok`. The Why column names the rock, wreck or
-  obstruction that fails a leg or leaves it marginal, or else the charted depth there, with how far
-  off its survey may be and how far outside the leg's corridor it lies when it does (by jrehm,
-  #62).
+- **Legs to check**, a short list above the panel's leg table: only the legs that are not `ok`,
+  neighbouring legs with the same reason in one row (asked for by jrehm, #62). The lowest-risk
+  route from Lake St. Clair to western Lake Erie has 34 legs and 5 such rows.
+- Click a leg in the panel's table, or a row of that list, to see it on the chart: the chart zooms
+  to it and draws it, with a mark at the worst point of a leg that fails or is marginal. The Why
+  column names the rock, wreck or obstruction there, or else the charted depth, with how far off
+  its survey may be and how far outside the leg's corridor it lies when it does (by jrehm, #62).
 
 ### Changed
 

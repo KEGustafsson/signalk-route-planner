@@ -1146,7 +1146,10 @@ or a wait the request asks for.
 - Extension panel: start at the vessel (`navigation.position` from the host's Signal K stream)
   or at the first point of a selected route, destination at its last point; the plan written
   with `route.replace` as an unsaved draft; the timed plan and each leg's flags in words in the
-  panel.
+  panel. Above that table, the legs to check (decision, 2027-01-01, #62): those not `ok`,
+  neighbours with one status and one reason in one row, without the flags that only describe the
+  water (`DESCRIBES`, `src/search/passes.ts`), so that what a skipper has to look at is not lost
+  among 34 rows.
 - Panel choices (decision, 2026-11-23): the panel asks only what changes from trip to trip. The
   start (the boat or the route's first point); the route (shortest, or using fairways, which is
   `preferLines`); and the wait for
@@ -1179,8 +1182,8 @@ or a wait the request asks for.
   `acceptNotForNavigation`, the `accept` of a request that names none. The panel keeps its
   choices in the browser.
 - No alternatives in the panel (decision, 2026-11-23): the panel no longer offers the shortest,
-  balanced and safest routes, nor draws them as a map overlay (its one overlay is the leg picked in
-  the table, #62); `alternatives` stays in the REST API (§4.4).
+  balanced and safest routes, nor draws them as a map overlay (its one overlay is the legs picked
+  in its tables, #62); `alternatives` stays in the REST API (§4.4).
   In the archipelago they were refused where the shortest route was not: the balanced
   and safest routes are planned without narrows (§4.1 step 14), at the request's corridor, which
   holds no way through the sounds the shortest takes (Pargas to Nagu at xte 30 m: the shortest

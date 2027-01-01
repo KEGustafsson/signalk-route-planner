@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const select = $("route");
 const button = $("plan");
 const result = $("result");
-const table = $("legs");
+const checked = $("checked");
 const plannedWith = $("plannedWith");
 const creditsLine = $("credits");
 const lowest = $("lowest");
@@ -85,56 +85,49 @@ async function listRoutes() {
   }
 }
 
-/** Metres kept clear round a picked leg on the chart. */
+/** Metres kept clear round the picked legs on the chart. */
 const LEG_MARGIN = 250;
 
-/** Draws `leg` on the chart, or nothing without one. */
-async function highlightLeg(leg) {
+/** Draws `legs` on the chart, and nothing else; none clears it. */
+async function highlight(legs) {
   if (has("overlays.data")) {
     await client.call("overlay.setData", {
       overlayId: "selectedleg",
       source: "leg",
-      data: P.legFeatures(leg)
+      data: P.legFeatures(legs)
     });
   }
 }
 function clearHighlight() {
-  highlightLeg().catch((err) => console.warn("route planner selected leg", err));
+  highlight([]).catch((err) => console.warn("route planner selected leg", err));
 }
 // The chart keeps the leg drawn when the panel closes.
 clearHighlight();
 
-/** Shows the leg of row `tr` on the chart; a step the chart refuses is said after the row's why. */
-async function pickLeg(leg, tr) {
-  for (const row of table.querySelectorAll("tr.picked")) {
-    row.classList.remove("picked");
+/** Shows the legs of `row`, drawn as `tr`, on the chart; a step it refuses is said after the why. */
+async function pick(row, tr) {
+  for (const other of checked.querySelectorAll("tr.picked")) {
+    other.classList.remove("picked");
   }
   tr.classList.add("picked");
-  // Asked together, so a later pick's calls always follow these: the last leg picked stays drawn.
+  // Asked together, so a later pick's calls always follow these: the last row picked stays drawn.
   const steps = await Promise.allSettled([
-    client.call("map.fitBounds", { bounds: P.legBounds(leg, LEG_MARGIN) }),
-    highlightLeg(leg)
+    client.call("map.fitBounds", { bounds: P.legBounds(row.legs, LEG_MARGIN) }),
+    highlight(row.legs)
   ]);
   const refused = ["the chart did not move", "the leg was not drawn"].flatMap((what, i) => {
     const { status, reason } = steps[i];
     return status === "rejected" ? [`${what}: ${reason?.message ?? reason}`] : [];
   });
-  tr.lastElementChild.textContent = [P.legWhy(leg), ...refused].filter(Boolean).join("; ");
+  tr.lastElementChild.textContent = [row.cells.at(-1)[0], ...refused].filter(Boolean).join("; ");
 }
 
-function showLegs(legs) {
-  clearHighlight();
-  const body = table.querySelector("tbody");
-  body.replaceChildren(
-    ...legs.map((l, i) => {
+/** Fills `table` with `rows`, each its cells, text and class, and the legs a click shows. */
+function fill(table, rows) {
+  table.querySelector("tbody").replaceChildren(
+    ...rows.map((row) => {
       const tr = document.createElement("tr");
-      for (const [text, cls] of [
-        [String(i + 1), ""],
-        [P.nm(l.length), ""],
-        [P.legLabel(l), l.status],
-        [(l.risk * 100).toFixed(2) + " %", ""],
-        [P.legWhy(l), "muted"]
-      ]) {
+      for (const [text, cls] of row.cells) {
         const td = document.createElement("td");
         td.textContent = text;
         if (cls) {
@@ -143,17 +136,47 @@ function showLegs(legs) {
         tr.append(td);
       }
       tr.tabIndex = 0;
-      tr.title = "Show this leg on the chart";
-      tr.addEventListener("click", () => void pickLeg(l, tr));
+      tr.title = "Show on the chart";
+      tr.addEventListener("click", () => void pick(row, tr));
       tr.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") {
-          void pickLeg(l, tr);
+          void pick(row, tr);
         }
       });
       return tr;
     })
   );
-  table.hidden = legs.length === 0;
+  table.hidden = rows.length === 0;
+}
+
+/** Shows `legs`: the ones to check in a short list, then every one in the leg table. */
+function showLegs(legs) {
+  clearHighlight();
+  fill(
+    $("toCheck"),
+    P.legsToCheck(legs).map((r) => ({
+      legs: r.legs,
+      cells: [
+        [r.label, ""],
+        [r.status, r.status],
+        [r.why, "muted"]
+      ]
+    }))
+  );
+  fill(
+    $("legs"),
+    legs.map((l, i) => ({
+      legs: [l],
+      cells: [
+        [String(i + 1), ""],
+        [P.nm(l.length), ""],
+        [P.legLabel(l), l.status],
+        [(l.risk * 100).toFixed(2) + " %", ""],
+        [P.legWhy(l), "muted"]
+      ]
+    }))
+  );
+  checked.hidden = false;
 }
 
 /**
@@ -318,7 +341,7 @@ async function planSelected(fallback = false) {
     lowest.hidden = true;
     shorterButton.hidden = true;
     offeredShorter = undefined;
-    table.hidden = true;
+    checked.hidden = true;
     plannedWith.hidden = true;
     // The credits stay with the route on the chart until a plan replaces it.
     show("muted", "Planning…");
@@ -410,7 +433,7 @@ async function replanDrag(routeId) {
   const { op, signal } = nextOp();
   const pts = now.points;
   // What was shown was for the route before the drag, and so was the shorter route offered.
-  table.hidden = true;
+  checked.hidden = true;
   plannedWith.hidden = true;
   lowest.hidden = true;
   shorterButton.hidden = true;
