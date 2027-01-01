@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import P = require("../../public/planner-shared.js");
 import { stoppedReply, WorkTally } from "../../src/plan/aborted";
+import { DESCRIBES } from "../../src/search/passes";
 
 /** What the panel computes from a host route and a /plan reply. */
 
@@ -303,23 +304,64 @@ describe("panel model", () => {
     expect(P.legWhy({ status: "ok", flags: [], charted: 6 })).toBe("");
   });
 
-  test("a picked leg's bounds hold its ends and its worst point, with the margin", () => {
-    const leg = { from: [22, 60], to: [22.1, 60.1], worst: { position: [22.05, 59.99] } };
-    const [w, s, e, n] = P.legBounds(leg, 250) as [number, number, number, number];
+  test("the legs to check: those not ok, neighbours with one status and reason in one row", () => {
+    const leg = (status: string, flags: string[] = [], charted?: number) => ({
+      status,
+      flags,
+      explanation: { charted, sigmaCharted: 2.25 }
+    });
+    const legs = [
+      leg("ok", ["DREDGED"]),
+      leg("unverified", ["CLEARANCE_UNKNOWN"]),
+      leg("unverified", ["CLEARANCE_UNKNOWN", "DREDGED"]),
+      leg("ok"),
+      leg("unverified", ["CLEARANCE_UNKNOWN"]),
+      leg("unverified", ["UNASSESSED"]),
+      leg("fail", ["UNASSESSED"]),
+      leg("fail", [], 5)
+    ];
+    const rows = P.legsToCheck(legs) as { label: string; why: string; legs: object[] }[];
+    expect(rows.map((r) => [r.label, r.why])).toEqual([
+      // What only describes the water, dredged, does not part them; an ok leg between does.
+      ["Legs 2–3", "a bridge or cable whose clearance is not known"],
+      ["Leg 5", "a bridge or cable whose clearance is not known"],
+      ["Leg 6", "unassessed survey"],
+      ["Leg 7", "unassessed survey"],
+      ["Leg 8", "charted depth 5.0 m ±4.5 m"]
+    ]);
+    expect(rows[0]?.legs).toEqual(legs.slice(1, 3));
+    expect(P.legsToCheck([leg("ok")])).toEqual([]);
+  });
+
+  test("the panel takes the same flags for descriptions as the search", () => {
+    expect([...P.DESCRIBES].sort()).toEqual([...DESCRIBES].sort());
+  });
+
+  test("the picked legs' bounds hold their ends and worst points, with the margin", () => {
+    const legs = [
+      { from: [22, 60], to: [22.1, 60.05], worst: { position: [22.05, 59.99] } },
+      { from: [22.1, 60.05], to: [22.2, 60.1] }
+    ];
+    const [w, s, e, n] = P.legBounds(legs, 250) as [number, number, number, number];
     expect((59.99 - s) * 111320).toBeCloseTo(250, 3);
     expect((n - 60.1) * 111320).toBeCloseTo(250, 3);
     expect((22 - w) * 111320 * Math.cos(Math.PI / 3)).toBeCloseTo(250, 3);
-    expect(e).toBeGreaterThan(22.1);
+    expect(e).toBeGreaterThan(22.2);
   });
 
-  test("the chart draws the picked leg, its worst point unless it is ok, and nothing without one", () => {
+  test("the chart draws the picked legs, the worst point of a shallow one, and nothing without any", () => {
     const leg = { from: [22, 60], to: [22.1, 60.1], worst: { position: [22.05, 60.05] } };
-    const kinds = (l?: object) =>
-      (P.legFeatures(l).features as { properties: { kind: string } }[]).map(
-        (f) => f.properties.kind
-      );
-    expect(kinds({ ...leg, status: "fail" })).toEqual(["leg", "worst"]);
-    expect(kinds({ ...leg, status: "ok" })).toEqual(["leg"]);
+    const kinds = (...statuses: string[]) =>
+      (
+        P.legFeatures(statuses.map((status) => ({ ...leg, status }))).features as {
+          properties: { kind: string };
+        }[]
+      ).map((f) => f.properties.kind);
+    expect(kinds("fail")).toEqual(["leg", "worst"]);
+    expect(kinds("ok")).toEqual(["leg"]);
+    // Its flags say why, such as a bridge: the worst depth would point at something else.
+    expect(kinds("unverified")).toEqual(["leg"]);
+    expect(kinds("marginal", "ok")).toEqual(["leg", "leg", "worst"]);
     expect(kinds()).toEqual([]);
   });
 
