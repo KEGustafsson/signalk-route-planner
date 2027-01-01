@@ -7,7 +7,8 @@
     "lib/",
     "public/",
     "CHANGELOG.md",
-    "docs/images/route-planner.jpg"
+    "docs/images/route-planner.jpg",
+    "docs/images/route-planner-leg.jpg"
   ],
   "keywords": [
     "signalk-node-server-plugin",
