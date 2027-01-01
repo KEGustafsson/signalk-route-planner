@@ -1179,8 +1179,9 @@ or a wait the request asks for.
   `acceptNotForNavigation`, the `accept` of a request that names none. The panel keeps its
   choices in the browser.
 - No alternatives in the panel (decision, 2026-11-23): the panel no longer offers the shortest,
-  balanced and safest routes, nor draws them as a map overlay; `alternatives` stays in the REST
-  API (§4.4). In the archipelago they were refused where the shortest route was not: the balanced
+  balanced and safest routes, nor draws them as a map overlay (its one overlay is the leg picked in
+  the table, #62); `alternatives` stays in the REST API (§4.4).
+  In the archipelago they were refused where the shortest route was not: the balanced
   and safest routes are planned without narrows (§4.1 step 14), at the request's corridor, which
   holds no way through the sounds the shortest takes (Pargas to Nagu at xte 30 m: the shortest
   12.85 nm, both others refused). Planned through narrows at the harbour corridor, the search

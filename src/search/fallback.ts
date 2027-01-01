@@ -141,9 +141,9 @@ export function strictWeight(n: QuadNode, cost?: RiskCost): number {
  * the path between them already crosses a square the check does not pass, `allowed`
  * takes the shortcut's verdict (the fallback: only water it may cross, so never land,
  * uncharted water or a leg too long to check; the strict search: marginal), and it is no
- * riskier than the riskiest of those squares, and over what the chart does not state only where
- * one of them is: pulling straightens a risky stretch within itself and never draws passing
- * water into it, nor undoes a way round an obstruction of unknown depth.
+ * riskier than the riskiest of those squares: pulling
+ * straightens a risky stretch within itself and never draws passing water into it. Nor does it
+ * undo a way round what the chart does not state: it crosses that only where the path does.
  */
 export function riskyShortcut(
   tree: QuadTree,
