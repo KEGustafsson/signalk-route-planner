@@ -1,7 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import type { ChartObject, Session, Verdict } from "../oracle/contract";
 import type { RiskCost } from "../search/fallback";
-import { crossable, fallbackWeight, strictWeight } from "../search/fallback";
+import { crossable, fallbackWeight, reviewable, strictWeight } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import type { Narrow } from "../search/narrow";
@@ -41,10 +41,10 @@ export const strictMode = (rule: PassRule, cost?: RiskCost): Mode => ({
   fine: cost !== undefined
 });
 
-export const fallbackMode = (cost?: RiskCost): Mode => ({
-  enter: (n) => Number.isFinite(fallbackWeight(n)),
-  joins: (v) => crossable(v),
-  weight: (n) => fallbackWeight(n, cost),
+export const fallbackMode = (rule: PassRule, cost?: RiskCost): Mode => ({
+  enter: (n) => Number.isFinite(fallbackWeight(n, rule)),
+  joins: (v) => reviewable(v, rule),
+  weight: (n) => fallbackWeight(n, rule, cost),
   fine: cost !== undefined
 });
 

@@ -18,6 +18,9 @@
       th { color: var(--muted); font-weight: 600; }
       .ok { color: var(--ok); } .marginal { color: var(--warn); } .fail { color: var(--todo); } .unverified { color: var(--unverified); }
       .muted { color: var(--muted); font-size: 12px; }
+      #legs tbody tr { cursor: pointer; }
+      #legs tbody tr:hover, #legs tbody tr.picked { background: var(--accent-soft); }
+      #legs tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
       [hidden] { display: none !important; }
       .lbl, legend { display: block; margin: 12px 0 4px; padding: 0; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
       legend label { margin: 0; color: inherit; font-size: inherit; }

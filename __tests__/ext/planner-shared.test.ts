@@ -272,6 +272,57 @@ describe("panel model", () => {
     expect(P.legNote({})).toBe("");
   });
 
+  test("why a leg has its status: what was scored at its worst point, then its flags", () => {
+    const hazard = { class: "OBSTRN", valsou: 0 };
+    expect(P.legWhy({ status: "fail", flags: ["DREDGED"], charted: 0, worst: { hazard } })).toBe(
+      "obstruction, depth 0 m or not charted; dredged"
+    );
+    expect(
+      P.legWhy({
+        status: "marginal",
+        flags: [],
+        worst: { hazard: { class: "WRECKS", valsou: 2.1 } },
+        explanation: { charted: 2.1, sigmaCharted: 0.5 }
+      })
+    ).toBe("wreck, 2.1 m ±1.0 m");
+    // Lake Erie: 5 m would do for a draft of 2 m, but not in that survey.
+    const fails = (charted: number | null, explanation: object, flags: string[] = []) =>
+      P.legWhy({ status: "fail", flags, charted, explanation });
+    expect(fails(5, { charted: 5, sigmaCharted: 2.25 })).toBe("charted depth 5.0 m ±4.5 m");
+    // Detroit River: not the leg's own 6.4 m fails it, but the shallows beside it.
+    const beside = { sigmaCharted: 0.52, chartPosition: { distance: 34 } };
+    expect(fails(6.4, { charted: 1.8, ...beside }, ["DREDGED"])).toBe(
+      "charted depth 1.8 m ±1.0 m, 34 m outside the corridor; dredged"
+    );
+    expect(fails(6.4, { charted: null, ...beside })).toBe("land, 34 m outside the corridor");
+    expect(fails(null, { charted: null, sigmaCharted: 0.25 }, ["LAND"])).toBe("touches land");
+    // Only the flags say why a leg is unverified; an ok leg needs no reason.
+    expect(
+      P.legWhy({ status: "unverified", flags: ["UNASSESSED"], charted: 6, worst: { hazard } })
+    ).toBe("unassessed survey");
+    expect(P.legWhy({ status: "ok", flags: [], charted: 6 })).toBe("");
+  });
+
+  test("a picked leg's bounds hold its ends and its worst point, with the margin", () => {
+    const leg = { from: [22, 60], to: [22.1, 60.1], worst: { position: [22.05, 59.99] } };
+    const [w, s, e, n] = P.legBounds(leg, 250) as [number, number, number, number];
+    expect((59.99 - s) * 111320).toBeCloseTo(250, 3);
+    expect((n - 60.1) * 111320).toBeCloseTo(250, 3);
+    expect((22 - w) * 111320 * Math.cos(Math.PI / 3)).toBeCloseTo(250, 3);
+    expect(e).toBeGreaterThan(22.1);
+  });
+
+  test("the chart draws the picked leg, its worst point unless it is ok, and nothing without one", () => {
+    const leg = { from: [22, 60], to: [22.1, 60.1], worst: { position: [22.05, 60.05] } };
+    const kinds = (l?: object) =>
+      (P.legFeatures(l).features as { properties: { kind: string } }[]).map(
+        (f) => f.properties.kind
+      );
+    expect(kinds({ ...leg, status: "fail" })).toEqual(["leg", "worst"]);
+    expect(kinds({ ...leg, status: "ok" })).toEqual(["leg"]);
+    expect(kinds()).toEqual([]);
+  });
+
   test("the start is the boat's position when it is known", () => {
     const ends = { from: [22, 60] as [number, number], to: [22.2, 60.2] as [number, number] };
     expect(P.fromBoat(ends, { longitude: 21.9, latitude: 59.9 })).toEqual({

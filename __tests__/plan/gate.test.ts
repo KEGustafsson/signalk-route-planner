@@ -2,6 +2,7 @@ import type { LonLat } from "../../src/foundation/geo";
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { PlanningApiV1, Session, Verdict } from "../../src/oracle/contract";
 import { timeDeparture } from "../../src/plan/gate";
+import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import type { Part } from "../../src/plan/stages";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -49,9 +50,20 @@ interface Body {
   reason?: string;
 }
 
-async function planned(chart: Chart, latest?: number, fallback?: boolean) {
+/** `barred`, with a second gap under a bridge whose clearance the chart does not give. */
+function bridgedBeside(tide: (t: number) => number): Chart {
+  const chart = barred(tide);
+  const gap = { x: 2500, y: -1500, r: 300 };
+  return {
+    ...chart,
+    obstacles: chart.obstacles.filter((c) => Math.abs(c.y - gap.y) > gap.r),
+    bridges: [{ ...gap, r: 450 }]
+  };
+}
+
+async function planned(chart: Chart, latest?: number, fallback?: boolean, maxWork?: number) {
   const r = await plan(
-    syntheticApi(chart),
+    syntheticApi(chart, { features: ["objects"] }),
     {
       from: at(0, 0),
       to: at(5000, 0),
@@ -59,11 +71,13 @@ async function planned(chart: Chart, latest?: number, fallback?: boolean) {
       // Tide timing at the request's corridor alone: `narrows.test.ts` times narrows.
       narrows: false,
       speed: 3,
+      ...(chart.bridges && { airHeight: 17 }),
       ...(latest !== undefined && { latestDeparture: latest }),
       ...(fallback !== undefined && { fallback })
     },
     NEVER,
-    NOW
+    NOW,
+    { ...DEFAULT_PLAN, ...(maxWork !== undefined && { maxWork }) }
   );
   return { r, body: r.body as Body };
 }
@@ -112,6 +126,24 @@ describe("tide gates", () => {
     const { r, body } = await planned(barred(falling), NOW + 12 * HOUR, true);
     expect(r.status).toBe(200);
     expect(body.timing).toMatchObject({ departure: body.departure, holds: "now" });
+  });
+
+  test.each([false, true])(
+    "it waits for the bar, not for a bridge of unknown clearance no tide opens (fallback %s)",
+    async (fallback) => {
+      const { r, body } = await planned(bridgedBeside(falling), NOW + 12 * HOUR, fallback);
+      expect(r.status).toBe(200);
+      expect(body.fallback).toBeUndefined();
+      expect(Math.max(...body.route.coordinates.map((p) => p[1]))).toBeGreaterThan(at(0, 1000)[1]);
+      expect(body.check.legs.every((l) => l.status === "ok")).toBe(true);
+    }
+  );
+
+  test("its search cut short by the work limit, it says so, and never offers the bridge", async () => {
+    const { r, body } = await planned(bridgedBeside(falling), NOW + 12 * HOUR, true, 400_000);
+    expect(r.status).toBe(422);
+    expect(body.route).toBeUndefined();
+    expect(body.gate?.reason).toMatch(/work limit/);
   });
 
   test("when no departure up to the latest passes, the refusal says why", async () => {

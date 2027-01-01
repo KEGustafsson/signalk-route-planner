@@ -23,6 +23,8 @@ export interface PlanOptions {
    * way found when none is under the reach is the shortest.
    */
   plainBound?: number;
+  /** Set by the tide gate, never by a request: the fallback's route is for timing (`PassRule`). */
+  toTime?: boolean;
   /** The share of `maxWork` after which the search stops and the plan is refused. */
   searchShare: number;
   /**

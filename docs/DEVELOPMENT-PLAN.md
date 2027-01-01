@@ -262,8 +262,10 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
    squares and may cross charted water the check fails or cannot verify, at a cost per metre
    that grows with P(UKC < 0), with a further penalty when unverified, so the route trades
    distance for risk (`RISK_WEIGHT` and `UNVERIFIED_WEIGHT` in `src/search/fallback.ts`). It
-   crosses only verdicts whose flags say how the depth was charted; land, water with no chart,
-   squares never queried and any other flag, such as a hard rule's, stay closed. String
+   crosses verdicts whose flags say how the depth was charted, and what the chart does not state,
+   told by the verdict's status (§4.4, "What the chart does not state"); land, water with no chart,
+   squares never queried and water the check fails with any other flag, such as a hard rule's, stay
+   closed. String
    pulling straightens such a stretch only within itself. The reply carries `fallback` with the
    reason no route passed, and the risky legs come back `fail`, `marginal` or `unverified` from
    the route check, marked. A search cut short by the work limit, or bounded by a route in hand
@@ -340,7 +342,7 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
     touches, but a berth leg is never taken into water a hard rule or no chart closes, nor
     through land: signalk-underkeel 0.8.0 flags a leg whose own line lies over land past the
     land at its ends `LAND_CROSSED`, beside the `LAND` of a corridor that reaches land, and
-    `berthable` takes no flag but `LAND` and those the fallback crosses. Before it, a stub of
+    `berthable` takes no flag but `LAND` and those `crossable` takes. Before it, a stub of
     31 m went from a slot too narrow for the harbour corridor through an 8 m breakwater to the
     water behind it (`__tests__/plan/harbour.test.ts`); now the plan is refused with the reason
     (invariants 4 and 5). A point put on land, a destination clicked on a harbour's shore, is
@@ -803,7 +805,10 @@ windows, at the lowest water in each.
 1. The search runs over the whole horizon, from `departure` to `latestDeparture` plus the trip,
    so a leg it passes passes whenever the boat leaves.
 2. When the plan does not pass as planned (refused, or offered only through the fallback), its
-   route, or the fallback's route searched for the purpose, is the candidate.
+   route, or the fallback's route searched for the purpose, is the candidate. That search, and no
+   other, keeps off what the chart does not state (§4.4), and a plan whose route crosses it is
+   searched again: no tide opens a bridge of unknown clearance, and timing it found no departure
+   where the bar beside it opens in six hours.
 3. A candidate leg that passes at the lowest water of the horizon is not gated. Each gated leg
    is asked about over every 15-minute window of the horizon, at its own corridor width.
 4. The departure is the earliest on the 15-minute grid, up to `latestDeparture`, at which every
@@ -826,8 +831,8 @@ windows, at the lowest water in each.
    limit, and one the planning API fails its error, never the first plan's route (invariant 5;
    CodeRabbit on PR #48: a fallback route was offered in its place).
 7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
-   answers with that limit in `gate.reason`, and one the planning API fails answers with its
-   error; timing that does not finish answers with its reason alone, never a route, as waiting
+   answers with that limit in `gate.reason` (alone, never a route, when the plan had one over what
+   the chart does not state), and one the planning API fails answers with its error; timing that does not finish answers with its reason alone, never a route, as waiting
    en route does (R3b). The reply said "close every way" with no `gate` before.
 8. Decided (2026-12-09): step 3 asks the slots that end within the horizon, `departure` to
    `latestDeparture` plus the trip and one slot, and no further: signalk-underkeel 0.15.0 throws
@@ -1065,12 +1070,26 @@ or a wait the request asks for.
   signalk-underkeel's air margin (its **Air margin** setting).
   signalk-underkeel holds every box, leg and route check to it, and to the hard rules below, at
   the window's highest water (its plan §4.11, feature `objects`), so a square under a bridge too
-  low for the mast is never free, and its flags, `AIR_DRAFT` and `CLEARANCE_UNKNOWN`, are not
-  ones the fallback crosses. A request with an air height to a provider without `objects` is
-  refused (503) rather than planned past the bridges; a trip planned on an index the provider
-  prepared for it keeps the provider's `objects`. Sessions also list the chart objects in a box,
-  for the preferences below; signalk-underkeel's planning API (its plan §4.11) defines that
-  listing and its limits.
+  low for the mast is never free, and its flag, `AIR_DRAFT`, is not one the fallback crosses. A
+  request with an air height to a provider without `objects` is refused (503) rather than planned
+  past the bridges; a trip planned on an index the provider prepared for it keeps the provider's
+  `objects`. Sessions also list the chart objects in a box, for the preferences below;
+  signalk-underkeel's planning API (its plan §4.11) defines that listing and its limits.
+- **What the chart does not state** (decision, 2027-01-01, #62; the idea and the bridge tests are
+  jrehm's): the lowest-risk route may cross charted water that signalk-underkeel leaves
+  `unverified` because the chart does not state something in or over it: a bridge's clearance
+  (`CLEARANCE_UNKNOWN`), or the depth of an obstruction across a dredged channel
+  (`DEPTH_UNKNOWN`). Before, the fallback crossed neither, and no trip was planned down the
+  Detroit River, where pipelines lie across the channel and the Ambassador Bridge has a clearance
+  charted only over its middle. The status tells
+  (`reviewable`, `src/search/fallback.ts`), not a list of names: signalk-underkeel fails water its
+  depth or a rule closes and leaves `unverified` what it cannot tell, so a flag it adds later is
+  crossed or closed as it means it. Water with no chart, never asked about or answered without
+  flags stays closed, and so does a square that fails its depth under such a flag, since what
+  fails it cannot be told. The leg keeps its `unverified` and the flag (invariants 1, 2) and is
+  priced as unverified water, about a hundred times its length, so a way round shorter than that is
+  taken. Only a request's own `fallback` crosses it: no strict plan, berth leg, shorter route or
+  route for the tide gate to time does (§4.3).
 - **Hard rules:** an area where entry is prohibited fails (`ENTRY_PROHIBITED`), and so does a leg
   that sails a traffic lane against its direction rather than along it or across it
   (`TSS_WRONG_WAY`). Both are signalk-underkeel's verdicts, by the tolerances its route check
@@ -1160,8 +1179,9 @@ or a wait the request asks for.
   `acceptNotForNavigation`, the `accept` of a request that names none. The panel keeps its
   choices in the browser.
 - No alternatives in the panel (decision, 2026-11-23): the panel no longer offers the shortest,
-  balanced and safest routes, nor draws them as a map overlay; `alternatives` stays in the REST
-  API (§4.4). In the archipelago they were refused where the shortest route was not: the balanced
+  balanced and safest routes, nor draws them as a map overlay (its one overlay is the leg picked in
+  the table, #62); `alternatives` stays in the REST API (§4.4).
+  In the archipelago they were refused where the shortest route was not: the balanced
   and safest routes are planned without narrows (§4.1 step 14), at the request's corridor, which
   holds no way through the sounds the shortest takes (Pargas to Nagu at xte 30 m: the shortest
   12.85 nm, both others refused). Planned through narrows at the harbour corridor, the search

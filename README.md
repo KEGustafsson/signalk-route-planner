@@ -120,7 +120,19 @@ When no route passes the check, the panel says why: land or shoals close every w
 through is water the check cannot verify (no chart coverage or an unassessed survey), the start
 or destination is not in water the check passes, or the search reached its work limit. The panel then offers **Show the lowest-risk route, risky
 legs marked**: the lowest risk-weighted route through charted water, never over land, its risky
-legs marked by the route check.
+legs marked by the route check. It may also pass where the chart leaves something out, under a
+bridge without a charted clearance or over an obstruction without a charted depth, with that leg
+marked `unverified` and the reason in the table: check it yourself. It never passes under a bridge
+charted too low for the boat.
+
+Click a leg in the panel's table to zoom the chart to it. In a Freeboard that takes data overlays
+the leg is also drawn on the chart, with a mark at its worst point unless it is `ok`. For a leg
+that fails or is `marginal`, the Why column names the land, rock, wreck or obstruction at that
+point, or the charted depth there, with ± two standard deviations of its survey: 5 m in a poor
+survey can fail a draft of 2 m. Shallows close beside the leg's corridor can fail it too; the
+column then gives how far outside they lie.
+
+![The last leg to Stenskär picked in the panel's table: the chart is zoomed to it and draws it, with a mark at its worst point, and the table says that the depth charted there is 0 m](docs/images/route-planner-leg.jpg)
 
 A start or destination clicked on land, with no water the check passes nearby, is refused for that
 end ("no water the route check passes within 500 m of the start"), not for the work limit. A quay

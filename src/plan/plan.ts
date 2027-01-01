@@ -2,7 +2,6 @@ import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { PlanningApiV1, Reply, SessionParams, Status, Verdict } from "../oracle/contract";
 import { isFailure, notPlanned, refused } from "../oracle/replies";
-import { berthable, crossable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import type { PlanOptions } from "./options";
@@ -150,7 +149,8 @@ async function planAt(
   );
   const rule: PassRule = {
     accept: input.accept ?? [],
-    probability: input.probability ?? api.defaults().probability
+    probability: input.probability ?? api.defaults().probability,
+    toTime: opts.toTime
   };
   const params = {
     departure: input.departure,

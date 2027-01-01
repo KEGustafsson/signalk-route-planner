@@ -312,6 +312,7 @@
     LAND_CROSSED: "crosses land",
     AIR_DRAFT: "a bridge or overhead cable too low for the mast",
     CLEARANCE_UNKNOWN: "a bridge or cable whose clearance is not known",
+    DEPTH_UNKNOWN: "an obstruction across the channel, its depth not charted",
     CLEARANCE_RISE_ASSUMED: "a bridge passed on an assumed rise of the water",
     ENTRY_PROHIBITED: "an area entry is prohibited in",
     TSS_WRONG_WAY: "a traffic lane against its direction",
@@ -335,6 +336,78 @@
         return FLAG_NOTES[f] || f;
       })
       .join("; ");
+  }
+
+  /** Chart object classes a leg's worst point may name. */
+  const HAZARD_NAMES = { OBSTRN: "obstruction", WRECKS: "wreck", UWTROC: "rock" };
+
+  /**
+   * What the route check scored at a leg's worst point: the hazard or the charted depth there,
+   * ± 2 σ of its survey, and how far outside the leg's corridor it lies when it does. The leg's
+   * own `charted` is not it: 6 m of water fails for 2 m charted close beside it. "" on land,
+   * which the leg's flag tells.
+   */
+  function worstDepth(leg) {
+    const e = leg.explanation || {};
+    const h = leg.worst && leg.worst.hazard;
+    const beside = e.chartPosition;
+    const metres = function (depth) {
+      const off = e.sigmaCharted > 0 ? " ±" + (2 * e.sigmaCharted).toFixed(1) + " m" : "";
+      return depth.toFixed(1) + " m" + off;
+    };
+    let what = beside ? "land" : "";
+    if (h) {
+      // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
+      const depth = h.valsou > 0 ? metres(h.valsou) : "depth 0 m or not charted";
+      what = (HAZARD_NAMES[h.class] || h.class) + ", " + depth;
+    } else if (Number.isFinite(e.charted)) {
+      what = "charted depth " + metres(e.charted);
+    }
+    return beside ? what + ", " + beside.distance + " m outside the corridor" : what;
+  }
+
+  /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
+  function legWhy(leg) {
+    const short = leg && (leg.status === "fail" || leg.status === "marginal");
+    return [short ? worstDepth(leg) : "", legNote(leg)].filter(Boolean).join("; ");
+  }
+
+  /** The bounds [west, south, east, north] of a leg and its worst point, `margin` metres wider. */
+  function legBounds(leg, margin) {
+    const points = [leg.from, leg.to, leg.worst && leg.worst.position].filter(Array.isArray);
+    const lons = points.map(function (p) {
+      return p[0];
+    });
+    const lats = points.map(function (p) {
+      return p[1];
+    });
+    const dLat = margin / 111320;
+    const dLon = dLat / Math.cos((lats[0] * Math.PI) / 180);
+    return [
+      Math.min.apply(null, lons) - dLon,
+      Math.min.apply(null, lats) - dLat,
+      Math.max.apply(null, lons) + dLon,
+      Math.max.apply(null, lats) + dLat
+    ];
+  }
+
+  /** What the chart draws for the picked leg: its line, and its worst point unless it is ok. */
+  function legFeatures(leg) {
+    const feature = function (kind, type, coordinates) {
+      return {
+        type: "Feature",
+        properties: { kind: kind },
+        geometry: { type: type, coordinates: coordinates }
+      };
+    };
+    const features = [];
+    if (leg) {
+      features.push(feature("leg", "LineString", [leg.from, leg.to]));
+      if (leg.status !== "ok" && leg.worst && Array.isArray(leg.worst.position)) {
+        features.push(feature("worst", "Point", leg.worst.position));
+      }
+    }
+    return { type: "FeatureCollection", features: features };
   }
 
   /** Whether `position` is a known one: a longitude and a latitude, both finite. */
@@ -704,6 +777,9 @@
     reachedAt: reachedAt,
     spliceLegs: spliceLegs,
     legNote: legNote,
+    legWhy: legWhy,
+    legBounds: legBounds,
+    legFeatures: legFeatures,
     fromBoat: fromBoat,
     hasPosition: hasPosition,
     worstStatus: worstStatus,

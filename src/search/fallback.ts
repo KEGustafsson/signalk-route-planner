@@ -11,9 +11,10 @@ import type { QuadNode, QuadTree } from "./quadtree";
  * risk-weighted route through charted water. A square the check fails or cannot verify
  * may be crossed, at a cost per metre that grows with its P(UKC < 0), so the route
  * trades distance for risk; land, water with no chart and water the chart was never
- * asked about are never crossed, and neither is a square whose verdict carries a flag
- * this list does not know, so a hard rule underkeel reports later stays closed. The route check still decides every leg's status, so the legs over
- * such water come back `fail`, `marginal` or `unverified`, marked as they are.
+ * asked about are never crossed, and neither is a square the check fails with a flag this
+ * list does not know, so a hard rule underkeel reports later stays closed. The route check
+ * still decides every leg's status, so the legs over such water come back `fail`, `marginal`
+ * or `unverified`, marked as they are.
  */
 
 /** Per-metre cost of crossing a square at P(UKC < 0) = 1. */
@@ -22,13 +23,13 @@ export const RISK_WEIGHT = 1000;
 export const UNVERIFIED_WEIGHT = 100;
 
 /**
- * The only flags the fallback crosses: they say how the depth was charted or how the
+ * The flags any plan may cross at a cost: they say how the depth was charted or how the
  * water level was taken, not that the water is closed. Any other flag closes the square:
  * `LAND`, `LAND_CROSSED` (a leg's own line over land), `NO_COVERAGE`, `BOX_TOO_LARGE` (never
- * queried), `TOO_LONG_FOR_ONE_LEG` (never checked) and any flag not listed here, such as an entry-prohibited area (`ENTRY_PROHIBITED`),
- * a traffic lane crossed the wrong way (`TSS_WRONG_WAY`, AGENTS.md invariant 4), or a bridge
- * or overhead cable too low for the boat or of unknown clearance (`AIR_DRAFT`,
- * `CLEARANCE_UNKNOWN`).
+ * queried), `TOO_LONG_FOR_ONE_LEG` (never checked) and any flag not listed here, such as an
+ * entry-prohibited area (`ENTRY_PROHIBITED`), a traffic lane crossed the wrong way
+ * (`TSS_WRONG_WAY`, AGENTS.md invariant 4), or a bridge or overhead cable too low for the boat
+ * (`AIR_DRAFT`). What the chart does not state is for the lowest-risk route alone (`unstated`).
  */
 const CROSSABLE = new Set([
   "UNASSESSED",
@@ -41,14 +42,42 @@ const CROSSABLE = new Set([
   ...DESCRIBES
 ]);
 
-/** True when the fallback may cross water with this verdict. */
+/** True when any plan may cross water with this verdict at a cost. */
 export function crossable(v: Pick<Verdict, "flags">): boolean {
   return v.flags.every((f) => CROSSABLE.has(f));
 }
 
+/** Flags of water no chart or check answers for: nothing in it for a skipper to review. */
+const UNANSWERED = new Set([
+  "NO_COVERAGE",
+  "BOX_TOO_LARGE",
+  "TOO_LONG_FOR_ONE_LEG",
+  "FLAGS_MISSING"
+]);
+
+/**
+ * True for charted water with something in or over it that the chart does not state, such as a
+ * bridge's clearance (`CLEARANCE_UNKNOWN`) or an obstruction's depth (`DEPTH_UNKNOWN`). The
+ * status tells, not the flag's name: signalk-underkeel fails water its depth or a rule closes
+ * and leaves `unverified` what it cannot tell, so a flag it adds later is crossed or closed as
+ * it means it.
+ */
+export function unstated(v: Pick<Verdict, "flags" | "status">): boolean {
+  return v.status === "unverified" && !crossable(v) && !v.flags.some((f) => UNANSWERED.has(f));
+}
+
+/**
+ * True when the lowest-risk route may cross water with this verdict, for the skipper to review:
+ * what any plan may cross at a cost, and what the chart does not state, which no tide opens, so
+ * not when the route is for the tide gate to time. The route check keeps such a leg `unverified`.
+ */
+export function reviewable(v: Pick<Verdict, "flags" | "status">, rule: PassRule): boolean {
+  return crossable(v) || (!rule.toTime && unstated(v));
+}
+
 /**
  * True when a berth leg may carry this verdict: it lies alongside the quay, so `LAND` is
- * expected, but any other flag the fallback may not cross (no chart, a hard rule) closes it.
+ * expected, but any other flag `crossable` does not take (no chart, a hard rule) closes it.
  * So does `LAND_CROSSED`, signalk-underkeel's flag of a leg whose own line lies over land past
  * the land at its ends: a berth leg leaves its quay, it does not go through a breakwater.
  */
@@ -72,7 +101,7 @@ export function riskCost(n: QuadNode, cost?: RiskCost): number {
 }
 
 /** Per-metre cost of a leaf in the fallback search; Infinity where it may not go. */
-export function fallbackWeight(n: QuadNode, cost?: RiskCost): number {
+export function fallbackWeight(n: QuadNode, rule: PassRule, cost?: RiskCost): number {
   if (n.state === "free") {
     return 1 + riskCost(n, cost);
   }
@@ -80,7 +109,7 @@ export function fallbackWeight(n: QuadNode, cost?: RiskCost): number {
   if (
     (n.state !== "blocked" && n.state !== "unverified" && n.state !== "marginal") ||
     !v ||
-    !crossable(v)
+    !reviewable(v, rule)
   ) {
     return Infinity;
   }
@@ -110,17 +139,18 @@ export function strictWeight(n: QuadNode, cost?: RiskCost): number {
 /**
  * A shortcut that does not pass may replace path points i..j only when every piece of
  * the path between them already crosses a square the check does not pass, `allowed`
- * takes the shortcut's verdict (the fallback: only flags it may cross, so never land,
+ * takes the shortcut's verdict (the fallback: only water it may cross, so never land,
  * uncharted water or a leg too long to check; the strict search: marginal), and it is no
  * riskier than the riskiest of those squares: pulling
- * straightens a risky stretch within itself and never draws passing water into it.
+ * straightens a risky stretch within itself and never draws passing water into it. Nor does it
+ * undo a way round what the chart does not state: it crosses that only where the path does.
  */
 export function riskyShortcut(
   tree: QuadTree,
   path: readonly LonLat[],
   allowed: (v: Verdict) => boolean
 ): Shortcut {
-  const risk = path.slice(1).map((b, k) => {
+  const crossed = path.slice(1).map((b, k) => {
     const a = path[k] as LonLat;
     const [ax, ay] = tree.units(a);
     const [bx, by] = tree.units(b);
@@ -134,18 +164,15 @@ export function riskyShortcut(
       x <= leaf.x + leaf.size + 1e-6 &&
       y >= leaf.y - 1e-6 &&
       y <= leaf.y + leaf.size + 1e-6;
-    if (!leaf || leaf.state === "free" || !inside(ax, ay) || !inside(bx, by)) {
-      return undefined;
-    }
-    return leaf.verdict?.risk ?? 0;
+    return leaf?.state !== "free" && inside(ax, ay) && inside(bx, by) ? leaf?.verdict : undefined;
   });
   return (v, i, j) => {
-    const span = risk.slice(i, j);
+    const span = crossed.slice(i, j).filter((s) => s !== undefined);
     return (
-      crossable(v) &&
       allowed(v) &&
-      span.every((r) => r !== undefined) &&
-      v.risk <= Math.max(...(span as number[]))
+      span.length === j - i &&
+      v.risk <= Math.max(...span.map((s) => s.risk)) &&
+      (!unstated(v) || span.some(unstated))
     );
   };
 }
@@ -153,7 +180,7 @@ export function riskyShortcut(
 /**
  * Per-metre cost of a leg with verdict `v`, as the search would price water with that verdict:
  * passing water at its risk cost; the strict search's marginal water, or the fallback's
- * crossable water, at the fallback's risk weight too; Infinity where neither may go.
+ * reviewable water, at the fallback's risk weight too; Infinity where neither may go.
  */
 export function verdictWeight(
   v: Verdict,
@@ -164,7 +191,7 @@ export function verdictWeight(
   if (passes(v, rule)) {
     return 1 + extra;
   }
-  const may = how.fallback ? crossable(v) : v.status === "marginal" && crossable(v);
+  const may = how.fallback ? reviewable(v, rule) : v.status === "marginal" && crossable(v);
   if (!may) {
     return Infinity;
   }

@@ -1,10 +1,12 @@
 import type { PlanningApiV1, Reply } from "../oracle/contract";
 import { failureOr, isFailure, notPlanned, refused } from "../oracle/replies";
+import { unstated } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { timeDeparture } from "./gate";
 import { retimed } from "./now";
 import type { PlanOptions } from "./options";
 import type { Planned, PlanInput } from "./plan";
+import type { CheckedLeg } from "./proof";
 import { reasonOf, withWork } from "./risk";
 import { WORK_LIMIT } from "./search";
 import type { Staged } from "./stages";
@@ -52,21 +54,31 @@ interface Gate {
 
 const metBy = (p: Planned): Met[] => (p.met ? [p.met] : []);
 
+/** Whether the plan's route crosses what the chart does not state: no tide opens that. */
+const crossesUnstated = (p: Planned): boolean =>
+  (p.reply.body as { check?: { legs: CheckedLeg[] } }).check?.legs.some(unstated) === true;
+
 /**
- * The route the gate times: the plan's, or the fallback's when none passed, on the work left,
- * with the work used so far; or the reply that says why there is none (`note` names it).
+ * The route the gate times: the plan's, or the fallback's when none passed or the plan's crosses
+ * what no tide opens, on the work left, with the work used so far; or the reply that says why
+ * there is none (`note` names it).
  */
 async function toTime(
   c: Gate,
   note: (reason: string, total: number, endReason?: unknown) => Reply
 ): Promise<{ candidate: Extract<Staged, { ok: true }>; used: number } | Reply> {
   const { first, opts } = c;
-  if (first.found) {
+  if (first.found && !crossesUnstated(first)) {
     return { candidate: first.found, used: first.work };
   }
+  // Cut short with a route in hand, it says so and never offers that route in its place.
+  const cut = (total: number, endReason?: unknown): Reply =>
+    first.found
+      ? unfinished(first, WORK_LIMIT, total, undefined, endReason)
+      : note(WORK_LIMIT, total, endReason);
   const left = opts.maxWork - first.work;
   if (left <= 0) {
-    return note(WORK_LIMIT, first.work);
+    return cut(first.work);
   }
   // The fallback's search asks the first one's questions at its windows: answered from its verdicts.
   const again = await c.planner.planAt(
@@ -74,7 +86,7 @@ async function toTime(
     { ...c.input, fallback: true },
     c.signal,
     c.now,
-    { ...opts, maxWork: left },
+    { ...opts, maxWork: left, toTime: true },
     c.known
   );
   c.known.push(...metBy(again));
@@ -85,7 +97,7 @@ async function toTime(
   if (!again.found) {
     const why = reasonOf(again.reply);
     const end = (again.reply.body as { endReason?: unknown } | null)?.endReason;
-    return note(why === WORK_LIMIT ? WORK_LIMIT : `no route to time: ${why}`, used, end);
+    return why === WORK_LIMIT ? cut(used, end) : note(`no route to time: ${why}`, used);
   }
   return { candidate: again.found, used };
 }

@@ -1,6 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import type { Reply, Status } from "../oracle/contract";
-import { berthable, crossable } from "../search/fallback";
+import { berthable, crossable, reviewable } from "../search/fallback";
 import type { PassRule } from "../search/passes";
 import { passes } from "../search/passes";
 import type { CheckedLeg, Proof } from "./proof";
@@ -126,7 +126,7 @@ export function refusal(proof: Proof, parts: readonly Part[], rule: PassRule): s
     if (parts[k]?.fallback === undefined) {
       strict += own.filter((l) => strictFails(l, rule)).length;
     } else {
-      closed += own.filter((l) => !crossable(l)).length;
+      closed += own.filter((l) => !reviewable(l, rule)).length;
     }
   });
   const n = proof.legs.length;
