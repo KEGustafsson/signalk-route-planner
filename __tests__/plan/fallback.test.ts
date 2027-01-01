@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import type { LonLat } from "../../src/foundation/geo";
+import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import { berthable, crossable, reviewable } from "../../src/search/fallback";
 import { OK_ONLY } from "../../src/search/passes";
@@ -15,25 +16,27 @@ import { at, legVerdict, syntheticApi } from "../helpers/synthetic-oracle";
 const NEVER = new AbortController().signal;
 const NOW = Date.parse("2026-11-18T07:00:00Z");
 
+/** Land end to end across x = 2500. */
+const land: Circle[] = Array.from({ length: 61 }, (_, i) => ({
+  x: 2500,
+  y: -6000 + i * 200,
+  r: 110
+}));
+
 /** A land wall across x = 2500 with one gap at y = 0 of the given kind. */
 function wall(gap?: "shallows" | "land"): Chart {
-  const land: Circle[] = Array.from({ length: 61 }, (_, i) => ({
-    x: 2500,
-    y: -6000 + i * 200,
-    r: 110
-  })).filter((c) => gap === "land" || Math.abs(c.y) > 300);
-  return gap === "shallows"
-    ? { obstacles: land, shallows: [{ x: 2500, y: 0, r: 300 }] }
-    : { obstacles: land };
+  const obstacles = land.filter((c) => gap === "land" || Math.abs(c.y) > 300);
+  return gap === "shallows" ? { obstacles, shallows: [{ x: 2500, y: 0, r: 300 }] } : { obstacles };
 }
 
-async function run(chart: Chart, fallback?: boolean) {
+async function run(chart: Chart, fallback?: boolean, maxWork = DEFAULT_PLAN.maxWork) {
   return plan(
     syntheticApi(chart),
     // The fallback at the request's corridor alone: `narrows.test.ts` covers it with narrows.
     { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3, fallback, narrows: false },
     NEVER,
-    NOW
+    NOW,
+    { ...DEFAULT_PLAN, maxWork }
   );
 }
 
@@ -87,6 +90,20 @@ describe("fallback", () => {
     // One straight leg over them: the crossing is drawn tight as the rest of the route is.
     const over = (r.body as Body).check.legs.filter((l) => l.status !== "ok");
     expect(over).toMatchObject([{ status: "unverified", flags: ["DEPTH_UNKNOWN"] }]);
+  });
+
+  test("pulled straight, it keeps to the way round an obstruction of unknown depth", async () => {
+    // Marginal water between two gaps, the obstruction on the line between them, then the bar,
+    // which only the fallback crosses. Straight over the obstruction saved 15 m.
+    const chart = wall("shallows");
+    const beside = [1, -1].flatMap((k) => land.map((c) => ({ ...c, y: k * (6180 + c.y) })));
+    chart.obstacles.push(...[900, 1500].flatMap((x) => beside.map((c) => ({ ...c, x }))));
+    chart.marginal = [{ x: 1200, y: 0, r: 350 }];
+    chart.unverified = [{ x: 1200, y: 0, r: 30, flag: "DEPTH_UNKNOWN" }];
+    const r = await run(chart, true, 4_000_000);
+    expect(r.status).toBe(200);
+    const flags = (r.body as Body).check.legs.flatMap((l) => l.flags);
+    expect(flags).not.toContain("DEPTH_UNKNOWN");
   });
 
   test("the lowest-risk route crosses what the chart does not state, told by the status", () => {

@@ -141,15 +141,16 @@ export function strictWeight(n: QuadNode, cost?: RiskCost): number {
  * the path between them already crosses a square the check does not pass, `allowed`
  * takes the shortcut's verdict (the fallback: only water it may cross, so never land,
  * uncharted water or a leg too long to check; the strict search: marginal), and it is no
- * riskier than the riskiest of those squares: pulling
- * straightens a risky stretch within itself and never draws passing water into it.
+ * riskier than the riskiest of those squares, and over what the chart does not state only where
+ * one of them is: pulling straightens a risky stretch within itself and never draws passing
+ * water into it, nor undoes a way round an obstruction of unknown depth.
  */
 export function riskyShortcut(
   tree: QuadTree,
   path: readonly LonLat[],
   allowed: (v: Verdict) => boolean
 ): Shortcut {
-  const risk = path.slice(1).map((b, k) => {
+  const crossed = path.slice(1).map((b, k) => {
     const a = path[k] as LonLat;
     const [ax, ay] = tree.units(a);
     const [bx, by] = tree.units(b);
@@ -163,15 +164,15 @@ export function riskyShortcut(
       x <= leaf.x + leaf.size + 1e-6 &&
       y >= leaf.y - 1e-6 &&
       y <= leaf.y + leaf.size + 1e-6;
-    if (!leaf || leaf.state === "free" || !inside(ax, ay) || !inside(bx, by)) {
-      return undefined;
-    }
-    return leaf.verdict?.risk ?? 0;
+    return leaf?.state !== "free" && inside(ax, ay) && inside(bx, by) ? leaf?.verdict : undefined;
   });
   return (v, i, j) => {
-    const span = risk.slice(i, j);
+    const span = crossed.slice(i, j).filter((s) => s !== undefined);
     return (
-      allowed(v) && span.every((r) => r !== undefined) && v.risk <= Math.max(...(span as number[]))
+      allowed(v) &&
+      span.length === j - i &&
+      v.risk <= Math.max(...span.map((s) => s.risk)) &&
+      (!unstated(v) || span.some(unstated))
     );
   };
 }

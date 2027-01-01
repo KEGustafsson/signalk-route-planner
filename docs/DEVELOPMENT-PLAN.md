@@ -831,8 +831,8 @@ windows, at the lowest water in each.
    limit, and one the planning API fails its error, never the first plan's route (invariant 5;
    CodeRabbit on PR #48: a fallback route was offered in its place).
 7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
-   answers with that limit in `gate.reason`, and one the planning API fails answers with its
-   error; timing that does not finish answers with its reason alone, never a route, as waiting
+   answers with that limit in `gate.reason` (alone, never a route, when the plan had one over what
+   the chart does not state), and one the planning API fails answers with its error; timing that does not finish answers with its reason alone, never a route, as waiting
    en route does (R3b). The reply said "close every way" with no `gate` before.
 8. Decided (2026-12-09): step 3 asks the slots that end within the horizon, `departure` to
    `latestDeparture` plus the trip and one slot, and no further: signalk-underkeel 0.15.0 throws

@@ -2,6 +2,7 @@ import type { LonLat } from "../../src/foundation/geo";
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { PlanningApiV1, Session, Verdict } from "../../src/oracle/contract";
 import { timeDeparture } from "../../src/plan/gate";
+import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import type { Part } from "../../src/plan/stages";
 import type { Chart } from "../helpers/synthetic-oracle";
@@ -60,7 +61,7 @@ function bridgedBeside(tide: (t: number) => number): Chart {
   };
 }
 
-async function planned(chart: Chart, latest?: number, fallback?: boolean) {
+async function planned(chart: Chart, latest?: number, fallback?: boolean, maxWork?: number) {
   const r = await plan(
     syntheticApi(chart, { features: ["objects"] }),
     {
@@ -75,7 +76,8 @@ async function planned(chart: Chart, latest?: number, fallback?: boolean) {
       ...(fallback !== undefined && { fallback })
     },
     NEVER,
-    NOW
+    NOW,
+    { ...DEFAULT_PLAN, ...(maxWork !== undefined && { maxWork }) }
   );
   return { r, body: r.body as Body };
 }
@@ -136,6 +138,13 @@ describe("tide gates", () => {
       expect(body.check.legs.every((l) => l.status === "ok")).toBe(true);
     }
   );
+
+  test("its search cut short by the work limit, it says so, and never offers the bridge", async () => {
+    const { r, body } = await planned(bridgedBeside(falling), NOW + 12 * HOUR, true, 400_000);
+    expect(r.status).toBe(422);
+    expect(body.route).toBeUndefined();
+    expect(body.gate?.reason).toMatch(/work limit/);
+  });
 
   test("when no departure up to the latest passes, the refusal says why", async () => {
     const { r, body } = await planned(barred(falling), NOW + 2 * HOUR);

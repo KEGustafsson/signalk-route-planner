@@ -71,9 +71,14 @@ async function toTime(
   if (first.found && !crossesUnstated(first)) {
     return { candidate: first.found, used: first.work };
   }
+  // Cut short with a route in hand, it says so and never offers that route in its place.
+  const cut = (total: number, endReason?: unknown): Reply =>
+    first.found
+      ? unfinished(first, WORK_LIMIT, total, undefined, endReason)
+      : note(WORK_LIMIT, total, endReason);
   const left = opts.maxWork - first.work;
   if (left <= 0) {
-    return note(WORK_LIMIT, first.work);
+    return cut(first.work);
   }
   // The fallback's search asks the first one's questions at its windows: answered from its verdicts.
   const again = await c.planner.planAt(
@@ -92,7 +97,7 @@ async function toTime(
   if (!again.found) {
     const why = reasonOf(again.reply);
     const end = (again.reply.body as { endReason?: unknown } | null)?.endReason;
-    return note(why === WORK_LIMIT ? WORK_LIMIT : `no route to time: ${why}`, used, end);
+    return why === WORK_LIMIT ? cut(used, end) : note(`no route to time: ${why}`, used);
   }
   return { candidate: again.found, used };
 }

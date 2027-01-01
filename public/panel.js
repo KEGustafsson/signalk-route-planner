@@ -104,25 +104,22 @@ function clearHighlight() {
 // The chart keeps the leg drawn when the panel closes.
 clearHighlight();
 
-/** Shows the leg of row `tr` on the chart; a step the chart refuses is said in the row. */
+/** Shows the leg of row `tr` on the chart; a step the chart refuses is said after the row's why. */
 async function pickLeg(leg, tr) {
   for (const row of table.querySelectorAll("tr.picked")) {
     row.classList.remove("picked");
   }
   tr.classList.add("picked");
-  const failed = (what, err) => {
-    tr.lastElementChild.textContent = what + (err && err.message ? err.message : String(err));
-  };
-  try {
-    await client.call("map.fitBounds", { bounds: P.legBounds(leg, LEG_MARGIN) });
-  } catch (err) {
-    failed("The chart did not move: ", err);
-  }
-  try {
-    await highlightLeg(leg);
-  } catch (err) {
-    failed("The leg was not drawn: ", err);
-  }
+  // Asked together, so a later pick's calls always follow these: the last leg picked stays drawn.
+  const steps = await Promise.allSettled([
+    client.call("map.fitBounds", { bounds: P.legBounds(leg, LEG_MARGIN) }),
+    highlightLeg(leg)
+  ]);
+  const refused = ["the chart did not move", "the leg was not drawn"].flatMap((what, i) => {
+    const { status, reason } = steps[i];
+    return status === "rejected" ? [`${what}: ${reason?.message ?? reason}`] : [];
+  });
+  tr.lastElementChild.textContent = [P.legWhy(leg), ...refused].filter(Boolean).join("; ");
 }
 
 function showLegs(legs) {
