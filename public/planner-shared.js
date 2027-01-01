@@ -362,9 +362,9 @@
     };
     let what = beside ? "land" : "";
     if (h) {
-      // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
-      const depth = h.valsou > 0 ? metres(h.valsou) : "depth 0 m or not charted";
-      what = (HAZARD_NAMES[h.class] || h.class) + ", " + depth;
+      // signalk-underkeel 0.18.0 and earlier give 0 where the chart states no depth, too.
+      const zero = h.valsou === null ? "depth not charted" : "depth 0 m or not charted";
+      what = (HAZARD_NAMES[h.class] || h.class) + ", " + (h.valsou > 0 ? metres(h.valsou) : zero);
     } else if (Number.isFinite(e.charted)) {
       what = "charted depth " + metres(e.charted);
     }

@@ -278,6 +278,8 @@ describe("panel model", () => {
     expect(P.legWhy({ status: "fail", flags: ["DREDGED"], charted: 0, worst: { hazard } })).toBe(
       "obstruction, depth 0 m or not charted; dredged"
     );
+    const rock = { hazard: { class: "UWTROC", valsou: null } };
+    expect(P.legWhy({ status: "fail", flags: [], worst: rock })).toBe("rock, depth not charted");
     expect(
       P.legWhy({
         status: "marginal",

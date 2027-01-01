@@ -40,6 +40,8 @@ All notable changes to signalk-route-planner are documented here.
     takes no more.
 - **Legs to check** also lists the legs that fit only at the boat's own width, with what lies beside
   them (asked for by jrehm, #62).
+- A leg's reason says "depth not charted" where signalk-underkeel gives a hazard no depth, and names
+  a sounding as one.
 
 ## [0.9.0] - 2026-12-20
 
