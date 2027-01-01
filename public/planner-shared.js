@@ -366,15 +366,58 @@
     return beside ? what + ", " + beside.distance + " m outside the corridor" : what;
   }
 
-  /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
-  function legWhy(leg) {
-    const short = leg && (leg.status === "fail" || leg.status === "marginal");
-    return [short ? worstDepth(leg) : "", legNote(leg)].filter(Boolean).join("; ");
+  /** Whether a leg's worst depth decides its status: an unverified leg's flags do, not its depth. */
+  function shallow(leg) {
+    return leg.status === "fail" || leg.status === "marginal";
   }
 
-  /** The bounds [west, south, east, north] of a leg and its worst point, `margin` metres wider. */
-  function legBounds(leg, margin) {
-    const points = [leg.from, leg.to, leg.worst && leg.worst.position].filter(Array.isArray);
+  /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
+  function legWhy(leg) {
+    return [shallow(leg) ? worstDepth(leg) : "", legNote(leg)].filter(Boolean).join("; ");
+  }
+
+  /** Flags that only say what water a leg crosses, as the search's `DESCRIBES`: nothing to check. */
+  const DESCRIBES = [
+    "SWEPT",
+    "DREDGED",
+    "LIVECHART_ADJUSTED",
+    "FAIRWAY_GAP",
+    "TRAFFIC_LANE",
+    "CLEARANCE_RISE_ASSUMED",
+    "ENTRY_RESTRICTED",
+    "AREA_TO_BE_AVOIDED"
+  ];
+
+  /**
+   * The rows of the short list above the leg table: the legs that are not ok, neighbours with one
+   * status and one reason in one row. The reason is the table's, without what only describes.
+   */
+  function legsToCheck(legs) {
+    const rows = [];
+    legs.forEach(function (leg, i) {
+      if (leg.status === "ok") {
+        return;
+      }
+      const causes = leg.flags.filter((f) => !DESCRIBES.includes(f));
+      const why = legWhy(Object.assign({}, leg, { flags: causes }));
+      const last = rows[rows.length - 1];
+      if (last && last.to === i && last.status === leg.status && last.why === why) {
+        last.to = i + 1;
+      } else {
+        rows.push({ from: i, to: i + 1, status: leg.status, why: why });
+      }
+    });
+    return rows.map(function (r) {
+      const label = r.to - r.from === 1 ? "Leg " + r.to : "Legs " + (r.from + 1) + "–" + r.to;
+      return { label: label, status: r.status, why: r.why, legs: legs.slice(r.from, r.to) };
+    });
+  }
+
+  /** The bounds [west, south, east, north] of legs and their worst points, `margin` metres wider. */
+  function legBounds(legs, margin) {
+    const points = legs
+      .flatMap((l) => [l.from, l.to, l.worst && l.worst.position])
+      .filter(Array.isArray);
     const lons = points.map(function (p) {
       return p[0];
     });
@@ -391,8 +434,8 @@
     ];
   }
 
-  /** What the chart draws for the picked leg: its line, and its worst point unless it is ok. */
-  function legFeatures(leg) {
+  /** What the chart draws for the picked legs: each one's line, and its worst point if `shallow`. */
+  function legFeatures(legs) {
     const feature = function (kind, type, coordinates) {
       return {
         type: "Feature",
@@ -400,13 +443,12 @@
         geometry: { type: type, coordinates: coordinates }
       };
     };
-    const features = [];
-    if (leg) {
-      features.push(feature("leg", "LineString", [leg.from, leg.to]));
-      if (leg.status !== "ok" && leg.worst && Array.isArray(leg.worst.position)) {
-        features.push(feature("worst", "Point", leg.worst.position));
+    const features = legs.map((l) => feature("leg", "LineString", [l.from, l.to]));
+    legs.forEach(function (l) {
+      if (shallow(l) && l.worst && Array.isArray(l.worst.position)) {
+        features.push(feature("worst", "Point", l.worst.position));
       }
-    }
+    });
     return { type: "FeatureCollection", features: features };
   }
 
@@ -778,6 +820,8 @@
     spliceLegs: spliceLegs,
     legNote: legNote,
     legWhy: legWhy,
+    DESCRIBES: DESCRIBES,
+    legsToCheck: legsToCheck,
     legBounds: legBounds,
     legFeatures: legFeatures,
     fromBoat: fromBoat,
