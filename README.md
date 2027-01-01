@@ -125,13 +125,14 @@ bridge without a charted clearance or over an obstruction without a charted dept
 marked `unverified` and the reason in the table: check it yourself. It never passes under a bridge
 charted too low for the boat.
 
-Under the result, **Legs to check** lists only the legs that are not `ok`, neighbouring legs with
-the same reason in one row, and the table below it every leg. Click a row in either to zoom the
-chart to it. In a Freeboard that takes data overlays its legs are also drawn on the chart, with a
-mark at the worst point of a leg that fails or is `marginal`. The reason given for such a leg is
-the land, rock, wreck or obstruction at that point, or the charted depth there, with ± two standard
-deviations of its survey: 5 m in a poor survey can fail a draft of 2 m. Shallows close beside the
-leg's corridor can fail it too; the reason then gives how far outside they lie.
+Under the result, **Legs to check** lists only the legs that are not `ok` or that fit only at
+the boat's own width, neighbouring legs with the same reason in one row, and the table below it
+every leg. Click a row in either to zoom the chart to it. In a Freeboard that takes data
+overlays its legs are also drawn on the chart, with a mark at the worst point of a leg that
+fails or is `marginal`. The reason given for such a leg is the land, rock, wreck or obstruction
+at that point, or the charted depth there, with ± two standard deviations of its survey: 5 m in
+a poor survey can fail a draft of 2 m. Shallows close beside the leg's corridor can fail it too;
+the reason then gives how far outside they lie.
 
 ![The last leg to Stenskär picked in the list of legs to check: the chart is zoomed to it and draws it, with a mark at its worst point, and the list says that the depth charted there is 0 m](docs/images/route-planner-leg.jpg)
 

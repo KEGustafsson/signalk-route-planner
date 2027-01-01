@@ -333,6 +333,37 @@ describe("panel model", () => {
     expect(P.legsToCheck([leg("ok")])).toEqual([]);
   });
 
+  test("a leg that fits only at the boat's width is one to check, its passage in one row", () => {
+    const leg = (part: string, status: string, risk: number, distance?: number) => ({
+      part,
+      status,
+      risk,
+      flags: ["DREDGED"],
+      explanation: {
+        charted: 0,
+        sigmaCharted: 0.5,
+        ...(distance !== undefined && { chartPosition: { distance } })
+      }
+    });
+    const only = "fits only at the boat's own width";
+    const legs = [
+      leg("route", "ok", 0, 40),
+      leg("narrows", "ok", 0.001, 20),
+      leg("narrows", "ok", 0.02, 12),
+      leg("narrows", "fail", 0.9, 1),
+      leg("harbour", "ok", 0, 9),
+      leg("narrows", "ok", 0.001)
+    ];
+    const rows = P.legsToCheck(legs) as { label: string; status: string; why: string }[];
+    expect(rows.map((r) => [r.label, r.status, r.why])).toEqual([
+      // What lies beside the riskier of the two.
+      ["Legs 2–3", "ok", only + "; charted depth 0.0 m ±1.0 m, 12 m outside the corridor"],
+      ["Leg 4", "fail", "charted depth 0.0 m ±1.0 m, 1 m outside the corridor"],
+      // The depth under it is not what makes it narrow.
+      ["Leg 6", "ok", only]
+    ]);
+  });
+
   test("the panel takes the same flags for descriptions as the search", () => {
     expect([...P.DESCRIBES].sort()).toEqual([...DESCRIBES].sort());
   });

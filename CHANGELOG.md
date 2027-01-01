@@ -38,6 +38,8 @@ All notable changes to signalk-route-planner are documented here.
     trips the route could cross what lies beside a channel narrower than the squares.
   - The lowest-risk routes of 90 to 99 km tried take 20 to 32 % more work. A route that passes
     takes no more.
+- **Legs to check** also lists the legs that fit only at the boat's own width, with what lies beside
+  them (asked for by jrehm, #62).
 
 ## [0.9.0] - 2026-12-20
 
