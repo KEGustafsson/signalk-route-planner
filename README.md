@@ -126,7 +126,10 @@ marked `unverified` and the reason in the table: check it yourself. It never pas
 charted too low for the boat.
 
 Click a leg in the panel's table to zoom the chart to it. The leg is drawn on the chart, with a
-mark at its worst point unless it is `ok`.
+mark at its worst point unless it is `ok`. For a leg that fails or is `marginal`, the Why column
+names the rock, wreck or obstruction at that point, or the charted depth there, with ± two
+standard deviations of its survey: 5 m in a poor survey can fail a draft of 2 m. Shallows close
+beside the leg's corridor can fail it too; the column then gives how far outside they lie.
 
 A start or destination clicked on land, with no water the check passes nearby, is refused for that
 end ("no water the route check passes within 500 m of the start"), not for the work limit. A quay

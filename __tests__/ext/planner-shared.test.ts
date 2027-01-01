@@ -272,7 +272,7 @@ describe("panel model", () => {
     expect(P.legNote({})).toBe("");
   });
 
-  test("why a leg has its status: its hazard or charted depth, then its flags", () => {
+  test("why a leg has its status: what was scored at its worst point, then its flags", () => {
     const hazard = { class: "OBSTRN", valsou: 0 };
     expect(P.legWhy({ status: "fail", flags: ["DREDGED"], charted: 0, worst: { hazard } })).toBe(
       "obstruction, depth 0 m or not charted; dredged"
@@ -281,11 +281,21 @@ describe("panel model", () => {
       P.legWhy({
         status: "marginal",
         flags: [],
-        worst: { hazard: { class: "WRECKS", valsou: 2.1 } }
+        worst: { hazard: { class: "WRECKS", valsou: 2.1 } },
+        explanation: { charted: 2.1, sigmaCharted: 0.5 }
       })
-    ).toBe("wreck, 2.1 m");
-    expect(P.legWhy({ status: "fail", flags: [], charted: 5 })).toBe("charted depth 5.0 m");
-    expect(P.legWhy({ status: "fail", flags: ["LAND"], charted: null })).toBe("touches land");
+    ).toBe("wreck, 2.1 m ±1.0 m");
+    // Lake Erie: 5 m would do for a draft of 2 m, but not in that survey.
+    const fails = (charted: number | null, explanation: object, flags: string[] = []) =>
+      P.legWhy({ status: "fail", flags, charted, explanation });
+    expect(fails(5, { charted: 5, sigmaCharted: 2.25 })).toBe("charted depth 5.0 m ±4.5 m");
+    // Detroit River: not the leg's own 6.4 m fails it, but the shallows beside it.
+    const beside = { sigmaCharted: 0.52, chartPosition: { distance: 34 } };
+    expect(fails(6.4, { charted: 1.8, ...beside }, ["DREDGED"])).toBe(
+      "charted depth 1.8 m ±1.0 m, 34 m outside the corridor; dredged"
+    );
+    expect(fails(6.4, { charted: null, ...beside })).toBe("land, 34 m outside the corridor");
+    expect(fails(null, { charted: null, sigmaCharted: 0.25 }, ["LAND"])).toBe("touches land");
     // Only the flags say why a leg is unverified; an ok leg needs no reason.
     expect(
       P.legWhy({ status: "unverified", flags: ["UNASSESSED"], charted: 6, worst: { hazard } })

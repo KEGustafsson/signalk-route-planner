@@ -342,25 +342,34 @@
   const HAZARD_NAMES = { OBSTRN: "obstruction", WRECKS: "wreck", UWTROC: "rock" };
 
   /**
-   * Why a leg has its status, for the leg table: the hazard at the worst point of a failing or
-   * marginal leg, or else its charted depth, then its flags.
+   * What the route check scored at a leg's worst point: the hazard or the charted depth there,
+   * ± 2 σ of its survey, and how far outside the leg's corridor it lies when it does. The leg's
+   * own `charted` is not it: 6 m of water fails for 2 m charted close beside it. "" on land,
+   * which the leg's flag tells.
    */
-  function legWhy(leg) {
-    const parts = [];
-    if (leg && (leg.status === "fail" || leg.status === "marginal")) {
-      const h = leg.worst && leg.worst.hazard;
-      if (h) {
-        // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
-        parts.push(
-          (HAZARD_NAMES[h.class] || h.class) +
-            (h.valsou > 0 ? ", " + h.valsou.toFixed(1) + " m" : ", depth 0 m or not charted")
-        );
-      } else if (Number.isFinite(leg.charted)) {
-        parts.push("charted depth " + leg.charted.toFixed(1) + " m");
-      }
+  function worstDepth(leg) {
+    const e = leg.explanation || {};
+    const h = leg.worst && leg.worst.hazard;
+    const beside = e.chartPosition;
+    const metres = function (depth) {
+      const off = e.sigmaCharted > 0 ? " ±" + (2 * e.sigmaCharted).toFixed(1) + " m" : "";
+      return depth.toFixed(1) + " m" + off;
+    };
+    let what = beside ? "land" : "";
+    if (h) {
+      // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
+      const depth = h.valsou > 0 ? metres(h.valsou) : "depth 0 m or not charted";
+      what = (HAZARD_NAMES[h.class] || h.class) + ", " + depth;
+    } else if (Number.isFinite(e.charted)) {
+      what = "charted depth " + metres(e.charted);
     }
-    const note = legNote(leg);
-    return (note ? parts.concat(note) : parts).join("; ");
+    return beside ? what + ", " + beside.distance + " m outside the corridor" : what;
+  }
+
+  /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
+  function legWhy(leg) {
+    const short = leg && (leg.status === "fail" || leg.status === "marginal");
+    return [short ? worstDepth(leg) : "", legNote(leg)].filter(Boolean).join("; ");
   }
 
   /** The bounds [west, south, east, north] of a leg and its worst point, `margin` metres wider. */
