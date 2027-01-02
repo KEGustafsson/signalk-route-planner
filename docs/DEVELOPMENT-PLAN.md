@@ -1619,7 +1619,9 @@ plan's thousands of squares and legs across a thread boundary.
 - **Test runtime.** `npm test` stays hermetic and under 120 s, as in underkeel: tests run in
   `__tests__/helpers/node-realm-environment.js`, a test makes at most 5 000 `expect()` calls
   (`__tests__/helpers/assertion-budget.ts`), and CI fails the run past 120 s
-  (`PLANNER_TEST_BUDGET_S`, `__tests__/helpers/budget-reporter.js`).
+  (`PLANNER_TEST_BUDGET_S`, `__tests__/helpers/budget-reporter.js`). A test's time limit only ends
+  one that hangs: `testTimeout` in `package.json`, for all, so the emulated armv7 run (`test-armv7`
+  in `plugin-test.yml`, by hand before a release) raises one number.
 
 ## 8. Milestones
 

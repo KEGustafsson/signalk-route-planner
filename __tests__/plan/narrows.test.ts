@@ -536,7 +536,7 @@ describe("narrows properties", () => {
       { numRuns: 15 }
     );
     expect(offered).toBeGreaterThan(7);
-  }, 60_000);
+  });
 
   test("every leg of an offered route passes the chart's check at its own part's corridor", async () => {
     await fc.assert(
@@ -567,5 +567,5 @@ describe("narrows properties", () => {
       { numRuns: 25 }
     );
     // 25 charts, each planned twice: past Jest's default 5 s when the suite runs in parallel.
-  }, 60_000);
+  });
 });

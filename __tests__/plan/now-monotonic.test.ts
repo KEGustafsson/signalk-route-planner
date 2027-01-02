@@ -136,7 +136,7 @@ describe("more water never refuses what less water is offered, through plan()", 
       ),
       { numRuns: 15 }
     );
-  }, 300_000);
+  });
 });
 
 describe("a weighted search's first route longer than a shorter one that passes", () => {
@@ -199,5 +199,5 @@ describe("a weighted search's first route longer than a shorter one that passes"
       ),
       { numRuns: 20 }
     );
-  }, 300_000);
+  });
 });
