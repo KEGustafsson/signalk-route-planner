@@ -1433,6 +1433,9 @@ draw on that one budget, each with what the stages before it left. The proof is 
 route check, bounded by `/route-check`'s own limits; its work is not counted in the plan's. Work
 is counted, never timed, so a request gives the same answer on any machine.
 
+The 3 s is an estimate: 0.10.0 took 3.4 s for that budget on an nVidia Jetson Orin Nano, a faster
+machine, in underkeel's request thread beside a boat's other programs. No Pi 4 has been measured.
+
 What a budget takes on the machine at hand is measured, not assumed: the plugin times the plans
 it runs, and once a plan of at least 100 000 work units has run, its status and `GET /status`
 give its work units a second and what the budget takes here. The rate only reports; no plan's result depends on it.
