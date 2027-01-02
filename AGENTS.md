@@ -118,8 +118,8 @@ network, a read-only home directory and `SIGNALK_REGISTRY_TEST=1` (see
 `.github/workflows/plugin-test.yml`). Tests run in `__tests__/helpers/node-realm-environment.js`.
 A test may make at most 5 000 `expect()` calls: collect per-element checks in a property and
 assert once. CI fails `npm run verify` when the test run takes over 120 s
-(`PLANNER_TEST_BUDGET_S`). Give no test a time limit of its own, and wait for a result, not for a
-time or a number of turns. Never skip a safety test or lower its fast-check runs for speed.
+(`PLANNER_TEST_BUDGET_S`). `testTimeout` in `package.json` is the time limit of every test: give
+none its own. Never skip a safety test or lower its fast-check runs for speed.
 
 If a command cannot run in your environment, record the command and the failure. Do not claim it
 passed.
