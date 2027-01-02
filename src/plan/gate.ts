@@ -210,13 +210,13 @@ export async function timeDeparture(
 /**
  * Why no departure qualified: the gated legs no window of the horizon opens, if any; else the
  * gated legs, each passable in some window, that no single departure reaches in their windows.
+ * They are counted, not numbered: the reply may show another route than the one timed (`gated.ts`).
  */
 function noDeparture(latest: number, gated: number[], open: Map<number, boolean[]>): string {
-  const at = new Date(latest).toISOString();
-  const name = (ls: number[]) =>
-    `leg${ls.length === 1 ? "" : "s"} ${ls.map((i) => i + 1).join(", ")}`;
-  const closed = gated.filter((i) => !(open.get(i) as boolean[]).includes(true));
-  return closed.length > 0
-    ? `no departure up to ${at} passes ${name(closed)}: no state of the water level the forecast gives opens ${closed.length === 1 ? "it" : "them"}`
-    : `no departure up to ${at} passes ${name(gated)} each in a window the check passes it in`;
+  const closed = gated.filter((i) => !(open.get(i) as boolean[]).includes(true)).length;
+  const why =
+    closed > 0
+      ? `no state of the water level the forecast gives opens ${closed} of them`
+      : `${gated.length} of them open at times, never all on one trip`;
+  return `no departure up to ${new Date(latest).toISOString()} passes every leg of the route timed: ${why}`;
 }

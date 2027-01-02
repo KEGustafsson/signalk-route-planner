@@ -1,7 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import type { SessionResult, Verdict } from "../oracle/contract";
 import { reviewable } from "../search/fallback";
-import { closer } from "./closer";
 import { strictMode } from "./modes";
 import type { PlanOptions } from "./options";
 import type { LegState, SearchOutcome } from "./search";
@@ -93,11 +92,9 @@ export function narrowParts(
  * cannot verify beside it is named, else at the harbour's, as the way up to a block is.
  */
 function taken(v: Verdict, rule: PassRule, state?: LegState): Taken {
-  if (strictMode(rule).joins(v)) {
-    return { wide: true };
-  }
-  if (state === undefined) {
-    return { wide: false };
+  const passes = strictMode(rule).joins(v);
+  if (passes || state === undefined) {
+    return { wide: passes };
   }
   const wide = reviewable(v, rule) && (state === "blocked" || v.status !== "fail");
   return { wide, ...((wide || state !== "free") && { crossing: true }) };
@@ -110,16 +107,16 @@ interface AtRequest {
 }
 
 /**
- * Each leg of `route` checked at the request's corridor (`taken`), a fallback route's with its
- * `states`, and the direct line there. With a `cap`, no check starts once the session's work
- * reaches it, and the checks cut short are none (`checked` absent): the work they did is still
- * `work`.
+ * Each leg of `route` checked at the request's corridor (`taken`), and the direct line there. The
+ * legs of a fallback's route (`fell`) have their states, all blocked until it is looked at closer.
+ * With a `cap`, no check starts once the session's work reaches it, and the checks cut short are
+ * none (`checked` absent): the work they did is still `work`.
  */
 function atRequestCorridor(
   st: Stage,
   route: readonly LonLat[],
   ends: [LonLat, LonLat],
-  states?: readonly LegState[],
+  fell?: Pick<Found, "states">,
   cap = Infinity
 ): Promise<SessionResult<{ checked?: AtRequest; work: number }>> {
   return st.api.session(st.params, st.signal, (s) => {
@@ -127,7 +124,7 @@ function atRequestCorridor(
     const legs: Taken[] = [];
     for (let i = 1; i < route.length && !spent(); i++) {
       const v = checkLeg(s, route[i - 1] as LonLat, route[i] as LonLat);
-      legs.push(taken(v, st.rule, states?.[i - 1]));
+      legs.push(taken(v, st.rule, fell && (fell.states?.[i - 1] ?? "blocked")));
     }
     if (legs.length < route.length - 1 || spent()) {
       return Promise.resolve({ work: s.work() });
@@ -233,14 +230,10 @@ export async function mainSearch(
   opts: Partial<PlanOptions>,
   xteLimit: number | undefined
 ): Promise<SessionResult<Main>> {
-  const found = async (s: Session, by: PlanOptions, fallback: boolean): Promise<SearchOutcome> =>
-    closer(s, await searchRoute(s, ends[0], ends[1], by, st.rule, fallback, 0, st.harbour), {
-      opts: by,
-      rule: st.rule
-    });
   if (!narrowsOn(st, xteLimit)) {
-    const by = { ...st.opts, ...opts };
-    return st.api.session(st.params, st.signal, (s) => found(s, by, st.fallback));
+    return st.api.session(st.params, st.signal, (s) =>
+      searchRoute(s, ends[0], ends[1], { ...st.opts, ...opts }, st.rule, st.fallback, 0, st.harbour)
+    );
   }
   const budget = opts.maxWork ?? st.opts.maxWork;
   const search = { ...st.opts, ...opts, wideMargin: wideMargin(st, xteLimit) };
@@ -259,8 +252,16 @@ export async function mainSearch(
       search.plainBound ?? search.lengthBound ?? Infinity,
       f ? lengthOf(f) : Infinity
     );
-    const by = { ...search, ...(bounded && { lengthBound: bound, plainBound: plain }) };
-    const o = await found(s, by, st.fallback && !bounded);
+    const o = await searchRoute(
+      s,
+      ends[0],
+      ends[1],
+      { ...search, ...(bounded && { lengthBound: bound, plainBound: plain }) },
+      st.rule,
+      st.fallback && !bounded,
+      0,
+      st.harbour
+    );
     const chosen = shorter(o, f, { slack: slack(st), work: s.work() });
     return { ...chosen, rival: rivalOf(st, o, f, chosen, search.lengthBound) };
   });
@@ -372,7 +373,7 @@ export async function finishedRival(
  * The search's outcome at the request's corridor: a route split into its parts there
  * (`withParts`), a refusal with the request corridor's direct line.
  */
-async function finished(
+export async function finished(
   st: Stage,
   n: SearchOutcome,
   ends: [LonLat, LonLat],
@@ -380,7 +381,8 @@ async function finished(
   budget: number
 ): Promise<SessionResult<Main>> {
   const route = n.ok ? n.coordinates : ends;
-  const split = await atRequestCorridor(st, route, ends, n.ok ? n.states : undefined);
+  const fell = n.ok && n.fallback !== undefined ? n : undefined;
+  const split = await atRequestCorridor(st, route, ends, fell);
   if (!split.ok) {
     return split;
   }
@@ -394,9 +396,9 @@ async function finished(
 }
 
 /**
- * The narrow search's route in its parts (`narrowParts`), its `route` parts pulled straight at the
- * request's corridor unless it keeps to lines. A strict route is refined besides, and its narrow
- * passages held to what they save. One `route` part is the route as it is, without parts.
+ * The narrow search's route in its parts (`narrowParts`), a strict route's `route` parts pulled
+ * straight at the request's corridor unless it keeps to lines; one `route` part is the route as
+ * it is, without parts.
  */
 async function withParts(
   st: Stage,
@@ -410,11 +412,10 @@ async function withParts(
   let work = n.work;
   // Drawing never takes the work kept for the optional passes after the route (`Budget`).
   const drawing = budget - (st.reserve ?? 0);
-  // A route kept to lines keeps its price for them.
-  const drawn = !st.opts.preferLines;
-  const strict = n.fallback === undefined;
+  // A fallback route keeps its own pulling, and a route kept to lines its price for them.
+  const drawn = n.fallback === undefined && !st.opts.preferLines;
   if (drawn && parts.some((p) => p.coordinates.length > 2)) {
-    const straight = await straightened(st, parts, Math.max(0, drawing - work), strict);
+    const straight = await straightened(st, parts, Math.max(0, drawing - work));
     if (!straight.ok) {
       return straight;
     }
@@ -422,7 +423,7 @@ async function withParts(
     work += straight.value.work;
   }
   // Each passage then earns its place on the route drawn, or gives way to the way round it.
-  if (drawn && strict && final.some((p) => p.kind === "narrows")) {
+  if (drawn && final.some((p) => p.kind === "narrows")) {
     const earned = await earnedParts(st, final, xteLimit, Math.max(0, drawing - work));
     if (!earned.ok) {
       return earned;
@@ -438,23 +439,20 @@ async function withParts(
 /**
  * Each part drawn as short as its own corridor lets it: a `route` part pulled straight at the
  * request's corridor (`search/pull.ts`), since priced by squares the search's route keeps short
- * legs along the edge of narrow water, which a leg the request's corridor passes needs not; then,
- * with `refine`, every part refined in a band along it (`refined`), a `narrows` part at the
- * harbour corridor. A part's ends stay, where it meets the next. What a fallback crosses stays
- * too, as only a leg that passes takes another's place.
+ * legs along the edge of narrow water, which a leg the request's corridor passes needs not; then
+ * every part refined in a band along it (`refined`), a `narrows` part at the harbour corridor. A
+ * part's ends stay, where it meets the next.
  */
 async function straightened(
   st: Stage,
   parts: Part[],
-  budget: number,
-  refine: boolean
+  budget: number
 ): Promise<SessionResult<{ parts: Part[]; work: number }>> {
   const wide = await st.api.session(st.params, st.signal, async (s) => ({
-    parts: await shortenParts(s, parts, "route", { st, budget, refine }),
+    parts: await shortenParts(s, parts, "route", { st, budget }),
     work: s.work()
   }));
-  const narrows = (p: Part): boolean => p.kind === "narrows" && p.coordinates.length > 2;
-  if (!wide.ok || !refine || !wide.value.parts.some(narrows)) {
+  if (!wide.ok || !wide.value.parts.some((p) => p.kind === "narrows" && p.coordinates.length > 2)) {
     return wide;
   }
   const narrow = await st.api.session(
@@ -463,8 +461,7 @@ async function straightened(
     async (s) => ({
       parts: await shortenParts(s, wide.value.parts, "narrows", {
         st,
-        budget: budget - wide.value.work,
-        refine
+        budget: budget - wide.value.work
       }),
       work: s.work()
     })
@@ -479,10 +476,9 @@ async function shortenParts(
   s: Session,
   parts: Part[],
   kind: Part["kind"],
-  c: { st: Stage; budget: number; refine: boolean }
+  c: { st: Stage; budget: number }
 ): Promise<Part[]> {
   const { rule } = c.st;
-  const { budget, refine } = c;
   const out: Part[] = [];
   for (const p of parts) {
     if (p.kind !== kind || p.coordinates.length <= 2) {
@@ -491,8 +487,8 @@ async function shortenParts(
     }
     const coordinates =
       kind === "route"
-        ? await tightened(s, p.coordinates, { rule, budget, refine })
-        : await refined(s, p.coordinates, { rule, maxWork: budget });
+        ? await tightened(s, p.coordinates, { rule, budget: c.budget })
+        : await refined(s, p.coordinates, { rule, maxWork: c.budget });
     out.push({ ...p, coordinates });
   }
   return out;
@@ -500,12 +496,12 @@ async function shortenParts(
 
 /**
  * A way at the session's corridor drawn as tight as a route part: pulled straight, its corners
- * cut (`search/taut.ts`), then, with `refine`, refined in a band along it (`refined`).
+ * cut (`search/taut.ts`), then refined in a band along it (`refined`).
  */
 async function tightened(
   s: Session,
   route: LonLat[],
-  c: { rule: PassRule; budget: number; refine: boolean }
+  c: { rule: PassRule; budget: number }
 ): Promise<LonLat[]> {
   const { rule } = c;
   const check = settled(s, rule);
@@ -515,7 +511,7 @@ async function tightened(
     pulled === "work"
       ? route
       : await tautWithin(pulled, check, { session: s, maxWork: c.budget }, strictRule(rule));
-  return c.refine ? refined(s, tight, { rule, maxWork: c.budget }) : tight;
+  return refined(s, tight, { rule, maxWork: c.budget });
 }
 
 /**
@@ -531,12 +527,11 @@ function earnedParts(
 ): Promise<SessionResult<{ parts: Part[]; work: number }>> {
   return st.api.session(st.params, st.signal, async (s) => {
     const rule = st.rule;
-    const tighten = (route: LonLat[]): Promise<LonLat[]> =>
-      tightened(s, route, { rule, budget, refine: true });
+    const tighten = (route: LonLat[]): Promise<LonLat[]> => tightened(s, route, { rule, budget });
     const earned = await earnedNarrows(s, parts, { st, budget, xteLimit, tighten });
     const out =
       earned.replaced > 0
-        ? await shortenParts(s, earned.parts, "route", { st, budget, refine: true })
+        ? await shortenParts(s, earned.parts, "route", { st, budget })
         : earned.parts;
     return { parts: out, work: s.work() };
   });

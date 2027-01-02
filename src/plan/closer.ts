@@ -1,14 +1,18 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { Session } from "../oracle/contract";
+import { verdictWeight } from "../search/fallback";
 import type { PassRule } from "../search/passes";
-import { crossingRule } from "../search/taut";
-import { strictMode } from "./modes";
+import { riskCostOf, strictMode } from "./modes";
+import type { MainFound } from "./narrows";
+import { finished, narrowsOn } from "./narrows";
 import type { PlanOptions } from "./options";
-import { same } from "./proof";
+import { joined, same } from "./proof";
 import { shapeFor } from "./region";
-import type { LegState, SearchOutcome } from "./search";
+import type { LegState } from "./search";
 import { checkLeg, searchRoute } from "./search";
+import type { Part, Stage, Staged } from "./stages";
+import { mainParts } from "./stages";
 
 /**
  * Looking closer where the way is blocked (plan §4.1 step 8). A trip's squares grow with its
@@ -16,6 +20,7 @@ import { checkLeg, searchRoute } from "./search";
  * lies beside. So each stretch of a fallback route that does not pass is taken as a trip of its
  * own. Where that one's squares are finer it is planned again, and the cheaper of the two ways
  * stands; the legs to and from it end there, so that what blocks it marks no more of the route.
+ * It comes last, when no search found a route that passes, on the work they left (`now.ts`).
  */
 
 /** How much of the passing route each side of a blocked stretch belongs to it, metres. */
@@ -49,23 +54,22 @@ function clearOf(route: readonly LonLat[], k: number, step: 1 | -1, passes: Pass
 }
 
 /**
- * `o`, the outcome of the search in `s`, as it is unless a fallback's: then with what blocks it
- * looked at closer, and no fallback's any more when the way so found passes.
+ * `o`, a fallback's route at the corridor of `s`, with what blocks it looked at closer; no
+ * fallback's any more when the way so found passes.
  */
 export async function closer(
   s: Session,
-  o: SearchOutcome,
+  o: MainFound,
   { opts, rule }: { opts: PlanOptions; rule: PassRule }
-): Promise<SearchOutcome> {
-  if (!o.ok || o.fallback === undefined) {
-    return o;
-  }
+): Promise<MainFound> {
   const { joins } = strictMode(rule);
   const passes: Passes = (a, b) => joins(checkLeg(s, a, b));
+  // As the search prices water it may cross, the request's risk cost included.
+  const weigh = { fallback: true, cost: riskCostOf(opts, rule) };
   const price = (way: readonly LonLat[]): number =>
     way.slice(1).reduce((sum, b, i) => {
       const a = way[i] as LonLat;
-      return sum + haversine(a, b) * crossingRule(rule).cost(checkLeg(s, a, b), a, b);
+      return sum + haversine(a, b) * verdictWeight(checkLeg(s, a, b), rule, weigh);
     }, 0);
   const unit = (a: LonLat, b: LonLat, by: PlanOptions): number => {
     const shape = shapeFor(a, b, s.halfWidth, by, s.within);
@@ -88,7 +92,7 @@ export async function closer(
     const to = clearOf(route, end, 1, passes);
     let stretch = [from.at, ...route.slice(from.past + 1, to.past), to.at];
     if (unit(from.at, to.at, near) < coarse) {
-      // Half the work left, so that it never takes the plan to its limit.
+      // Half the work left, so that the stretches before it have some too.
       const maxWork = (s.work() + opts.maxWork) / 2;
       const again = await searchRoute(s, from.at, to.at, { ...near, maxWork }, rule, true);
       squares += again.squares;
@@ -109,4 +113,45 @@ export async function closer(
     return passes(a, b) ? (inside.has(a) && inside.has(b) ? "beside" : "free") : "blocked";
   });
   return { ...way, work: s.work(), ...(inside.size > 0 && { fallback, states }) };
+}
+
+/**
+ * `found`, a fallback's route, with what blocks it looked at closer (`closer`) and in its parts
+ * again (`narrows.ts` `finished`), on the work the plan has left: where that ends, the route
+ * stands. A harbour stage's squares are fine already: its parts stay as they are.
+ */
+export async function lookedCloser(
+  st: Stage,
+  found: Extract<Staged, { ok: true }>,
+  xteLimit: number | undefined
+): Promise<Staged> {
+  const way = found.parts.filter((p) => p.kind !== "harbour");
+  const fallback = way.find((p) => p.fallback !== undefined)?.fallback;
+  if (fallback === undefined) {
+    return found;
+  }
+  const harbour = (end: Part["end"]): Part[] =>
+    found.parts.filter((p) => p.kind === "harbour" && p.end === end);
+  const coordinates = joined(way);
+  const { direct } = found;
+  const o = { ok: true as const, coordinates, direct, squares: 0, work: 0, fallback };
+  const opts = { ...st.opts, maxWork: st.opts.maxWork - found.work };
+  const narrows = narrowsOn(st, xteLimit);
+  const params = narrows ? { ...st.params, xteLimit: st.opts.harbourXte } : st.params;
+  const looked = await st.api.session(params, st.signal, (s) =>
+    closer(s, o, { opts, rule: st.rule })
+  );
+  const ends: [LonLat, LonLat] = [coordinates[0] as LonLat, coordinates.at(-1) as LonLat];
+  const split =
+    looked.ok && narrows ? await finished(st, looked.value, ends, xteLimit, opts.maxWork) : looked;
+  if (!split.ok || !split.value.ok) {
+    return split.ok ? found : split;
+  }
+  const { value } = split;
+  return {
+    ...found,
+    parts: [...harbour("start"), ...mainParts(value, xteLimit), ...harbour("end")],
+    work: found.work + value.work,
+    squares: found.squares + value.squares
+  };
 }

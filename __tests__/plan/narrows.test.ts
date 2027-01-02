@@ -280,30 +280,6 @@ describe("narrows", () => {
       expect(atHarbourCorridor(chart, body)).not.toContain("fail/ok");
     });
 
-    test("a shoal beside its line is passed at the request's corridor where that costs little", async () => {
-      // The straight line runs 15 m off it: the hull passes there, the corridor 25 m further out.
-      const shoal = { x: 1500, y: -45, r: 30 };
-      const chart = { obstacles: wall(3500, 300), shallows: [shoal, ...bar] };
-      const { check } = await lowestRisk(chart);
-      // The legs to and from the bar are ordinary ones, but for the 250 m next to it.
-      const near = (l: { length: number }) => l.length <= 251;
-      expect(check.legs.filter((l) => l.status !== "ok" || l.part !== "route").every(near)).toBe(
-        true
-      );
-      expect(check.legs.filter((l) => !near(l)).length).toBeGreaterThan(2);
-    });
-
-    test("what passes is drawn straight, as in any other route", async () => {
-      const shoals = [
-        { x: 1000, y: 100, r: 250 },
-        { x: 2200, y: -100, r: 250 }
-      ];
-      const chart = { obstacles: wall(3500, 300), shallows: [...shoals, ...bar] };
-      const { check } = await lowestRisk(chart);
-      // Two legs between the shoals, the bar with the 250 m to each side of it, and one on.
-      expect(check.legs.map((l) => l.status)).toEqual(["ok", "ok", "ok", "fail", "ok", "ok"]);
-    });
-
     test("what the check cannot verify beside a leg stays marked, at the request's corridor", async () => {
       // 70 m of water each side of it: a leg there keeps off it and off the land by 10 m, not 40.
       const beside = { x: 1500, y: 0, r: 130, flag: "DEPTH_UNKNOWN" };

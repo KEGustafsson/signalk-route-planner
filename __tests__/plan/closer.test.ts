@@ -1,8 +1,11 @@
 import type { LonLat } from "../../src/foundation/geo";
-import { closer } from "../../src/plan/closer";
+import type { PlanningApiV1 } from "../../src/oracle/contract";
+import { closer, lookedCloser } from "../../src/plan/closer";
+import type { PlanOptions } from "../../src/plan/options";
 import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import * as search from "../../src/plan/search";
+import type { Part } from "../../src/plan/stages";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle } from "../helpers/synthetic-oracle";
 import { at, syntheticApi, xy } from "../helpers/synthetic-oracle";
@@ -47,20 +50,19 @@ function bar(channel: boolean): Chart {
 interface Body {
   status: string;
   fallback?: string;
+  work: number;
   route: { coordinates: LonLat[] };
   check: { legs: { status: string; part: string; length: number }[] };
+  gate?: { reason?: string; waitMinutes?: number };
 }
 
-/** The trip over `chart` on squares of 40 m, or of the finest, 10 m. */
-async function planned(chart: Chart, maxSideUnits = 256) {
-  const opts = { ...DEFAULT_PLAN, maxSideUnits, maxWork: 20_000_000 };
-  const r = await plan(
-    syntheticApi(chart),
-    { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3, xteLimit: 30, fallback: true },
-    NEVER,
-    NOW,
-    opts
-  );
+/** A trip over `chart`, 5 km unless `input` says otherwise, on squares of 40 m unless `limits` do. */
+async function planned(chart: Chart, limits: Partial<PlanOptions> = {}, input: object = {}) {
+  const trip = { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+  const opts = { ...DEFAULT_PLAN, maxSideUnits: 256, maxWork: 20_000_000, ...limits };
+  const asked = { ...trip, fallback: true, ...input };
+  const features = chart.bridges && { features: ["objects"] };
+  const r = await plan(syntheticApi(chart, features), asked, NEVER, NOW, opts);
   return { r, body: r.body as Body };
 }
 
@@ -100,12 +102,80 @@ describe("looking closer where the way is blocked", () => {
   });
 
   test("nothing is looked at again on the finest squares", async () => {
-    const { r, body } = await planned(bar(true), DEFAULT_PLAN.maxSideUnits);
+    const { maxSideUnits } = DEFAULT_PLAN;
+    const { r, body } = await planned(bar(true), { maxSideUnits });
     expect(r.status).toBe(200);
     expect(looks()).toBe(0);
     expect(body.fallback).toBeUndefined();
-    await planned(bar(false), DEFAULT_PLAN.maxSideUnits);
+    await planned(bar(false), { maxSideUnits });
     expect(looks()).toBe(1);
+  });
+
+  test("the looks share the work the other searches leave, so none is refused for them", async () => {
+    // Bars right across the trip: each look proves that no channel leads through one.
+    const shallows = [1000, 3000, 5000, 7000, 9000].flatMap((x) =>
+      row([x, -11000], [x, 11000], 75)
+    );
+    const trip = { to: at(10000, 0) };
+    const whole = await planned({ obstacles: [], shallows }, { maxSideUnits: 128 }, trip);
+    searches.mockClear();
+    const maxWork = 0.7 * whole.body.work;
+    const { r, body } = await planned(
+      { obstacles: [], shallows },
+      { maxSideUnits: 128, maxWork },
+      trip
+    );
+    expect(r.status).toBe(200);
+    // To the limit, but for the last few checks.
+    expect(body.work).toBeLessThan(1.01 * maxWork);
+    expect(looks()).toBe(5);
+    // The looks come after every strict search, each on half of what the one before it left.
+    const strict = searches.mock.calls.map((c) => c[5] === false);
+    expect(strict.lastIndexOf(true)).toBe(strict.length - 6);
+    const limits = searches.mock.calls.slice(-5).map((c) => c[3].maxWork);
+    expect(limits).toEqual([...new Set(limits)].sort((a, b) => a - b));
+    expect(failing(body).length).toBe(5);
+  });
+
+  test("the way round stays where the request's risk cost makes it the cheaper", async () => {
+    // From one side of a bar to the other: 1.7 km round it, past what the look's region holds,
+    // in water the check cannot verify, or 120 m over it.
+    const chart = { obstacles: [], notForNavigation: true, shallows: row([0, -750], [0, 750], 50) };
+    const trip = { from: at(-100, 0), to: at(100, 0), xteLimit: 0 };
+    const risk = { riskWeight: 10, riskBudget: 0.1 };
+    const { r, body } = await planned(chart, { harbourMetres: 0 }, { ...trip, ...risk });
+    expect(r.status).toBe(200);
+    expect(looks()).toBe(1);
+    expect(failing(body)).toEqual([]);
+  });
+
+  test("what no water level opens is looked at too: a bridge of unknown clearance", async () => {
+    const { shallows: bridges, obstacles } = bar(true);
+    const { r, body } = await planned({ obstacles, bridges }, {}, { airHeight: 17 });
+    expect(r.status).toBe(200);
+    expect(looks()).toBe(1);
+    expect(body.fallback).toBeUndefined();
+  });
+
+  test("a leg is asked at the water the boat meets on it, as in every search", async () => {
+    // A bar near the start dries after 75 minutes, before the time the whole plan reckons with.
+    const early = row([500, -6000], [500, 6000], 40).map((c) => ({ ...c, needs: 1 }));
+    const tide = (t: number): number => (t < NOW + 75 * 60_000 ? 2 : 0);
+    const { r, body } = await planned({ ...bar(false), tidal: early, tide });
+    expect(r.status).toBe(200);
+    expect(body.fallback).toBeDefined();
+    expect(looks()).toBe(1);
+  });
+
+  test("a trip that may wait gets it leaving now, when no departure passes", async () => {
+    const wait = { latestDeparture: NOW + 2 * 3_600_000 };
+    const through = (await planned(bar(true), {}, wait)).body;
+    expect(through.gate).toMatchObject({ waitMinutes: 0 });
+    expect(through.check.legs.every((l) => l.status === "ok")).toBe(true);
+    const over = (await planned(bar(false), {}, wait)).body;
+    expect(over.gate?.reason).toMatch(/no departure up to/);
+    expect(over.fallback).toBeDefined();
+    expect(failing(over).reduce((m, l) => m + l.length, 0)).toBeLessThan(250);
   });
 
   /** `way` over `chart`, a fallback's route found on squares of `unit`, looked at closer. */
@@ -168,5 +238,54 @@ describe("looking closer where the way is blocked", () => {
     // Through the channel, and 400 m over the broad part of the bar.
     expect((await found(150)).way).toContainEqual([2300, 150]);
     expect((await found(60)).way).not.toContainEqual([2300, 60]);
+  });
+
+  describe("of a route in its parts", () => {
+    const st = (api: PlanningApiV1) => ({
+      api,
+      params: { departure: NOW, until: NOW + 3_600_000, speed: 3, xteLimit: 30 },
+      signal: NEVER,
+      opts: { ...DEFAULT_PLAN, maxSideUnits: 256, maxWork: 5_000_000 },
+      rule: OK_ONLY,
+      fallback: true
+    });
+    const harbour = (end: "start" | "end", x0: number, x1: number): Part => ({
+      kind: "harbour",
+      end,
+      coordinates: [at(x0, -100), at(x1, -100)],
+      xteLimit: 0
+    });
+    const way: Part = { kind: "route", coordinates: OVER.map(([x, y]) => at(x, y)), xteLimit: 30 };
+    const direct = { status: "fail" as const, risk: 0.9, flags: [] };
+    const found = (parts: Part[]) => ({ ok: true as const, parts, direct, work: 7, squares: 3 });
+    const [out, into] = [harbour("start", -300, 0), harbour("end", 5000, 5300)];
+
+    test("the harbour parts stay as they are", async () => {
+      const all = found([out, { ...way, fallback: "none" }, into]);
+      const r = await lookedCloser(st(syntheticApi(bar(true))), all, 30);
+      if (!("parts" in r)) {
+        throw new Error("no route");
+      }
+      expect([r.parts[0], r.parts.at(-1)]).toEqual([out, into]);
+      expect(r.parts.some((p) => p.fallback !== undefined)).toBe(false);
+      // Each part starts where the one before it ends.
+      const starts = r.parts.slice(1).map((p) => p.coordinates[0]);
+      expect(starts).toEqual(r.parts.slice(0, -1).map((p) => p.coordinates.at(-1)));
+      expect(r.work).toBeGreaterThan(7);
+      expect(r.squares).toBeGreaterThan(3);
+    });
+
+    test("one that only a harbour part crosses is not looked at", async () => {
+      const all = found([{ ...out, fallback: "none" }, way, into]);
+      expect(await lookedCloser(st(syntheticApi(bar(true))), all, 30)).toBe(all);
+      expect(searches).not.toHaveBeenCalled();
+    });
+
+    test("the provider's error is the answer", async () => {
+      const gone = { ok: false as const, status: 503, error: "underkeel went away" };
+      const api = { ...syntheticApi(bar(true)), session: () => Promise.resolve(gone) };
+      const all = found([{ ...way, fallback: "none" }]);
+      expect(await lookedCloser(st(api), all, 30)).toEqual(gone);
+    });
   });
 });

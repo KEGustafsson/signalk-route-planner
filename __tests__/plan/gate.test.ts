@@ -149,7 +149,9 @@ describe("tide gates", () => {
   test("when no departure up to the latest passes, the refusal says why", async () => {
     const { r, body } = await planned(barred(falling), NOW + 2 * HOUR);
     expect(r.status).toBe(422);
-    expect(body.gate?.reason).toMatch(/no departure up to .* passes leg/);
+    expect(body.gate?.reason).toMatch(
+      /no departure up to .* passes every leg of the route timed: no state/
+    );
   });
 
   test("the reply counts the timing's work with the searches', each once", async () => {

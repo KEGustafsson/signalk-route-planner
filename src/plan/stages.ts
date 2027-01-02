@@ -109,7 +109,8 @@ const linesOf = (o: Refusal): MainFound | undefined => {
 type Refusal = Extract<Main, { ok: false }>;
 
 /** The parts of a main search's route: its narrows and the rest, or one route part. */
-const mainParts = (o: MainFound, xteLimit?: number): Part[] => o.parts ?? [routePart(o, xteLimit)];
+export const mainParts = (o: MainFound, xteLimit?: number): Part[] =>
+  o.parts ?? [routePart(o, xteLimit)];
 
 const routePart = (o: Extract<SearchOutcome, { ok: true }>, xteLimit?: number): Part => ({
   kind: "route",
