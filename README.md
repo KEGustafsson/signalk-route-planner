@@ -131,14 +131,14 @@ marked `unverified` and the reason in the table: check it yourself. It never pas
 charted too low for the boat. On a long trip, where the search works in coarse squares, each stretch
 it cannot pass is planned once more as a short trip of its own before the route is shown.
 
-Under the result, **Legs to check** lists only the legs that are not `ok` or that fit only at
-the boat's own width, neighbouring legs with the same reason in one row, and the table below it
-every leg. Click a row in either to zoom the chart to it. In a Freeboard that takes data
-overlays its legs are also drawn on the chart, with a mark at the worst point of a leg that
-fails or is `marginal`. The reason given for such a leg is the land, rock, wreck or obstruction
-at that point, or the charted depth there, with ± two standard deviations of its survey: 5 m in
-a poor survey can fail a draft of 2 m. Shallows close beside the leg's corridor can fail it too;
-the reason then gives how far outside they lie.
+Under the result, **Legs to check** lists only the legs that are not `ok` or that fit only at the
+boat's own width, neighbouring legs with the same reason in one row, and the table below it every
+leg. Click a row in either to zoom the chart to it. In a Freeboard that takes data overlays its
+legs are also drawn on the chart, with a mark at the worst point of a leg that fails or is
+`marginal`, or beside one that fits only at the boat's own width. The reason given for such a leg
+is the land, rock, wreck or obstruction at that point, or the charted depth there, with ± two
+standard deviations of its survey: 5 m in a poor survey can fail a draft of 2 m. Shallows close
+beside the leg's corridor can fail it too; the reason then gives how far outside they lie.
 
 ![The last leg to Stenskär picked in the list of legs to check: the chart is zoomed to it and draws it, with a mark at its worst point, and the list says that the depth charted there is 0 m](docs/images/route-planner-leg.jpg)
 
@@ -174,13 +174,14 @@ is `{ "checked": false, "reason": "…" }`. No warning listed is not clear water
 
 A sound or fairway narrower than the corridor (the route check's cross-track limit plus half the
 beam) is planned through at the harbour corridor, no cross-track limit: the hull on its line, half
-its beam each side. The search runs at that
-corridor, and water only it passes costs 5 % more per metre, and 300 m for each passage entered (on
-**Route using fairways** twice as much per metre, and nothing for entering), unless it lies on a
-charted fairway line laid out for the boat's draft: the route keeps your corridor where the way round
-costs less and follows the fairway through a sound where it does not. The legs your corridor does
-not pass are checked at the harbour corridor (`xteLimit: 0`) and named in the panel: keep to the
-fairway there. A request with `narrows: false` turns this off.
+its beam each side. The search runs at that corridor, and water only it passes costs 5 % more per
+metre, and 300 m for each passage entered (on **Route using fairways** 100 % more per metre, and
+nothing for entering), unless it lies on a charted fairway line laid out for the boat's draft: the
+route keeps your corridor where the way round costs less and follows the fairway through a sound
+where it does not. The legs your corridor does not pass are checked at the harbour corridor
+(`xteLimit: 0`) and named in the panel: keep to the fairway there. Each tells what keeps it out of
+your corridor (`beside`, what the route check says of the leg there). A request with
+`narrows: false` turns this off.
 
 `docs/DEVELOPMENT-PLAN.md` describes the design and each milestone (R1–R5).
 

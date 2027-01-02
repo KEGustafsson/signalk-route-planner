@@ -44,11 +44,11 @@ All notable changes to signalk-route-planner are documented here.
   - That is the last step of a plan, and the route found before it stands unless the new one is
     offered too. So `gate.reason` counts the legs no tide opens, where it numbered them: the route
     shown may be another than the one timed.
-  - It takes more work, by how much of the way is blocked: about 6 % on four trips of 90 to 99 km
-    down the Detroit River, about twice as much on jrehm's up to Port Huron. A route that passes
-    takes no more.
-- **Legs to check** also lists the legs that fit only at the boat's own width, with what lies beside
-  them (asked for by jrehm, #62).
+  - It takes little more work: about 6 % on four trips of 90 to 99 km down the Detroit River, and
+    none on 75 km up to Port Huron. A route that passes takes no more.
+- **Legs to check** also lists the legs that fit only at the boat's own width, with what keeps them
+  out of your corridor: each is checked there too, and the chart marks the place (asked for by jrehm,
+  #62). A plan's reply gives it as the leg's `beside`.
 - A leg's reason says "depth not charted" where signalk-underkeel gives a hazard no depth, and names
   a sounding as one.
 

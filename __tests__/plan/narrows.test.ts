@@ -61,7 +61,14 @@ interface Body {
   length: number;
   route: { coordinates: LonLat[] };
   check: {
-    legs: { status: string; part: string; length: number; xteLimit?: number; flags: string[] }[];
+    legs: {
+      status: string;
+      part: string;
+      length: number;
+      xteLimit?: number;
+      flags: string[];
+      beside?: { status: string; flags: string[] };
+    }[];
     parts: { part: string; xteLimit?: number; legs: [number, number] }[];
   };
 }
@@ -118,6 +125,43 @@ describe("narrows", () => {
     expect(api.sessions.map((s) => s.xteLimit)).toEqual([0, 30, 30]);
     // The request's corridor does not pass the sound.
     expect(legStatus(chart, at(2900, 0), at(3100, 0), 40)).toBe("fail");
+  });
+
+  describe("what keeps a narrow leg out of the request's corridor", () => {
+    test("is told by the route check there, and changes nothing else", async () => {
+      // Round an islet in open water, then through the sound.
+      const islet = { x: 800, y: 0, r: 150 };
+      const { r, body } = await planned({ obstacles: [islet, ...sound(1500).obstacles] });
+      expect(r.status).toBe(200);
+      const told = body.check.legs.map((l) => [
+        l.part,
+        l.status,
+        l.beside?.status,
+        l.beside?.flags
+      ]);
+      expect(told).toContainEqual(["narrows", "ok", "fail", ["LAND"]]);
+      expect(told).toContainEqual(["route", "ok", undefined, undefined]);
+      expect(
+        told.every(([part, , beside]) => (part === "narrows") === (beside !== undefined))
+      ).toBe(true);
+    });
+
+    test("is left untold when that check is refused: the route is the same", async () => {
+      const through = (await planned(sound(1500))).body;
+      const api = syntheticApi(sound(1500));
+      const { routeCheck } = api;
+      // The sound is the whole route: checked at the harbour corridor, and then at the request's.
+      api.routeCheck = (b, signal) =>
+        (b as { xteLimit: number }).xteLimit === 30
+          ? Promise.resolve({ status: 503, body: { errors: ["busy"] } })
+          : routeCheck(b, signal);
+      const trip = { from: FROM, to: TO, departure: NOW, speed: 3, xteLimit: 30 };
+      const r = await plan(api, trip, NEVER, NOW, DEFAULT_PLAN);
+      expect(r.status).toBe(200);
+      const body = r.body as Body;
+      expect(body.route).toEqual(through.route);
+      expect(body.check.legs).toEqual(through.check.legs.map(({ beside: _, ...l }) => l));
+    });
   });
 
   test("with narrows off the route keeps to the request's corridor, the long way round", async () => {

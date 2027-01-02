@@ -273,8 +273,8 @@ async function lastLook(
   const timed = timedApi(api, timing, p.met, p.met && [p.met]);
   const st = { api: timed, params, signal, opts, rule, fallback: true };
   const looked = await lookedCloser(st, { ...found, work: body.work }, input.xteLimit);
-  if (!("parts" in looked)) {
-    return reply;
+  if (looked.parts === found.parts) {
+    return withWork(reply, looked.work);
   }
   const holds: Holds = fallen(looked.parts) ? "now" : "trip";
   const base = { ...p.base, timing: { ...(p.base as { timing: object }).timing, holds } };

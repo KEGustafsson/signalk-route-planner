@@ -276,17 +276,20 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
    trip's squares grow with its length, and a channel narrower than they are is closed, so the
    fallback crossed a pipeline beside the dredged channel, at P = 94 %, on a 99 km trip whose
    squares were 40 m. Each stretch that does not pass, with 250 m of the route to each side of it,
-   is now a trip of its own in a small region. Where its squares are finer it is planned again, and
-   the way with the lower price of length and risk stands (`verdictWeight`, the request's risk cost
-   in it); a route whose every stretch then passes is a fallback's no more. Only what is blocked is
-   looked at: a route that passes costs nothing more, and a trip already on the finest squares is
-   not looked at again. It is the last step of a plan (`lastLook` in `src/plan/plan.ts`), after the
-   searches at the boat's own timing and the tide gate (§4.3), each stretch on half the work still
-   left: taken before them, the looks at ten bars across a trip used up the work, and a route offered
-   without them was refused. And the route it was made from stands unless the new one is offered
-   too, within the request's risk budget (CodeRabbit on PR #66). Four lowest-risk routes of 90 to 99 km through the Detroit River take 18.3 to 21.0 M
-   work, from 17.3 to 19.8 M. Finer squares for the whole trip instead (`maxSideUnits` 8192) took
-   25.3 and 41.9 M on two of them.
+   is now a trip of its own in a small region. Where its squares are finer it is planned again,
+   and the way with the lower price of length and risk stands (`verdictWeight`, the request's risk
+   cost in it); a route whose every stretch then passes is a fallback's no more. Only what is
+   blocked is looked at: a route that passes costs nothing more, and a trip already on the finest
+   squares is not looked at again. It is the last step of a plan (`lastLook` in
+   `src/plan/plan.ts`), after the searches at the boat's own timing and the tide gate (§4.3), each
+   stretch on half the work still left: taken before them, the looks at ten bars across a trip
+   used up the work, and a route offered without them was refused. And the route it was made from
+   stands unless the new one is offered too, within the request's risk budget (CodeRabbit on
+   PR #66). It draws nothing again: a whole route that passes now would be refined as an ordinary
+   one is (step 14), which on 75 km up the St. Clair River took 30.0 M work for 12.8 M, to save
+   0.2 km (jrehm on #62). Four lowest-risk routes of 90 to 99 km through the Detroit River take
+   18.3 to 21.0 M work, from 17.3 to 19.8 M. Finer squares for the whole trip instead
+   (`maxSideUnits` 8192) took 25.3 and 41.9 M on two of them.
 9. **Diagonal channels.** Squares that meet only at a corner are joined through that corner: a
    path through it lies in the two squares, so its corridor stays in their checked footprints.
 10. **Bounded work.** The search and string pulling count underkeel work units and stop at a
@@ -446,6 +449,12 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
       beside the line is still named (§4.4). A fallback route is pulled as before: priced for
       narrow water its pulling took up to 3 M more work, before the searches at the boat's own
       timing, and one trip of 71 km that was offered a route was then refused.
+    - Decided (2027-01-02, #62, asked for by jrehm): a `narrows` leg tells what keeps it out of the
+      request's corridor. The check that proves it looks at the harbour corridor alone, so the
+      passage is checked once more at the request's, and each leg carries what it says of it there
+      (`beside`: its status, risk, flags, worst point and explanation; `besideOf` in
+      `src/plan/proof.ts`). It decides nothing, and when that check is refused the legs are offered
+      without it. On five stored routes in the Finnish archipelago it took 8 to 71 ms, on a PC.
     - Cost: proving no way at the harbour corridor asks about about three times the squares the
       request's corridor does (a tide-gated bar: 0.80 M work against 0.16 M), so the plan's
       budget runs out sooner where no strict route exists.

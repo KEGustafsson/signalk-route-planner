@@ -413,9 +413,9 @@ async function withParts(
   // Drawing never takes the work kept for the optional passes after the route (`Budget`).
   const drawing = budget - (st.reserve ?? 0);
   // A fallback route keeps its own pulling, and a route kept to lines its price for them.
-  const drawn = n.fallback === undefined && !st.opts.preferLines;
+  const drawn = n.fallback === undefined && !st.opts.preferLines && work < drawing;
   if (drawn && parts.some((p) => p.coordinates.length > 2)) {
-    const straight = await straightened(st, parts, Math.max(0, drawing - work));
+    const straight = await straightened(st, parts, drawing - work);
     if (!straight.ok) {
       return straight;
     }

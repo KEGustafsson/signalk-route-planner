@@ -298,7 +298,7 @@ describe("panel model", () => {
       "charted depth 1.8 m ±1.0 m, 34 m outside the corridor; dredged"
     );
     expect(fails(6.4, { charted: null, ...beside })).toBe("land, 34 m outside the corridor");
-    expect(fails(null, { charted: null, sigmaCharted: 0.25 }, ["LAND"])).toBe("touches land");
+    expect(fails(null, { charted: null, sigmaCharted: 0.25 }, ["LAND"])).toBe("land");
     // Only the flags say why a leg is unverified; an ok leg needs no reason.
     expect(
       P.legWhy({ status: "unverified", flags: ["UNASSESSED"], charted: 6, worst: { hazard } })
@@ -335,35 +335,83 @@ describe("panel model", () => {
     expect(P.legsToCheck([leg("ok")])).toEqual([]);
   });
 
-  test("a leg that fits only at the boat's width is one to check, its passage in one row", () => {
-    const leg = (part: string, status: string, risk: number, distance?: number) => ({
+  describe("a leg that fits only at the boat's own width", () => {
+    const only = "fits only at the boat's own width";
+    /** Its check at the corridor asked for, where `charted` metres make it fail at `risk`. */
+    const at = (charted: number | null, risk: number, flags: string[] = []) => ({
+      status: "fail",
+      risk,
+      flags: ["DREDGED", ...flags],
+      explanation: { charted, sigmaCharted: 0.5 },
+      worst: { position: [22.02, 60.01] }
+    });
+    const leg = (part: string, status: string, beside?: object, flags: string[] = []) => ({
       part,
       status,
-      risk,
-      flags: ["DREDGED"],
-      explanation: {
-        charted: 0,
-        sigmaCharted: 0.5,
-        ...(distance !== undefined && { chartPosition: { distance } })
-      }
+      risk: 0,
+      flags: ["DREDGED", ...flags],
+      explanation: { charted: 0.4, sigmaCharted: 0.5 },
+      from: [22, 60],
+      to: [22.1, 60],
+      ...(beside && { beside })
     });
-    const only = "fits only at the boat's own width";
-    const legs = [
-      leg("route", "ok", 0, 40),
-      leg("narrows", "ok", 0.001, 20),
-      leg("narrows", "ok", 0.02, 12),
-      leg("narrows", "fail", 0.9, 1),
-      leg("harbour", "ok", 0, 9),
-      leg("narrows", "ok", 0.001)
-    ];
-    const rows = P.legsToCheck(legs) as { label: string; status: string; why: string }[];
-    expect(rows.map((r) => [r.label, r.status, r.why])).toEqual([
-      // What lies beside the riskier of the two.
-      ["Legs 2–3", "ok", only + "; charted depth 0.0 m ±1.0 m, 12 m outside the corridor"],
-      ["Leg 4", "fail", "charted depth 0.0 m ±1.0 m, 1 m outside the corridor"],
-      // The depth under it is not what makes it narrow.
-      ["Leg 6", "ok", only]
-    ]);
+    const rowsOf = (legs: object[]) =>
+      (P.legsToCheck(legs) as { label: string; status: string; why: string }[]).map((r) => [
+        r.label,
+        r.status,
+        r.why
+      ]);
+
+    test("is one to check, with what lies beside it, its passage in one row", () => {
+      const legs = [
+        leg("route", "ok"),
+        leg("narrows", "ok", at(1.8, 0.6)),
+        leg("narrows", "ok", at(0.9, 0.9)),
+        leg("narrows", "fail", at(0.9, 0.9)),
+        leg("harbour", "ok"),
+        // What the check there says no more of than its own, or did not answer, is not told.
+        leg("narrows", "ok", { ...at(3, 0), status: "ok" }),
+        leg("route", "ok"),
+        leg("narrows", "ok")
+      ];
+      expect(rowsOf(legs)).toEqual([
+        // The riskier of the two.
+        ["Legs 2–3", "ok", only + "; beside it: charted depth 0.9 m ±1.0 m"],
+        ["Leg 4", "fail", "charted depth 0.4 m ±1.0 m"],
+        ["Leg 6", "ok", only],
+        ["Leg 8", "ok", only]
+      ]);
+    });
+
+    test("tells its own reason first, and beside it only what that does not say", () => {
+      const data = ["NOT_FOR_NAVIGATION"];
+      const both = leg("narrows", "unverified", at(null, 1, [...data, "LAND"]), data);
+      expect(rowsOf([both])).toEqual([
+        ["Leg 1", "unverified", only + "; depth data not for navigation; beside it: land"]
+      ]);
+      expect(P.legWhy(both)).toBe("dredged; depth data not for navigation; beside it: land");
+      const marginal = leg("narrows", "marginal", at(0.1, 1));
+      expect(P.legWhy(marginal)).toBe(
+        "charted depth 0.4 m ±1.0 m; dredged; beside it: charted depth 0.1 m ±1.0 m"
+      );
+    });
+
+    test("is marked on the chart where that lies", () => {
+      const legs = [leg("narrows", "ok", at(1.8, 0.6))];
+      const { features } = P.legFeatures(legs) as { features: { geometry: object }[] };
+      expect(features.map((f) => f.geometry)).toEqual([
+        {
+          type: "LineString",
+          coordinates: [
+            [22, 60],
+            [22.1, 60]
+          ]
+        },
+        { type: "Point", coordinates: [22.02, 60.01] }
+      ]);
+      // North of the leg itself.
+      expect((P.legBounds(legs, 0) as number[])[3]).toBeCloseTo(60.01, 9);
+    });
   });
 
   test("the panel takes the same flags for descriptions as the search", () => {
@@ -372,8 +420,8 @@ describe("panel model", () => {
 
   test("the picked legs' bounds hold their ends and worst points, with the margin", () => {
     const legs = [
-      { from: [22, 60], to: [22.1, 60.05], worst: { position: [22.05, 59.99] } },
-      { from: [22.1, 60.05], to: [22.2, 60.1] }
+      { status: "fail", from: [22, 60], to: [22.1, 60.05], worst: { position: [22.05, 59.99] } },
+      { status: "ok", from: [22.1, 60.05], to: [22.2, 60.1] }
     ];
     const [w, s, e, n] = P.legBounds(legs, 250) as [number, number, number, number];
     expect((59.99 - s) * 111320).toBeCloseTo(250, 3);

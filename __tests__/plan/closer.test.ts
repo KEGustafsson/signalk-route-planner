@@ -6,6 +6,7 @@ import { DEFAULT_PLAN } from "../../src/plan/options";
 import { plan } from "../../src/plan/plan";
 import * as search from "../../src/plan/search";
 import type { Part } from "../../src/plan/stages";
+import * as band from "../../src/search/band";
 import { OK_ONLY } from "../../src/search/passes";
 import type { Chart, Circle } from "../helpers/synthetic-oracle";
 import { at, syntheticApi, xy } from "../helpers/synthetic-oracle";
@@ -92,6 +93,14 @@ describe("looking closer where the way is blocked", () => {
     expect(body.check.legs.every((l) => l.status === "ok")).toBe(true);
     // No leg is left to the fallback: a route like any other.
     expect(body.fallback).toBeUndefined();
+  });
+
+  test("a way that passes now is not drawn again over its whole length", async () => {
+    const fine = jest.spyOn(band, "bandShortest");
+    const { body } = await planned(bar(true));
+    expect(body.fallback).toBeUndefined();
+    expect(fine).not.toHaveBeenCalled();
+    fine.mockRestore();
   });
 
   test("a bar with no way through is crossed where it is thin, and only there marked", async () => {
@@ -195,25 +204,35 @@ describe("looking closer where the way is blocked", () => {
       expect(body.fallback).toBeUndefined();
     });
 
-    test("the answer stands, as proved, when the provider fails then", async () => {
-      const api = syntheticApi(bar(true));
-      const { session, routeCheck } = api;
-      let proved = false;
-      const failing: PlanningApiV1 = {
-        ...api,
-        routeCheck: (...a) => {
-          proved = true;
-          return routeCheck(...a);
-        },
-        session: (...a) =>
-          proved
-            ? Promise.resolve({ ok: false, status: 503, error: "underkeel went away" })
-            : session(...a)
-      };
-      const r = await plan(failing, { ...TRIP, fallback: true }, NEVER, NOW, LIMITS);
-      expect(r.status).toBe(200);
-      expect((r.body as Body).fallback).toBeDefined();
-    });
+    test.each([0, 1])(
+      "the answer stands, as proved, when the provider fails %i sessions later",
+      async (later) => {
+        const api = syntheticApi(bar(true));
+        const { session, routeCheck } = api;
+        let left = Infinity;
+        let work = 0;
+        const failing: PlanningApiV1 = {
+          ...api,
+          routeCheck: (...a) => {
+            left = Math.min(left, later);
+            return routeCheck(...a);
+          },
+          session: (params, signal, job) =>
+            left-- > 0
+              ? session(params, signal, async (s) => {
+                  const done = await job(s);
+                  work += s.work();
+                  return done;
+                })
+              : Promise.resolve({ ok: false, status: 503, error: "underkeel went away" })
+        };
+        const r = await plan(failing, { ...TRIP, fallback: true }, NEVER, NOW, LIMITS);
+        expect(r.status).toBe(200);
+        expect((r.body as Body).fallback).toBeDefined();
+        // The work of what was dropped with it included.
+        expect((r.body as Body).work).toBe(work);
+      }
+    );
   });
 
   test("each of the alternatives is looked at closer: the shortest finds the channel", async () => {
@@ -332,9 +351,6 @@ describe("looking closer where the way is blocked", () => {
     test("the harbour parts stay as they are", async () => {
       const all = found([out, { ...way, fallback: "none" }, into]);
       const r = await lookedCloser(st(syntheticApi(bar(true))), all, 30);
-      if (!("parts" in r)) {
-        throw new Error("no route");
-      }
       expect([r.parts[0], r.parts.at(-1)]).toEqual([out, into]);
       expect(r.parts.some((p) => p.fallback !== undefined)).toBe(false);
       // Each part starts where the one before it ends.
@@ -350,11 +366,11 @@ describe("looking closer where the way is blocked", () => {
       expect(searches).not.toHaveBeenCalled();
     });
 
-    test("the provider's error is the answer", async () => {
+    test("with the provider failing, they are as they were", async () => {
       const gone = { ok: false as const, status: 503, error: "underkeel went away" };
       const api = { ...syntheticApi(bar(true)), session: () => Promise.resolve(gone) };
       const all = found([{ ...way, fallback: "none" }]);
-      expect(await lookedCloser(st(api), all, 30)).toEqual(gone);
+      expect(await lookedCloser(st(api), all, 30)).toBe(all);
     });
   });
 });
