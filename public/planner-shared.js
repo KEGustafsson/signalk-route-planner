@@ -308,7 +308,7 @@
 
   /** What each flag the route check gives a leg says, for the leg table. */
   const FLAG_NOTES = {
-    LAND: "touches land",
+    LAND: "land",
     LAND_CROSSED: "crosses land",
     AIR_DRAFT: "a bridge or overhead cable too low for the mast",
     CLEARANCE_UNKNOWN: "a bridge or cable whose clearance is not known",
@@ -371,20 +371,38 @@
     return beside ? what + ", " + beside.distance + " m outside the corridor" : what;
   }
 
-  /** Whether a leg fits only at the boat's own width, for what lies beside it. */
+  /** Whether a leg passes at the boat's own width and not at the corridor asked for. */
   function narrow(leg) {
     return leg.part === "narrows" && leg.status !== "fail";
   }
 
-  /** Whether a leg's worst depth says why: it decides the status, or lies beside a narrow leg. */
+  /** Whether a leg's worst depth says why: it decides the status. */
   function shallow(leg) {
-    const beside = Boolean(leg.explanation && leg.explanation.chartPosition);
-    return leg.status === "fail" || leg.status === "marginal" || (narrow(leg) && beside);
+    return leg.status === "fail" || leg.status === "marginal";
   }
 
-  /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
+  /** What keeps a narrow leg out of the corridor asked for: what its check there adds to its own. */
+  function besideIt(leg) {
+    const b = narrow(leg) && leg.beside;
+    return b ? Object.assign({}, b, { flags: b.flags.filter((f) => !leg.flags.includes(f)) }) : null;
+  }
+
+  /**
+   * Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags,
+   * and what lies beside it when it is narrow.
+   */
   function legWhy(leg) {
-    return [shallow(leg) ? worstDepth(leg) : "", legNote(leg)].filter(Boolean).join("; ");
+    const by = besideIt(leg);
+    const next = by && legWhy(by);
+    return [shallow(leg) ? worstDepth(leg) : "", legNote(leg), next && "beside it: " + next]
+      .filter(Boolean)
+      .join("; ");
+  }
+
+  /** Where the chart marks a leg: its worst point, or a narrow leg's beside it; none when it passes. */
+  function worstPoint(leg) {
+    const at = [leg, besideIt(leg)].find((l) => l && shallow(l) && l.worst);
+    return at && Array.isArray(at.worst.position) ? at.worst.position : null;
   }
 
   /** Flags that only say what water a leg crosses, as the search's `DESCRIBES`: nothing to check. */
@@ -402,10 +420,22 @@
   /** Why a leg is in the short list, when that is so of it. */
   const NARROW = "fits only at the boat's own width";
 
+  /** `leg` with the flags that say why alone, its own and those beside it, for the short list. */
+  function causes(leg) {
+    const why = (l) => Object.assign({}, l, { flags: l.flags.filter((f) => !DESCRIBES.includes(f)) });
+    return Object.assign(why(leg), leg.beside && { beside: why(leg.beside) });
+  }
+
+  /** Two legs as one row tells them: the riskier's own reason, and the riskier of what lies beside. */
+  function asOne(a, b) {
+    const riskier = (x, y) => (y && (!x || y.risk > x.risk) ? y : x);
+    return Object.assign({}, riskier(a, b), { beside: riskier(a.beside, b.beside) });
+  }
+
   /**
    * The rows of the short list above the leg table: the legs that are not ok or are narrow,
-   * neighbours with one status and one reason in one row. The reason is the table's, without what
-   * only describes; a narrow passage's is that of its riskiest leg.
+   * neighbours with one status and one reason in one row (`asOne`). The reason is the table's,
+   * without what only describes.
    */
   function legsToCheck(legs) {
     const rows = [];
@@ -413,13 +443,12 @@
       if (l.status === "ok" && !narrow(l)) {
         return;
       }
-      const causes = l.flags.filter((f) => !DESCRIBES.includes(f));
-      const leg = Object.assign({}, l, { flags: causes });
+      const leg = causes(l);
       const one = l.status + (narrow(l) ? NARROW + legNote(leg) : legWhy(leg));
       const last = rows[rows.length - 1];
       if (last && last.to === i && last.one === one) {
         last.to = i + 1;
-        last.leg = leg.risk > last.leg.risk ? leg : last.leg;
+        last.leg = asOne(last.leg, leg);
       } else {
         rows.push({ from: i, to: i + 1, one: one, leg: leg });
       }
@@ -437,7 +466,7 @@
   /** The bounds [west, south, east, north] of legs and their worst points, `margin` metres wider. */
   function legBounds(legs, margin) {
     const points = legs
-      .flatMap((l) => [l.from, l.to, l.worst && l.worst.position])
+      .flatMap((l) => [l.from, l.to, worstPoint(l)])
       .filter(Array.isArray);
     const lons = points.map(function (p) {
       return p[0];
@@ -455,7 +484,7 @@
     ];
   }
 
-  /** What the chart draws for the picked legs: each one's line, and its worst point if `shallow`. */
+  /** What the chart draws for the picked legs: each one's line, and its `worstPoint`. */
   function legFeatures(legs) {
     const feature = function (kind, type, coordinates) {
       return {
@@ -466,8 +495,9 @@
     };
     const features = legs.map((l) => feature("leg", "LineString", [l.from, l.to]));
     legs.forEach(function (l) {
-      if (shallow(l) && l.worst && Array.isArray(l.worst.position)) {
-        features.push(feature("worst", "Point", l.worst.position));
+      const at = worstPoint(l);
+      if (at) {
+        features.push(feature("worst", "Point", at));
       }
     });
     return { type: "FeatureCollection", features: features };

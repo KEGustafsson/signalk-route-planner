@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
+import type { PlanningApiV1, Reply } from "../../src/oracle/contract";
 import { narrowParts } from "../../src/plan/narrows";
 import type { PlanInput } from "../../src/plan/plan";
 import { plan } from "../../src/plan/plan";
@@ -61,7 +62,14 @@ interface Body {
   length: number;
   route: { coordinates: LonLat[] };
   check: {
-    legs: { status: string; part: string; length: number; xteLimit?: number; flags: string[] }[];
+    legs: {
+      status: string;
+      part: string;
+      length: number;
+      xteLimit?: number;
+      flags: string[];
+      beside?: { status: string; flags: string[] };
+    }[];
     parts: { part: string; xteLimit?: number; legs: [number, number] }[];
   };
 }
@@ -118,6 +126,60 @@ describe("narrows", () => {
     expect(api.sessions.map((s) => s.xteLimit)).toEqual([0, 30, 30]);
     // The request's corridor does not pass the sound.
     expect(legStatus(chart, at(2900, 0), at(3100, 0), 40)).toBe("fail");
+  });
+
+  describe("what keeps a narrow leg out of the request's corridor", () => {
+    test("is told by the route check there, and changes nothing else", async () => {
+      // Round an islet in open water, then through the sound.
+      const islet = { x: 800, y: 0, r: 150 };
+      const { r, body } = await planned({ obstacles: [islet, ...sound(1500).obstacles] });
+      expect(r.status).toBe(200);
+      const told = body.check.legs.map((l) => [
+        l.part,
+        l.status,
+        l.beside?.status,
+        l.beside?.flags
+      ]);
+      expect(told).toContainEqual(["narrows", "ok", "fail", ["LAND"]]);
+      expect(told).toContainEqual(["route", "ok", undefined, undefined]);
+      expect(
+        told.every(([part, , beside]) => (part === "narrows") === (beside !== undefined))
+      ).toBe(true);
+    });
+
+    const trip = { from: FROM, to: TO, departure: NOW, speed: 3, xteLimit: 30 };
+    /** The sound, its one leg checked at the harbour corridor and then answered so at the request's. */
+    const answering = (answer: () => Promise<Reply>): PlanningApiV1 => {
+      const api = syntheticApi(sound(1500));
+      const { routeCheck } = api;
+      return {
+        ...api,
+        routeCheck: (b, signal) =>
+          (b as { xteLimit: number }).xteLimit === 30 ? answer() : routeCheck(b, signal)
+      };
+    };
+
+    test.each([
+      ["is refused", () => Promise.resolve({ status: 503, body: { errors: ["busy"] } })],
+      ["fails", () => Promise.reject(new Error("underkeel went away"))]
+    ])("is left untold when that check %s: the route is the same", async (_how, answer) => {
+      const through = (await planned(sound(1500))).body;
+      const r = await plan(answering(answer), trip, NEVER, NOW, DEFAULT_PLAN);
+      expect(r.status).toBe(200);
+      const body = r.body as Body;
+      expect(body.route).toEqual(through.route);
+      expect(body.check.legs).toEqual(through.check.legs.map(({ beside: _, ...l }) => l));
+    });
+
+    test("is no reason to offer a route once the plan is aborted there", async () => {
+      const stop = new AbortController();
+      const api = answering(() => {
+        stop.abort(new Error("the client has gone"));
+        return Promise.reject(new Error("aborted"));
+      });
+      const r = await plan(api, trip, stop.signal, NOW, DEFAULT_PLAN);
+      expect(r).toMatchObject({ status: 503, body: { errors: ["the client has gone"] } });
+    });
   });
 
   test("with narrows off the route keeps to the request's corridor, the long way round", async () => {

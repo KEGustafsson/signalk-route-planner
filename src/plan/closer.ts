@@ -115,16 +115,19 @@ export async function closer(
   return { ...way, work: s.work(), ...(inside.size > 0 && { fallback, states }) };
 }
 
+type Found = Extract<Staged, { ok: true }>;
+
 /**
  * `found`, a fallback's route, with what blocks it looked at closer (`closer`) and in its parts
  * again (`narrows.ts` `finished`), on the work the plan has left: where that ends, the route
- * stands. A harbour stage's squares are fine already: its parts stay as they are.
+ * stands. A harbour stage's squares are fine already: its parts stay as they are. With nothing to
+ * look at, or the provider failing, the parts are `found`'s own.
  */
 export async function lookedCloser(
   st: Stage,
-  found: Extract<Staged, { ok: true }>,
+  found: Found,
   xteLimit: number | undefined
-): Promise<Staged> {
+): Promise<Found> {
   const way = found.parts.filter((p) => p.kind !== "harbour");
   const fallback = way.find((p) => p.fallback !== undefined)?.fallback;
   if (fallback === undefined) {
@@ -141,11 +144,15 @@ export async function lookedCloser(
   const looked = await st.api.session(params, st.signal, (s) =>
     closer(s, o, { opts, rule: st.rule })
   );
+  if (!looked.ok) {
+    return found;
+  }
   const ends: [LonLat, LonLat] = [coordinates[0] as LonLat, coordinates.at(-1) as LonLat];
-  const split =
-    looked.ok && narrows ? await finished(st, looked.value, ends, xteLimit, opts.maxWork) : looked;
+  // On no work for drawing: a whole route that passes now would be refined as an ordinary one is,
+  // on all that is left, for the little it saves.
+  const split = narrows ? await finished(st, looked.value, ends, xteLimit, 0) : looked;
   if (!split.ok || !split.value.ok) {
-    return split.ok ? found : split;
+    return { ...found, work: found.work + looked.value.work };
   }
   const { value } = split;
   return {

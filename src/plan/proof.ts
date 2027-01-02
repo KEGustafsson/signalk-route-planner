@@ -14,6 +14,8 @@ import { partWarnings, routeWarnings } from "./warnings";
 export interface ProofInput {
   departure: number;
   speed: number;
+  /** The request's corridor; absent, the route check's own. */
+  xteLimit?: number;
   probability?: number;
   draft?: number;
   airHeight?: number;
@@ -21,6 +23,15 @@ export interface ProofInput {
 
 /** Stands in for the flags of a leg that is not `ok` but came without any: closed water. */
 export const FLAGS_MISSING = "FLAGS_MISSING";
+
+/** What the route check says of a leg at a corridor the leg is not proved at. */
+export interface Beside {
+  status: Status;
+  risk: number;
+  flags: string[];
+  worst?: unknown;
+  explanation?: unknown;
+}
 
 export interface CheckedLeg {
   index: number;
@@ -33,6 +44,8 @@ export interface CheckedLeg {
   xteLimit?: number;
   /** True for a berth leg: alongside a quay or pier, inside even the harbour corridor. */
   berth?: true;
+  /** Of a `narrows` leg: what keeps it out of the request's corridor (`besideOf`). */
+  beside?: Beside;
   /** Keys of the navigational warnings the route check lists on the leg, when it lists them. */
   navWarnings?: string[];
 }
@@ -89,6 +102,34 @@ function checkBody(input: ProofInput, part: Part, departure: number): unknown {
   };
 }
 
+/**
+ * What lies beside each leg of a narrow passage, for the skipper to read. The check that proves
+ * the passage looks at the harbour corridor alone, and what keeps it out of the request's lies
+ * past that, so the same legs are checked there too. It changes no status, and a check that is
+ * refused or fails leaves the legs without (an abort is `unlessStopped`'s to answer).
+ */
+async function besideOf(
+  api: PlanningApiV1,
+  input: ProofInput,
+  part: Part,
+  departure: number,
+  signal: AbortSignal
+): Promise<Beside[]> {
+  if (part.kind !== "narrows") {
+    return [];
+  }
+  const wide = { ...part, xteLimit: input.xteLimit };
+  const r = await api.routeCheck(checkBody(input, wide, departure), signal).catch(() => undefined);
+  const legs = r?.status === 200 ? (r.body as { legs: Beside[] }).legs : [];
+  return legs.map(({ status, risk, flags = [], worst, explanation }) => ({
+    status,
+    risk,
+    flags,
+    worst,
+    explanation
+  }));
+}
+
 /** Each part's route check in order, or the first reply that is not 200. */
 export async function prove(
   api: PlanningApiV1,
@@ -114,6 +155,7 @@ export async function prove(
     first ??= rest;
     warned.push(partWarnings(rest.navWarnings));
     const from = legs.length;
+    const beside = await besideOf(api, input, part, at, signal);
     own.forEach((l, i) => {
       legs.push({
         ...l,
@@ -123,7 +165,8 @@ export async function prove(
         index: legs.length,
         part: part.kind,
         ...(part.xteLimit !== undefined && { xteLimit: part.xteLimit }),
-        ...(isBerth(part, i) && { berth: true as const })
+        ...(isBerth(part, i) && { berth: true as const }),
+        ...(beside[i] && { beside: beside[i] })
       });
     });
     spans.push({
