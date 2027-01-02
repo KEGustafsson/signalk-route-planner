@@ -175,9 +175,9 @@ is `{ "checked": false, "reason": "…" }`. No warning listed is not clear water
 A sound or fairway narrower than the corridor (the route check's cross-track limit plus half the
 beam) is planned through at the harbour corridor, no cross-track limit: the hull on its line, half
 its beam each side. The search runs at that
-corridor, and water only it passes costs 5 % more per metre, and 300 m for each passage entered
-(twice as much per metre on **Route using fairways**), unless it lies on a charted fairway line laid
-out for the boat's draft: the route keeps your corridor where the way round
+corridor, and water only it passes costs 5 % more per metre, and 300 m for each passage entered (on
+**Route using fairways** twice as much per metre, and nothing for entering), unless it lies on a
+charted fairway line laid out for the boat's draft: the route keeps your corridor where the way round
 costs less and follows the fairway through a sound where it does not. The legs your corridor does
 not pass are checked at the harbour corridor (`xteLimit: 0`) and named in the panel: keep to the
 fairway there. A request with `narrows: false` turns this off.
