@@ -30,5 +30,6 @@ Before a release, also run the **SignalK Plugin CI** workflow manually with
 Before a release that changes the search or its work limit, plan the field trials on a Raspberry
 Pi 4 (`docs/trials.md`) with the **Work budget per plan** setting left at its default, and compare
 the plugin status's seconds per work budget with the last release's. If a plan at `maxWork` takes
-over 3 s, lower `maxWork` in `DEFAULT_PLAN` (`src/plan/options.ts`). An nVidia Jetson Orin Nano will
-do instead, compared with the last release there: 0.10.0 took 3.4 s for 1.2 M work units.
+over 3 s, lower `maxWork` in `DEFAULT_PLAN` (`src/plan/options.ts`). On an nVidia Jetson Orin Nano
+instead, do so when it takes over a quarter longer than the last release did there (0.10.0: 3.4 s
+for 1.2 M work units), and write the new time here.
