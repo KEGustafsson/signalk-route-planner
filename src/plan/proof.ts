@@ -106,7 +106,7 @@ function checkBody(input: ProofInput, part: Part, departure: number): unknown {
  * What lies beside each leg of a narrow passage, for the skipper to read. The check that proves
  * the passage looks at the harbour corridor alone, and what keeps it out of the request's lies
  * past that, so the same legs are checked there too. It changes no status, and a check that is
- * refused leaves the legs without.
+ * refused or fails leaves the legs without (an abort is `unlessStopped`'s to answer).
  */
 async function besideOf(
   api: PlanningApiV1,
@@ -119,8 +119,8 @@ async function besideOf(
     return [];
   }
   const wide = { ...part, xteLimit: input.xteLimit };
-  const r = await api.routeCheck(checkBody(input, wide, departure), signal);
-  const legs = r.status === 200 ? (r.body as { legs: Beside[] }).legs : [];
+  const r = await api.routeCheck(checkBody(input, wide, departure), signal).catch(() => undefined);
+  const legs = r?.status === 200 ? (r.body as { legs: Beside[] }).legs : [];
   return legs.map(({ status, risk, flags = [], worst, explanation }) => ({
     status,
     risk,

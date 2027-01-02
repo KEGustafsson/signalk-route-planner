@@ -383,6 +383,20 @@ describe("panel model", () => {
       ]);
     });
 
+    test("shares a row that tells the worst of both: under the legs, and beside them", () => {
+      const own = (charted: number, risk: number) => ({
+        risk,
+        explanation: { charted, sigmaCharted: 0.5 }
+      });
+      const legs = [
+        { ...leg("narrows", "marginal", at(1.8, 0.6)), ...own(2.1, 0.04) },
+        { ...leg("narrows", "marginal", at(0.9, 0.9)), ...own(3.5, 0.02) }
+      ];
+      const why = "; charted depth 2.1 m ±1.0 m; beside it: charted depth 0.9 m ±1.0 m";
+      expect(rowsOf(legs)).toEqual([["Legs 1–2", "marginal", only + why]]);
+      expect(rowsOf([...legs].reverse())).toEqual([["Legs 1–2", "marginal", only + why]]);
+    });
+
     test("tells its own reason first, and beside it only what that does not say", () => {
       const data = ["NOT_FOR_NAVIGATION"];
       const both = leg("narrows", "unverified", at(null, 1, [...data, "LAND"]), data);

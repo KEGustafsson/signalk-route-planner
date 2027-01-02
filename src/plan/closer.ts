@@ -149,7 +149,7 @@ export async function lookedCloser(
   }
   const ends: [LonLat, LonLat] = [coordinates[0] as LonLat, coordinates.at(-1) as LonLat];
   // On no work for drawing: a whole route that passes now would be refined as an ordinary one is,
-  // on all that is left, for the few metres it saves.
+  // on all that is left, for the little it saves.
   const split = narrows ? await finished(st, looked.value, ends, xteLimit, 0) : looked;
   if (!split.ok || !split.value.ok) {
     return { ...found, work: found.work + looked.value.work };

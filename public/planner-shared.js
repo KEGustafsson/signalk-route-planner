@@ -426,10 +426,16 @@
     return Object.assign(why(leg), leg.beside && { beside: why(leg.beside) });
   }
 
+  /** Two legs as one row tells them: the riskier's own reason, and the riskier of what lies beside. */
+  function asOne(a, b) {
+    const riskier = (x, y) => (y && (!x || y.risk > x.risk) ? y : x);
+    return Object.assign({}, riskier(a, b), { beside: riskier(a.beside, b.beside) });
+  }
+
   /**
    * The rows of the short list above the leg table: the legs that are not ok or are narrow,
-   * neighbours with one status and one reason in one row. The reason is the table's, without what
-   * only describes; a narrow passage's is that of the leg with the riskiest water beside it.
+   * neighbours with one status and one reason in one row (`asOne`). The reason is the table's,
+   * without what only describes.
    */
   function legsToCheck(legs) {
     const rows = [];
@@ -442,7 +448,7 @@
       const last = rows[rows.length - 1];
       if (last && last.to === i && last.one === one) {
         last.to = i + 1;
-        last.leg = (leg.beside || leg).risk > (last.leg.beside || last.leg).risk ? leg : last.leg;
+        last.leg = asOne(last.leg, leg);
       } else {
         rows.push({ from: i, to: i + 1, one: one, leg: leg });
       }

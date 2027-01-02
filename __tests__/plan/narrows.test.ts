@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { parsePlanRequest } from "../../src/api/plan-request";
 import type { LonLat } from "../../src/foundation/geo";
 import { haversine } from "../../src/foundation/geo";
+import type { PlanningApiV1, Reply } from "../../src/oracle/contract";
 import { narrowParts } from "../../src/plan/narrows";
 import type { PlanInput } from "../../src/plan/plan";
 import { plan } from "../../src/plan/plan";
@@ -146,21 +147,38 @@ describe("narrows", () => {
       ).toBe(true);
     });
 
-    test("is left untold when that check is refused: the route is the same", async () => {
-      const through = (await planned(sound(1500))).body;
+    const trip = { from: FROM, to: TO, departure: NOW, speed: 3, xteLimit: 30 };
+    /** The sound, its one leg checked at the harbour corridor and then answered so at the request's. */
+    const answering = (answer: () => Promise<Reply>): PlanningApiV1 => {
       const api = syntheticApi(sound(1500));
       const { routeCheck } = api;
-      // The sound is the whole route: checked at the harbour corridor, and then at the request's.
-      api.routeCheck = (b, signal) =>
-        (b as { xteLimit: number }).xteLimit === 30
-          ? Promise.resolve({ status: 503, body: { errors: ["busy"] } })
-          : routeCheck(b, signal);
-      const trip = { from: FROM, to: TO, departure: NOW, speed: 3, xteLimit: 30 };
-      const r = await plan(api, trip, NEVER, NOW, DEFAULT_PLAN);
+      return {
+        ...api,
+        routeCheck: (b, signal) =>
+          (b as { xteLimit: number }).xteLimit === 30 ? answer() : routeCheck(b, signal)
+      };
+    };
+
+    test.each([
+      ["is refused", () => Promise.resolve({ status: 503, body: { errors: ["busy"] } })],
+      ["fails", () => Promise.reject(new Error("underkeel went away"))]
+    ])("is left untold when that check %s: the route is the same", async (_how, answer) => {
+      const through = (await planned(sound(1500))).body;
+      const r = await plan(answering(answer), trip, NEVER, NOW, DEFAULT_PLAN);
       expect(r.status).toBe(200);
       const body = r.body as Body;
       expect(body.route).toEqual(through.route);
       expect(body.check.legs).toEqual(through.check.legs.map(({ beside: _, ...l }) => l));
+    });
+
+    test("is no reason to offer a route once the plan is aborted there", async () => {
+      const stop = new AbortController();
+      const api = answering(() => {
+        stop.abort(new Error("the client has gone"));
+        return Promise.reject(new Error("aborted"));
+      });
+      const r = await plan(api, trip, stop.signal, NOW, DEFAULT_PLAN);
+      expect(r).toMatchObject({ status: 503, body: { errors: ["the client has gone"] } });
     });
   });
 
