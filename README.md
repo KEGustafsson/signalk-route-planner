@@ -21,7 +21,7 @@ commands.
 ## Requirements
 
 - Signal K server 2 with Freeboard-SK and its Plotter Extensions support.
-- signalk-underkeel 0.7.0 or later, installed, enabled and with its chart index built; 0.15.0
+- signalk-underkeel 0.7.0 or later, installed, enabled and with its chart index built; 0.19.0
   is the version released with this one. The planner uses its charts, water level and vessel;
   it builds no chart index of its own.
 
@@ -64,6 +64,11 @@ where a depth block's read failed (`docs/DEVELOPMENT-PLAN.md` §2.1); with an ea
 signalk-underkeel 0.15.0 refuses a planning window that is reversed or reaches outside its
 session. This planner asks none; planner 0.7.0 did, so upgrade it together with
 signalk-underkeel 0.15.0.
+
+With signalk-underkeel 0.19.0 or later the lowest-risk route (below) can pass over an obstruction in
+a dredged channel whose depth the chart does not give, that leg marked `unverified`; an earlier one
+counts it as 0 m deep and fails the leg. Update this planner first: 0.9.0 and older take such water
+for closed.
 
 With a signalk-underkeel that serves planning boxes (it lists `prepare` in its planning API's
 `features`), a trip past its chart box around the vessel is planned on a planning box it builds
@@ -123,7 +128,8 @@ legs marked**: the lowest risk-weighted route through charted water, never over 
 legs marked by the route check. It may also pass where the chart leaves something out, under a
 bridge without a charted clearance or over an obstruction without a charted depth, with that leg
 marked `unverified` and the reason in the table: check it yourself. It never passes under a bridge
-charted too low for the boat.
+charted too low for the boat. On a long trip, where the search works in coarse squares, each stretch
+it cannot pass is planned once more as a short trip of its own before the route is shown.
 
 Under the result, **Legs to check** lists only the legs that are not `ok` or that fit only at
 the boat's own width, neighbouring legs with the same reason in one row, and the table below it
@@ -169,8 +175,9 @@ is `{ "checked": false, "reason": "…" }`. No warning listed is not clear water
 A sound or fairway narrower than the corridor (the route check's cross-track limit plus half the
 beam) is planned through at the harbour corridor, no cross-track limit: the hull on its line, half
 its beam each side. The search runs at that
-corridor, and water only it passes costs twice as much per metre, unless it lies on a charted
-fairway line laid out for the boat's draft: the route keeps your corridor where the way round
+corridor, and water only it passes costs a little more per metre, and as much as 300 m for each
+passage entered (on **Route using fairways** twice as much per metre instead), unless it lies on a
+charted fairway line laid out for the boat's draft: the route keeps your corridor where the way round
 costs less and follows the fairway through a sound where it does not. The legs your corridor does
 not pass are checked at the harbour corridor (`xteLimit: 0`) and named in the panel: keep to the
 fairway there. A request with `narrows: false` turns this off.

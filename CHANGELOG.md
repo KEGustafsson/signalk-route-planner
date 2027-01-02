@@ -2,13 +2,19 @@
 
 All notable changes to signalk-route-planner are documented here.
 
-## [Unreleased]
+## [0.10.0] - 2027-01-02
+
+### Compatibility
+
+- 0.10.0 runs with signalk-underkeel 0.15.0 to 0.19.0. Update it before signalk-underkeel 0.19.0,
+  which marks an obstruction of unknown depth in a dredged channel `DEPTH_UNKNOWN`: 0.9.0 and older
+  take a flag they do not know for closed water, and plan no route over it.
 
 ### Added
 
 - **Legs to check**, a short list above the panel's leg table: only the legs that are not `ok`,
   neighbouring legs with the same reason in one row (asked for by jrehm, #62). The lowest-risk
-  route from Lake St. Clair to western Lake Erie has 34 legs and 5 such rows.
+  route from Lake St. Clair to western Lake Erie has 38 legs and 5 such rows.
 - Click a leg in the panel's table, or a row of that list, to see it on the chart: the chart zooms
   to it and draws it, with a mark at the worst point of a leg that fails or is marginal. The Why
   column names the rock, wreck or obstruction there, or else the charted depth, with how far off
@@ -18,9 +24,9 @@ All notable changes to signalk-route-planner are documented here.
 
 - The lowest-risk route (`fallback: true`) may cross what the chart does not state: pass under a
   bridge whose clearance is not charted (`CLEARANCE_UNKNOWN`), or over an obstruction in a dredged
-  channel whose depth is not charted (`DEPTH_UNKNOWN`, signalk-underkeel's next release). The leg
-  stays `unverified` with the reason. Before, such a trip was refused; with that release's chart
-  fixes, Lake St. Clair to western Lake Erie now gives an 89.9 km route, 27 of its 34 legs `ok`.
+  channel whose depth is not charted (`DEPTH_UNKNOWN`, signalk-underkeel 0.19.0 or later). The leg
+  stays `unverified` with the reason. Before, such a trip was refused; with the chart fixes of
+  0.19.0, Lake St. Clair to western Lake Erie now gives a 90.0 km route, 30 of its 38 legs `ok`.
   A bridge charted too low, land, water with no chart and a hard rule stay closed, and a plan that
   passes, a berth leg, the shorter route and the wait for the tide are as before (idea and bridge
   tests by jrehm, #62).
