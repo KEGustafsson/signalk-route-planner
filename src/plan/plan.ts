@@ -10,20 +10,24 @@ import type { CheckedLeg, Proof } from "./proof";
 import { berthsOf, joined, prove } from "./proof";
 import type { Part } from "./stages";
 import type { Staged } from "./stages";
+import { fallen } from "./choice";
+import { lookedCloser } from "./closer";
+import type { Holds } from "./now";
 import { mayWait, nowStages } from "./now";
 import type { Planner } from "./gated";
-import { gated, passesAsPlanned } from "./gated";
+import { gated, leavingAtOnce, passesAsPlanned } from "./gated";
 import { LineMemo } from "./line-base";
 import type { HarbourAllowance } from "./handover";
 import { harbourAllowance } from "./handover";
 import { WORK_LIMIT } from "./search";
 import { counting, unlessStopped, WorkTally } from "./aborted";
 import { preparedOf } from "./prepare";
-import { listing, overBudget, refusal, routeRisk } from "./risk";
+import { listing, overBudget, refusal, routeRisk, withWork } from "./risk";
 import { missingFeature } from "./capabilities";
 import { credited, keptToLines } from "./attribution";
 import { withShorter } from "./shorter";
 import type { Met } from "./timing";
+import { timedApi } from "./timing";
 
 /**
  * One plan (plan §4.1): the search in planning sessions (`stages.ts`), then the proof:
@@ -133,6 +137,12 @@ export interface Planned {
   met?: Met;
 }
 
+/** How long a trip's verdicts hold from its latest departure, ms. */
+const windowOf = (opts: PlanOptions, t: Pick<PlanInput, "from" | "to" | "speed">): number =>
+  Math.ceil(
+    Math.max(opts.minWindow, ((opts.windowFactor * haversine(t.from, t.to)) / t.speed) * 1000)
+  );
+
 async function planAt(
   api: PlanningApiV1,
   input: PlanInput,
@@ -143,10 +153,7 @@ async function planAt(
   lines: LineMemo = new LineMemo(),
   shared?: HarbourAllowance
 ): Promise<Planned> {
-  const d = haversine(input.from, input.to);
-  const window = Math.ceil(
-    Math.max(opts.minWindow, ((opts.windowFactor * d) / input.speed) * 1000)
-  );
+  const window = windowOf(opts, input);
   const rule: PassRule = {
     accept: input.accept ?? [],
     probability: input.probability ?? api.defaults().probability,
@@ -240,6 +247,46 @@ async function proved(
 }
 
 /**
+ * `reply`, what the plan `p` came to, with its lowest-risk route looked at closer (`closer.ts`)
+ * where it answers with that route: the last step, on the work the others left. What it finds is
+ * proved too, and takes the route's place only when it is offered, within the request's risk
+ * budget. An optional pass (`oracle/replies.ts`): it refuses nothing.
+ */
+async function lastLook(
+  api: PlanningApiV1,
+  input: PlanInput,
+  signal: AbortSignal,
+  p: Planned,
+  reply: Reply
+): Promise<Reply> {
+  const { found, params, rule, opts } = p;
+  const body = reply.body as { check?: unknown; gate?: object; work: number };
+  // Answered with another route, or none: the legs are not `p`'s.
+  const own = body.check === (p.reply.body as { check?: unknown }).check;
+  if (!found || !params || !fallen(found.parts) || !own) {
+    return reply;
+  }
+  // Each leg at the water the boat meets on it, leaving at the departure, as the search asked.
+  const { from, to, departure, speed } = input;
+  const reach = (windowOf(opts, input) / 1000) * speed;
+  const timing = { from, to, departure, latest: departure, speed, reach, slack: opts.timingSlack };
+  const timed = timedApi(api, timing, p.met, p.met && [p.met]);
+  const st = { api: timed, params, signal, opts, rule, fallback: true };
+  const looked = await lookedCloser(st, { ...found, work: body.work }, input.xteLimit);
+  if (!("parts" in looked)) {
+    return reply;
+  }
+  const holds: Holds = fallen(looked.parts) ? "now" : "trip";
+  const base = { ...p.base, timing: { ...(p.base as { timing: object }).timing, holds } };
+  const closer = await proved(api, input, signal, { base, rule, found: looked, opts });
+  if (closer.status !== 200) {
+    return withWork(reply, looked.work);
+  }
+  const gate = passesAsPlanned(closer) ? leavingAtOnce(departure) : body.gate;
+  return { status: 200, body: { ...(closer.body as object), ...(body.gate && { gate }) } };
+}
+
+/**
  * The plan of `input`. Once `signal` is aborted, whatever it came to, a route, a provider's
  * answer to an aborted session or an error thrown included, it answers stopped with the abort's
  * reason (`stoppedReply`, decided 2026-12-08): a plan `stop()` ends never returns a route.
@@ -328,13 +375,17 @@ async function planOf(
     return first.reply;
   }
   if (latest === undefined || !mayWait(input) || passesAsPlanned(first.reply)) {
-    return input.shorter === true ? withShorter(api, input, signal, first, lines) : first.reply;
+    const reply =
+      input.shorter === true ? await withShorter(api, input, signal, first, lines) : first.reply;
+    return lastLook(api, input, signal, first, reply);
   }
   const planner: Planner = {
     planAt: (a, i, s, n, o, reuse) => planAt(a, i, s, n, o, reuse, lines, harbour),
     proved
   };
-  return gated(api, { ...input, latestDeparture: latest }, signal, now, opts, first, planner);
+  const waiting = { ...input, latestDeparture: latest };
+  const reply = await gated(api, waiting, signal, now, opts, first, planner);
+  return lastLook(api, input, signal, first, reply);
 }
 
 /**
@@ -361,12 +412,13 @@ async function alternatives(
   let work = 0;
   for (const [name, riskWeight] of weights) {
     const p = await planAt(api, { ...input, riskWeight }, signal, now, opts, [], lines);
-    work += p.work;
     if (isFailure(p.reply)) {
       return p.reply;
     }
-    tried.push({ name, reply: p.reply });
-    listed.push(listing(name, riskWeight, p.reply, tried));
+    const reply = await lastLook(api, input, signal, p, p.reply);
+    work += (reply.body as { work: number }).work;
+    tried.push({ name, reply });
+    listed.push(listing(name, riskWeight, reply, tried));
   }
   const chosen = tried.find((t) => t.reply.status === 200) ?? (tried[0] as (typeof tried)[0]);
   const body = chosen.reply.body as object;

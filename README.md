@@ -280,8 +280,7 @@ With `latestDeparture` (ISO 8601, at most 24 h after the departure), a route tha
 some states of the tide is offered leaving at the earliest departure up to then at which the route
 check passes every leg as the boat reaches it (`departure`, `gate`). The panel offers it as "wait
 for the tide, at most". When the gate finds no departure for its route, the plan leaving now is
-offered with `gate.waitMinutes: 0` if it passes, and its lowest-risk route, where `fallback` asks for
-one, with the reason in `gate.reason`. Timing cut short by the work limit is refused (422)
+offered with `gate.waitMinutes: 0` if it passes. Timing cut short by the work limit is refused (422)
 and names the limit in `gate.reason`; timing cut short by a planning API error answers as any plan
 signalk-underkeel fails does (above). Neither gives a route. With `waitEnRoute` as well, when no
 single departure passes, the boat may wait on the way, in water with room to swing at anchor, as

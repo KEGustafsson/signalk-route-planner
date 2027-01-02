@@ -280,10 +280,11 @@ stops at its own boundary (§4.3), so a plan aborted there plans nothing further
    the way with the lower price of length and risk stands (`verdictWeight`, the request's risk cost
    in it); a route whose every stretch then passes is a fallback's no more. Only what is blocked is
    looked at: a route that passes costs nothing more, and a trip already on the finest squares is
-   not looked at again. It comes last, when the searches at the boat's own timing (§4.3, R3d) found
-   no route either, each stretch on half the work still left: taken before them, the looks at ten
-   bars across a trip used up the work, and a route offered without them was refused (CodeRabbit on
-   PR #66). Four lowest-risk routes of 90 to 99 km through the Detroit River take 18.3 to 21.0 M
+   not looked at again. It is the last step of a plan (`lastLook` in `src/plan/plan.ts`), after the
+   searches at the boat's own timing and the tide gate (§4.3), each stretch on half the work still
+   left: taken before them, the looks at ten bars across a trip used up the work, and a route offered
+   without them was refused. And the route it was made from stands unless the new one is offered
+   too, within the request's risk budget (CodeRabbit on PR #66). Four lowest-risk routes of 90 to 99 km through the Detroit River take 18.3 to 21.0 M
    work, from 17.3 to 19.8 M. Finer squares for the whole trip instead (`maxSideUnits` 8192) took
    25.3 and 41.9 M on two of them.
 9. **Diagonal channels.** Squares that meet only at a corner are joined through that corner: a
@@ -853,9 +854,9 @@ windows, at the lowest water in each.
    leaving now cut short by the work limit, or left unrun for want of work, answers the work
    limit, and one the planning API fails its error, never the first plan's route (invariant 5;
    CodeRabbit on PR #48: a fallback route was offered in its place). When it does not pass either, a
-   request with `fallback` gets its lowest-risk route, with `gate.reason` (2027-01-02): that one is
-   looked at closer (§4.1 step 8), and the candidate is timed as it was found. So the reason counts
-   the legs of the route timed and does not number them.
+   request with `fallback` is offered the first plan's route, with `gate.reason`; that one is looked
+   at closer then (§4.1 step 8), so the reason counts the legs of the route timed and does not
+   number them (2027-01-02).
 7. Decided (2026-12-07): a search for the fallback's candidate that reaches its work limit
    answers with that limit in `gate.reason` (alone, never a route, when the plan had one over what
    the chart does not state), and one the planning API fails answers with its error; timing that does not finish answers with its reason alone, never a route, as waiting
@@ -1010,8 +1011,8 @@ window (`src/plan/timing.ts`, `src/plan/now.ts`).
   stored routes and trials plan as before: their water level is constant, or their first
   search passes.
 - A fallback route is the last resort: when the first search can only fall back, the searches at
-  the boat's own timing run first, strictly, and a fallback route offered after them, looked at
-  closer then (§4.1 step 8), holds only at the departure (`timing.holds: "now"`).
+  the boat's own timing run first, strictly, and a fallback route offered after them holds
+  only at the departure (`timing.holds: "now"`).
 - The later searches ask again only about water: a verdict no water level changes (passing water,
   land, no chart, a closed area) is the first search's, since water that passes over a window
   passes over any part of it.

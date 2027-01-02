@@ -35,8 +35,9 @@ All notable changes to signalk-route-planner are documented here.
     fails, where 8 did.
   - A stretch no leg passes is planned again as a short trip of its own, on finer squares. On long
     trips the route could cross what lies beside a channel narrower than the squares.
-  - When no departure up to the latest passes, the lowest-risk route offered is the one leaving now,
-    and `gate.reason` counts the legs no tide opens, where it numbered them.
+  - That is the last step of a plan, and the route found before it stands unless the new one is
+    offered too. So `gate.reason` counts the legs no tide opens, where it numbered them: the route
+    shown may be another than the one timed.
   - The lowest-risk routes of 90 to 99 km tried take about 6 % more work. A route that passes takes
     no more.
 - **Legs to check** also lists the legs that fit only at the boat's own width, with what lies beside

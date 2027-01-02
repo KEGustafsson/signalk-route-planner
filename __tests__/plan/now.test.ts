@@ -2,7 +2,6 @@ import type { Staged } from "../../src/plan/stages";
 import { stages } from "../../src/plan/stages";
 import { WORK_LIMIT } from "../../src/plan/search";
 import { DEFAULT_PLAN } from "../../src/plan/options";
-import { lookedCloser } from "../../src/plan/closer";
 import { nowStages } from "../../src/plan/now";
 
 /**
@@ -11,10 +10,6 @@ import { nowStages } from "../../src/plan/now";
  */
 
 jest.mock("../../src/plan/stages", () => ({ stages: jest.fn() }));
-// The fallback's route looked at closer: as it was found, unless a test says otherwise.
-jest.mock("../../src/plan/closer", () => ({
-  lookedCloser: jest.fn((_st: unknown, found: unknown) => Promise.resolve(found))
-}));
 // The check of a route at its own timing, as each test answers it.
 const mockOwn = jest.fn();
 // Some water the first search met could pass at another time.
@@ -29,7 +24,6 @@ jest.mock("../../src/plan/timing", () => {
 });
 
 const staged = stages as jest.MockedFunction<typeof stages>;
-const looked = lookedCloser as jest.MockedFunction<typeof lookedCloser>;
 const direct = { status: "fail", flags: [] } as unknown as Extract<Staged, { ok: true }>["direct"];
 const fallbackRoute: Staged = {
   ok: true,
@@ -83,10 +77,7 @@ const trip = {
 const HOUR = 3_600_000;
 
 describe("after a fallback route, the searches at the boat's timing", () => {
-  beforeEach(() => {
-    staged.mockReset();
-    looked.mockClear();
-  });
+  beforeEach(() => staged.mockReset());
 
   test("offer the route that passes at the boat's timing, holding then", async () => {
     staged.mockResolvedValueOnce(fallbackRoute).mockResolvedValueOnce(strictRoute);
@@ -101,7 +92,6 @@ describe("after a fallback route, the searches at the boat's timing", () => {
     staged.mockResolvedValueOnce(fallbackRoute).mockResolvedValueOnce(refused(WORK_LIMIT));
     const r = await nowStages(st, trip, HOUR);
     expect("refusal" in r.found && r.found.refusal.reason).toBe(WORK_LIMIT);
-    expect(looked).not.toHaveBeenCalled();
   });
 
   test("failing with an error, answer with the error", async () => {
@@ -118,25 +108,6 @@ describe("after a fallback route, the searches at the boat's timing", () => {
     const r = await nowStages(st, trip, HOUR);
     expect(r.holds).toBe("now");
     expect("parts" in r.found && r.found.parts[0]?.fallback).toBeDefined();
-  });
-
-  test("finding none, leave the closer look at the fallback's route what work is left", async () => {
-    staged.mockResolvedValue(refused("no route passes the check"));
-    staged.mockResolvedValueOnce(fallbackRoute);
-    looked.mockResolvedValueOnce(strictRoute);
-    const r = await nowStages(st, trip, HOUR);
-    // After every other search, the strict one's work counted.
-    expect(looked.mock.calls.map(([, found]) => found.work)).toEqual([1400]);
-    // The way it finds passes at any time of the trip.
-    expect(r).toMatchObject({ found: strictRoute, holds: "trip" });
-  });
-
-  test("do not run for a trip that may wait: its route is the gate's to time, as found", async () => {
-    staged.mockResolvedValueOnce(fallbackRoute);
-    const r = await nowStages(st, { ...trip, latestDeparture: HOUR }, HOUR);
-    expect(r).toMatchObject({ found: fallbackRoute, holds: "now" });
-    expect(staged).toHaveBeenCalledTimes(1);
-    expect(looked).not.toHaveBeenCalled();
   });
 });
 

@@ -210,7 +210,7 @@ export async function timeDeparture(
 /**
  * Why no departure qualified: the gated legs no window of the horizon opens, if any; else the
  * gated legs, each passable in some window, that no single departure reaches in their windows.
- * They are counted, not numbered: the reply may show another route than the one timed (`gated.ts`).
+ * They are counted, not numbered: the route shown may be another than the one timed (`lastLook`).
  */
 function noDeparture(latest: number, gated: number[], open: Map<number, boolean[]>): string {
   const closed = gated.filter((i) => !(open.get(i) as boolean[]).includes(true)).length;

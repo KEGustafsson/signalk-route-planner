@@ -120,9 +120,12 @@ export async function gated(
   // Held over the whole verdict window only when the strict search found it all.
   const sure = first.found?.parts.every((p) => p.fallback === undefined) === true;
   // A cut's end reason goes with the gate's work limit, for `plan` to state (`stated` in plan.ts).
-  const note = (reason: string, total: number, endReason?: unknown, r = first.reply): Reply =>
+  const note = (reason: string, total: number, endReason?: unknown): Reply =>
     withWork(
-      { ...r, body: { ...(r.body as object), gate: { reason, ...cutOf(reason, endReason) } } },
+      {
+        ...first.reply,
+        body: { ...(first.reply.body as object), gate: { reason, ...cutOf(reason, endReason) } }
+      },
       total
     );
   const t = await toTime(c, note);
@@ -136,7 +139,7 @@ export async function gated(
   const timed = await timeDeparture(api, g, candidate.parts, { rule: first.rule, signal, budget });
   const used = t.used + timed.work;
   const leaveNow = (reason: string, total: number): Promise<Reply> =>
-    leavingNow(c, { used: total, note: (why, r) => note(why, total, undefined, r) }, reason);
+    leavingNow(c, { used: total, note: (r) => note(r, total) }, reason);
   if (!timed.ok) {
     if (timed.stopped === true) {
       return unfinished(first, timed.reason, used, timed.status);
@@ -208,7 +211,7 @@ const cutOf = (reason: string, endReason: unknown): { endReason?: string } =>
  */
 async function leavingNow(
   c: Gate,
-  w: { used: number; note: (reason: string, r?: Reply) => Reply },
+  w: { used: number; note: (reason: string) => Reply },
   reason: string
 ): Promise<Reply> {
   const left = c.opts.maxWork - w.used;
@@ -237,18 +240,18 @@ async function leavingNow(
     return unfinished(c.first, WORK_LIMIT, work, undefined, end);
   }
   if (!passesAsPlanned(p.reply)) {
-    // A fallback's route leaving now is looked at closer (`closer.ts`), the first plan's is not.
-    return withWork(w.note(reason, p.reply.status === 200 ? p.reply : undefined), work);
+    return withWork(w.note(reason), work);
   }
-  const at = new Date(c.input.departure).toISOString();
   return {
     status: 200,
-    body: {
-      ...(p.reply.body as object),
-      work,
-      gate: { requested: at, departure: at, waitMinutes: 0, legs: [] }
-    }
+    body: { ...(p.reply.body as object), work, gate: leavingAtOnce(c.input.departure) }
   };
+}
+
+/** The gate of a plan that waits for nothing. */
+export function leavingAtOnce(departure: number): object {
+  const at = new Date(departure).toISOString();
+  return { requested: at, departure: at, waitMinutes: 0, legs: [] };
 }
 
 /** When no single departure passes: the plan that waits for the water on the way, if any. */

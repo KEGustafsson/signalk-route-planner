@@ -1,7 +1,5 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
-import { fallen } from "./choice";
-import { lookedCloser } from "./closer";
 import type { Staged } from "./stages";
 import { stages } from "./stages";
 import { WORK_LIMIT } from "./search";
@@ -110,24 +108,20 @@ export async function nowStages(
   if ("error" in first) {
     return { found: first, holds: "trip", met };
   }
-  const fell = first.ok && fallen(first.parts);
-  if (first.ok && !fell) {
+  // A fallback route holds nowhere in the window for certain: the last resort, after the
+  // searches at the boat's own timing.
+  const fallen = first.ok && first.parts.some((p) => p.fallback !== undefined);
+  if (first.ok && !fallen) {
     return { found: first, holds: "trip", met };
   }
-  // A request that may wait for the tide has the gate time it (plan §4.3, R3a).
-  if ((!first.ok && first.refusal.reason === WORK_LIMIT) || mayWait(input)) {
-    return { found: first, holds: fell ? "now" : "trip", met };
-  }
-  // A fallback route holds nowhere in the window for certain: the last resort, after the
-  // searches at the boat's own timing. It is asked about as the first search asked.
-  const resort: Resort = async (route) => {
-    const api = timedApi(st.api, { ...timing, reach: tripReach }, met, known);
-    const found = await lookedCloser({ ...st, api }, route, input.xteLimit);
-    return { found, holds: found.ok && !fallen(found.parts) ? "trip" : "now" };
-  };
-  // Asked again only when some water it met could pass at another time: land stays land.
-  if (met.waterBound === 0) {
-    return first.ok ? ladder(resort(first)) : { found: first, holds: "trip", met };
+  // Asked again only when some water it met could pass at another time: land stays land. A
+  // request that may wait for the tide has the gate time it instead (plan §4.3, R3a).
+  if (
+    (!first.ok && first.refusal.reason === WORK_LIMIT) ||
+    met.waterBound === 0 ||
+    mayWait(input)
+  ) {
+    return { found: first, holds: fallen ? "now" : "trip", met };
   }
   const d = haversine(input.from, input.to);
   const reach = Math.max(st.opts.nowReach * d, d + 2 * st.opts.accessMetres);
@@ -135,26 +129,22 @@ export async function nowStages(
   if (!first.ok) {
     return ladder(tighter(strictRun, first, r));
   }
-  return ladder(afterFallback(strictRun, first, r, resort));
+  return ladder(afterFallback(strictRun, first, r));
 }
 
 /** Whether the trip may wait for the tide: a latest departure after its departure. */
 export const mayWait = (t: { departure: number; latestDeparture?: number }): boolean =>
   t.latestDeparture !== undefined && t.latestDeparture > t.departure;
 
-/** A fallback's route as it is offered, holding only at its departure while it is one. */
-type Resort = (route: Found) => Promise<{ found: Staged; holds: Holds }>;
-
 /**
  * After a fallback route, the strict searches at the boat's own timing: their route if they find
- * one, else the fallback (`resort`). A strict search cut short says why, never offers the
- * fallback in its place: a route at the boat's timing may have been past its work.
+ * one, else the fallback, holding only at its departure. A strict search cut short says why,
+ * never offers the fallback in its place: a route at the boat's timing may have been past its work.
  */
 async function afterFallback(
   run: Run,
-  first: Found,
-  r: Ladder,
-  resort: Resort
+  first: Extract<Staged, { ok: true }>,
+  r: Ladder
 ): Promise<{ found: Staged; holds: Holds }> {
   const strict = await tighter(run, asRefused(first), r);
   const unfinished =
@@ -164,7 +154,7 @@ async function afterFallback(
     return strict;
   }
   const work = "work" in strict.found ? strict.found.work : first.work;
-  return resort({ ...first, work });
+  return { found: { ...first, work }, holds: "now" };
 }
 
 /** A fallback route as the refusal the strict searches start from: its work and squares. */

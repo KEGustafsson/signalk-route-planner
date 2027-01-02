@@ -20,7 +20,7 @@ import { mainParts } from "./stages";
  * lies beside. So each stretch of a fallback route that does not pass is taken as a trip of its
  * own. Where that one's squares are finer it is planned again, and the cheaper of the two ways
  * stands; the legs to and from it end there, so that what blocks it marks no more of the route.
- * It comes last, when no search found a route that passes, on the work they left (`now.ts`).
+ * It is the last step of a plan, on the work the others left (`plan.ts` `lastLook`).
  */
 
 /** How much of the passing route each side of a blocked stretch belongs to it, metres. */

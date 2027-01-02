@@ -52,17 +52,20 @@ interface Body {
   fallback?: string;
   work: number;
   route: { coordinates: LonLat[] };
-  check: { legs: { status: string; part: string; length: number }[] };
+  check: { legs: { status: string; part: string; length: number; risk: number }[] };
   gate?: { reason?: string; waitMinutes?: number };
+  alternatives?: { status: string }[];
 }
 
-/** A trip over `chart`, 5 km unless `input` says otherwise, on squares of 40 m unless `limits` do. */
+/** A trip of 5 km, on squares of 40 m. */
+const TRIP = { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3, xteLimit: 30 };
+const LIMITS = { ...DEFAULT_PLAN, maxSideUnits: 256, maxWork: 20_000_000 };
+
+/** TRIP over `chart` with a fallback, or as `input` and `limits` say otherwise. */
 async function planned(chart: Chart, limits: Partial<PlanOptions> = {}, input: object = {}) {
-  const trip = { from: at(0, 0), to: at(5000, 0), departure: NOW, speed: 3, xteLimit: 30 };
-  const opts = { ...DEFAULT_PLAN, maxSideUnits: 256, maxWork: 20_000_000, ...limits };
-  const asked = { ...trip, fallback: true, ...input };
   const features = chart.bridges && { features: ["objects"] };
-  const r = await plan(syntheticApi(chart, features), asked, NEVER, NOW, opts);
+  const asked = { ...TRIP, fallback: true, ...input };
+  const r = await plan(syntheticApi(chart, features), asked, NEVER, NOW, { ...LIMITS, ...limits });
   return { r, body: r.body as Body };
 }
 
@@ -165,6 +168,72 @@ describe("looking closer where the way is blocked", () => {
     expect(r.status).toBe(200);
     expect(body.fallback).toBeDefined();
     expect(looks()).toBe(1);
+  });
+
+  describe("what it finds takes the route's place only when it is offered too", () => {
+    test("one within the risk budget stands where its way found closer is past it", async () => {
+      // Each leg counts on its own in a route's risk, 0.005 at least here: the 250 m to each side
+      // of a bar are two more of them.
+      const chart: Chart = {
+        obstacles: [],
+        shallows: row([1000, -7000], [1000, 7000], 40),
+        risky: [{ x: 1000, y: 0, r: 50_000, risk: 0.005 }]
+      };
+      const trip = { to: at(2000, 0), narrows: false };
+      const risks = async (riskBudget?: number) => {
+        const { r, body } = await planned(chart, {}, { ...trip, riskBudget });
+        expect(r.status).toBe(200);
+        return body.check.legs.map((l) => l.risk);
+      };
+      expect(await risks()).toEqual([0.005, 0.005, 0.9, 0.005, 0.005]);
+      expect(await risks(0.9015)).toEqual([0.005, 0.9, 0.005]);
+    });
+
+    test("one past the risk budget gives way to a way found closer within it", async () => {
+      const { r, body } = await planned(bar(true), {}, { riskBudget: 0.1 });
+      expect(r.status).toBe(200);
+      expect(body.fallback).toBeUndefined();
+    });
+
+    test("the answer stands, as proved, when the provider fails then", async () => {
+      const api = syntheticApi(bar(true));
+      const { session, routeCheck } = api;
+      let proved = false;
+      const failing: PlanningApiV1 = {
+        ...api,
+        routeCheck: (...a) => {
+          proved = true;
+          return routeCheck(...a);
+        },
+        session: (...a) =>
+          proved
+            ? Promise.resolve({ ok: false, status: 503, error: "underkeel went away" })
+            : session(...a)
+      };
+      const r = await plan(failing, { ...TRIP, fallback: true }, NEVER, NOW, LIMITS);
+      expect(r.status).toBe(200);
+      expect((r.body as Body).fallback).toBeDefined();
+    });
+  });
+
+  test("each of the alternatives is looked at closer: the shortest finds the channel", async () => {
+    const { r, body } = await planned(bar(true), {}, { alternatives: true });
+    expect(r.status).toBe(200);
+    expect(looks()).toBeGreaterThan(1);
+    // With a risk weight a route keeps the request's corridor, which the channel has no room for.
+    expect(body.alternatives?.map((a) => a.status)).toEqual(["ok", "fail", "fail"]);
+    expect(body.fallback).toBeUndefined();
+  });
+
+  test("a trip that may wait is offered it with no route to time: no tide opens the bridge", async () => {
+    // A bridge of unknown clearance right across, then the bar with its channel.
+    const chart = { ...bar(true), bridges: row([1000, -7000], [1000, 7000], 60) };
+    const wait = { airHeight: 17, latestDeparture: NOW + 2 * 3_600_000 };
+    const { r, body } = await planned(chart, {}, wait);
+    expect(r.status).toBe(200);
+    expect(body.gate?.reason).toMatch(/no route to time/);
+    expect(body.fallback).toBeDefined();
+    expect(failing(body)).toEqual([]);
   });
 
   test("a trip that may wait gets it leaving now, when no departure passes", async () => {
