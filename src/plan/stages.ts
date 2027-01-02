@@ -34,7 +34,7 @@ export interface Part {
   coordinates: LonLat[];
   /** The cross-track limit the part was searched at and is proved at; absent: the default. */
   xteLimit?: number;
-  /** Set when no route passed and this part is the lowest risk-weighted route: why none passed. */
+  /** Set when no route passed and the lowest risk-weighted one alone takes this part: why none did. */
   fallback?: string;
   /** The inner point of the part's berth leg, from or to the end point. */
   berth?: LonLat;
@@ -109,7 +109,8 @@ const linesOf = (o: Refusal): MainFound | undefined => {
 type Refusal = Extract<Main, { ok: false }>;
 
 /** The parts of a main search's route: its narrows and the rest, or one route part. */
-const mainParts = (o: MainFound, xteLimit?: number): Part[] => o.parts ?? [routePart(o, xteLimit)];
+export const mainParts = (o: MainFound, xteLimit?: number): Part[] =>
+  o.parts ?? [routePart(o, xteLimit)];
 
 const routePart = (o: Extract<SearchOutcome, { ok: true }>, xteLimit?: number): Part => ({
   kind: "route",

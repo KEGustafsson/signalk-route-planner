@@ -242,15 +242,16 @@ async function leavingNow(
   if (!passesAsPlanned(p.reply)) {
     return withWork(w.note(reason), work);
   }
-  const at = new Date(c.input.departure).toISOString();
   return {
     status: 200,
-    body: {
-      ...(p.reply.body as object),
-      work,
-      gate: { requested: at, departure: at, waitMinutes: 0, legs: [] }
-    }
+    body: { ...(p.reply.body as object), work, gate: leavingAtOnce(c.input.departure) }
   };
+}
+
+/** The gate of a plan that waits for nothing. */
+export function leavingAtOnce(departure: number): object {
+  const at = new Date(departure).toISOString();
+  return { requested: at, departure: at, waitMinutes: 0, legs: [] };
 }
 
 /** When no single departure passes: the plan that waits for the water on the way, if any. */

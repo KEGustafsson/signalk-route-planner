@@ -37,6 +37,12 @@ import { shapeFor } from "./region";
  * returns is a suggestion for the proof step; the route check decides.
  */
 
+/**
+ * A leg of a fallback route, at the corridor it was searched at: it passes, as in any other
+ * route; it passes, on the way up to or from what does not; or it does not.
+ */
+export type LegState = "free" | "beside" | "blocked";
+
 export type SearchOutcome =
   | {
       ok: true;
@@ -46,6 +52,8 @@ export type SearchOutcome =
       work: number;
       /** Set when no route passed and this is the lowest risk-weighted route: why none passed. */
       fallback?: string;
+      /** Of a fallback route, each leg's state (`closer.ts`). */
+      states?: LegState[];
       /** Where a berth leg (`berthMetres`) leaves the start or reaches the destination. */
       berths?: Berths;
     }

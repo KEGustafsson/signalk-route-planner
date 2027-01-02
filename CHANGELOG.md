@@ -25,6 +25,26 @@ All notable changes to signalk-route-planner are documented here.
   passes, a berth leg, the shorter route and the wait for the tide are as before (idea and bridge
   tests by jrehm, #62).
 
+### Fixed
+
+- The lowest-risk route is checked as any other route wherever it passes, and looked at closer
+  where it is blocked (found and tested by jrehm, #62):
+  - A leg that passes only at the harbour corridor is a narrow passage, checked there. It was held
+    to the request's corridor and reported as `fail`, so that accepting more risk could give a
+    failing leg. From Lake St. Clair to western Lake Erie at a cross-track limit of 30 m, 1 leg
+    fails, where 8 did.
+  - A stretch no leg passes is planned again as a short trip of its own, on finer squares. On long
+    trips the route could cross what lies beside a channel narrower than the squares.
+  - That is the last step of a plan, and the route found before it stands unless the new one is
+    offered too. So `gate.reason` counts the legs no tide opens, where it numbered them: the route
+    shown may be another than the one timed.
+  - The lowest-risk routes of 90 to 99 km tried take about 6 % more work. A route that passes takes
+    no more.
+- **Legs to check** also lists the legs that fit only at the boat's own width, with what lies beside
+  them (asked for by jrehm, #62).
+- A leg's reason says "depth not charted" where signalk-underkeel gives a hazard no depth, and names
+  a sounding as one.
+
 ## [0.9.0] - 2026-12-20
 
 ### Compatibility

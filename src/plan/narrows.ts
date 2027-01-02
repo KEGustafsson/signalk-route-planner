@@ -3,7 +3,7 @@ import type { SessionResult, Verdict } from "../oracle/contract";
 import { reviewable } from "../search/fallback";
 import { strictMode } from "./modes";
 import type { PlanOptions } from "./options";
-import type { SearchOutcome } from "./search";
+import type { LegState, SearchOutcome } from "./search";
 import type { Session } from "../oracle/contract";
 import { pull } from "../search/pull";
 import type { PassRule } from "../search/passes";
@@ -50,64 +50,87 @@ export function narrowsOn(st: Stage, xteLimit: number | undefined): boolean {
   return st.opts.narrows && st.opts.riskWeight === 0 && wideMargin(st, xteLimit) > 0;
 }
 
-/** Consecutive legs grouped by whether the request's corridor passes them, as parts. */
+/** How a leg is taken. */
+interface Taken {
+  /** At the request's corridor; else at the harbour corridor. */
+  wide: boolean;
+  /** By the fallback alone: an ordinary route would not take it. */
+  crossing?: boolean;
+}
+
+/** Consecutive legs taken alike as parts, those a fallback alone takes marked with its reason. */
 export function narrowParts(
   route: readonly LonLat[],
-  wide: readonly boolean[],
+  legs: readonly Taken[],
   xteLimit: number | undefined,
   harbourXte: number,
   fallback?: string
 ): Part[] {
   const parts: Part[] = [];
   let k = 0;
-  while (k < wide.length) {
+  while (k < legs.length) {
+    const { wide, crossing } = legs[k] as Taken;
     let j = k;
-    while (j + 1 < wide.length && wide[j + 1] === wide[k]) {
+    while (legs[j + 1]?.wide === wide && legs[j + 1]?.crossing === crossing) {
       j++;
     }
     const coordinates = route.slice(k, j + 2);
-    const part: Part = wide[k]
+    const part: Part = wide
       ? { kind: "route", coordinates, ...(xteLimit !== undefined && { xteLimit }) }
       : { kind: "narrows", coordinates, xteLimit: harbourXte };
-    parts.push(fallback === undefined ? part : { ...part, fallback });
+    parts.push(crossing ? { ...part, fallback } : part);
     k = j + 1;
   }
   return parts;
 }
 
-/** Each leg's check at the request's corridor (`wide`), and the direct line's there. */
+/**
+ * How the leg with verdict `v` at the request's corridor is taken: there where it passes, else at
+ * the harbour corridor, a narrow passage. One of a fallback route (`state`) is such a passage too
+ * where it is free at the harbour corridor and fails at the request's. Any other is the fallback's
+ * alone: at the request's corridor where the fallback may cross it there, so that what the check
+ * cannot verify beside it is named, else at the harbour's, as the way up to a block is.
+ */
+function taken(v: Verdict, rule: PassRule, state?: LegState): Taken {
+  const passes = strictMode(rule).joins(v);
+  if (passes || state === undefined) {
+    return { wide: passes };
+  }
+  const wide = reviewable(v, rule) && (state === "blocked" || v.status !== "fail");
+  return { wide, ...((wide || state !== "free") && { crossing: true }) };
+}
+
+/** How each leg of a route is taken, and the direct line's check at the request's corridor. */
 interface AtRequest {
-  wide: boolean[];
+  legs: Taken[];
   direct: Verdict;
 }
 
 /**
- * Each leg of `route` checked at the request's corridor, and the direct line there. A leg of a
- * fallback route that crosses water the fallback may cross holds there too: only what closes it
- * (land, no chart, a hard rule) keeps it to the harbour corridor. With a `cap`, no check starts
- * once the session's work reaches it, and the checks cut short are none (`checked` absent): the
- * work they did is still `work`.
+ * Each leg of `route` checked at the request's corridor (`taken`), and the direct line there. The
+ * legs of a fallback's route (`fell`) have their states, all blocked until it is looked at closer.
+ * With a `cap`, no check starts once the session's work reaches it, and the checks cut short are
+ * none (`checked` absent): the work they did is still `work`.
  */
 function atRequestCorridor(
   st: Stage,
   route: readonly LonLat[],
   ends: [LonLat, LonLat],
-  fallback: boolean,
+  fell?: Pick<Found, "states">,
   cap = Infinity
 ): Promise<SessionResult<{ checked?: AtRequest; work: number }>> {
-  const joins = strictMode(st.rule).joins;
-  const holds = (v: Verdict): boolean => joins(v) || (fallback && reviewable(v, st.rule));
   return st.api.session(st.params, st.signal, (s) => {
     const spent = (): boolean => s.work() >= cap;
-    const wide: boolean[] = [];
+    const legs: Taken[] = [];
     for (let i = 1; i < route.length && !spent(); i++) {
-      wide.push(holds(checkLeg(s, route[i - 1] as LonLat, route[i] as LonLat)));
+      const v = checkLeg(s, route[i - 1] as LonLat, route[i] as LonLat);
+      legs.push(taken(v, st.rule, fell && (fell.states?.[i - 1] ?? "blocked")));
     }
-    if (wide.length < route.length - 1 || spent()) {
+    if (legs.length < route.length - 1 || spent()) {
       return Promise.resolve({ work: s.work() });
     }
     const direct = checkLeg(s, ends[0], ends[1]);
-    return Promise.resolve({ checked: { wide, direct }, work: s.work() });
+    return Promise.resolve({ checked: { legs, direct }, work: s.work() });
   });
 }
 
@@ -321,7 +344,7 @@ export async function finishedRival(
   if (left <= 0) {
     return { ok: true, value: first };
   }
-  const split = await atRequestCorridor(st, rival.coordinates, c.ends, false, left);
+  const split = await atRequestCorridor(st, rival.coordinates, c.ends, undefined, left);
   if (!split.ok) {
     return split;
   }
@@ -333,7 +356,7 @@ export async function finishedRival(
   const other = await withParts(
     st,
     { ...rival, direct: at.direct, work },
-    at.wide,
+    at.legs,
     c.xteLimit,
     c.budget
   );
@@ -350,7 +373,7 @@ export async function finishedRival(
  * The search's outcome at the request's corridor: a route split into its parts there
  * (`withParts`), a refusal with the request corridor's direct line.
  */
-async function finished(
+export async function finished(
   st: Stage,
   n: SearchOutcome,
   ends: [LonLat, LonLat],
@@ -358,17 +381,18 @@ async function finished(
   budget: number
 ): Promise<SessionResult<Main>> {
   const route = n.ok ? n.coordinates : ends;
-  const split = await atRequestCorridor(st, route, ends, n.ok && n.fallback !== undefined);
+  const fell = n.ok && n.fallback !== undefined ? n : undefined;
+  const split = await atRequestCorridor(st, route, ends, fell);
   if (!split.ok) {
     return split;
   }
   // Uncapped, every check is made.
-  const { wide, direct } = split.value.checked as AtRequest;
+  const { legs, direct } = split.value.checked as AtRequest;
   const work = n.work + split.value.work;
   if (!n.ok) {
     return { ok: true, value: { ...n, direct, work } };
   }
-  return withParts(st, { ...n, direct, work }, wide, xteLimit, budget);
+  return withParts(st, { ...n, direct, work }, legs, xteLimit, budget);
 }
 
 /**
@@ -379,11 +403,11 @@ async function finished(
 async function withParts(
   st: Stage,
   n: Found,
-  wide: boolean[],
+  legs: readonly Taken[],
   xteLimit: number | undefined,
   budget: number
 ): Promise<SessionResult<Main>> {
-  const parts = narrowParts(n.coordinates, wide, xteLimit, st.opts.harbourXte, n.fallback);
+  const parts = narrowParts(n.coordinates, legs, xteLimit, st.opts.harbourXte, n.fallback);
   let final = parts;
   let work = n.work;
   // Drawing never takes the work kept for the optional passes after the route (`Budget`).

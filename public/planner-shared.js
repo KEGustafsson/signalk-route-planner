@@ -339,7 +339,12 @@
   }
 
   /** Chart object classes a leg's worst point may name. */
-  const HAZARD_NAMES = { OBSTRN: "obstruction", WRECKS: "wreck", UWTROC: "rock" };
+  const HAZARD_NAMES = {
+    OBSTRN: "obstruction",
+    WRECKS: "wreck",
+    UWTROC: "rock",
+    SOUNDG: "sounding"
+  };
 
   /**
    * What the route check scored at a leg's worst point: the hazard or the charted depth there,
@@ -357,18 +362,24 @@
     };
     let what = beside ? "land" : "";
     if (h) {
-      // The route check gives 0 both for a charted 0 m and for a depth the chart leaves out.
-      const depth = h.valsou > 0 ? metres(h.valsou) : "depth 0 m or not charted";
-      what = (HAZARD_NAMES[h.class] || h.class) + ", " + depth;
+      // signalk-underkeel 0.18.0 and earlier give 0 where the chart states no depth, too.
+      const zero = h.valsou === null ? "depth not charted" : "depth 0 m or not charted";
+      what = (HAZARD_NAMES[h.class] || h.class) + ", " + (h.valsou > 0 ? metres(h.valsou) : zero);
     } else if (Number.isFinite(e.charted)) {
       what = "charted depth " + metres(e.charted);
     }
     return beside ? what + ", " + beside.distance + " m outside the corridor" : what;
   }
 
-  /** Whether a leg's worst depth decides its status: an unverified leg's flags do, not its depth. */
+  /** Whether a leg fits only at the boat's own width, for what lies beside it. */
+  function narrow(leg) {
+    return leg.part === "narrows" && leg.status !== "fail";
+  }
+
+  /** Whether a leg's worst depth says why: it decides the status, or lies beside a narrow leg. */
   function shallow(leg) {
-    return leg.status === "fail" || leg.status === "marginal";
+    const beside = Boolean(leg.explanation && leg.explanation.chartPosition);
+    return leg.status === "fail" || leg.status === "marginal" || (narrow(leg) && beside);
   }
 
   /** Why a leg has its status, for the leg table: what fails it or leaves it marginal, its flags. */
@@ -388,28 +399,38 @@
     "AREA_TO_BE_AVOIDED"
   ];
 
+  /** Why a leg is in the short list, when that is so of it. */
+  const NARROW = "fits only at the boat's own width";
+
   /**
-   * The rows of the short list above the leg table: the legs that are not ok, neighbours with one
-   * status and one reason in one row. The reason is the table's, without what only describes.
+   * The rows of the short list above the leg table: the legs that are not ok or are narrow,
+   * neighbours with one status and one reason in one row. The reason is the table's, without what
+   * only describes; a narrow passage's is that of its riskiest leg.
    */
   function legsToCheck(legs) {
     const rows = [];
-    legs.forEach(function (leg, i) {
-      if (leg.status === "ok") {
+    legs.forEach(function (l, i) {
+      if (l.status === "ok" && !narrow(l)) {
         return;
       }
-      const causes = leg.flags.filter((f) => !DESCRIBES.includes(f));
-      const why = legWhy(Object.assign({}, leg, { flags: causes }));
+      const causes = l.flags.filter((f) => !DESCRIBES.includes(f));
+      const leg = Object.assign({}, l, { flags: causes });
+      const one = l.status + (narrow(l) ? NARROW + legNote(leg) : legWhy(leg));
       const last = rows[rows.length - 1];
-      if (last && last.to === i && last.status === leg.status && last.why === why) {
+      if (last && last.to === i && last.one === one) {
         last.to = i + 1;
+        last.leg = leg.risk > last.leg.risk ? leg : last.leg;
       } else {
-        rows.push({ from: i, to: i + 1, status: leg.status, why: why });
+        rows.push({ from: i, to: i + 1, one: one, leg: leg });
       }
     });
     return rows.map(function (r) {
-      const label = r.to - r.from === 1 ? "Leg " + r.to : "Legs " + (r.from + 1) + "–" + r.to;
-      return { label: label, status: r.status, why: r.why, legs: legs.slice(r.from, r.to) };
+      return {
+        label: r.to - r.from === 1 ? "Leg " + r.to : "Legs " + (r.from + 1) + "–" + r.to,
+        status: r.leg.status,
+        why: [narrow(r.leg) ? NARROW : "", legWhy(r.leg)].filter(Boolean).join("; "),
+        legs: legs.slice(r.from, r.to)
+      };
     });
   }
 
