@@ -96,6 +96,7 @@
       "<rootDir>/__tests__/helpers/budget-reporter.js"
     ],
     "maxWorkers": 1,
+    "testTimeout": 120000,
     "coverageDirectory": "coverage",
     "collectCoverageFrom": [
       "src/**/*.ts",

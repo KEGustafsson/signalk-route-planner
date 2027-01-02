@@ -719,15 +719,12 @@ describe("/plan with prepare", () => {
     ] as const) {
       const p = preparing(syntheticApi({ obstacles: [] }));
       g[PLANNING_API] = { ...p.api, features };
-      const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer(5));
+      const api = apiFor({ now: () => NOW }, () => new AbortController().signal, new Preparer());
       const body = { from: at(0, 0), to: at(5000, 0), airHeight: 17 };
-      await api.plan(body, new AbortController().signal);
-      p.settle();
-      await flush();
-      const again = api.plan(body, new AbortController().signal);
+      const asked = api.plan(body, new AbortController().signal);
       await flush();
       p.settle();
-      const r = await again;
+      const r = await asked;
       expect([features, r.status]).toEqual([features, status]);
       if (status === 503) {
         expect(r.body).toMatchObject({ errors: [expect.stringMatching(/does not check bridges/)] });

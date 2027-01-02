@@ -110,7 +110,7 @@ describe("a route passable at its own timing", () => {
       ),
       { numRuns: 12 }
     );
-  }, 300_000);
+  });
 });
 
 describe("passesAtOwnTiming", () => {
@@ -228,7 +228,7 @@ describe("a long leg cut into pieces", () => {
         numRuns: 200
       }
     );
-  }, 120_000);
+  });
 
   test("the leg CodeRabbit timed by fraction, its piece 92 of 111 sailed past its window", async () => {
     expect(

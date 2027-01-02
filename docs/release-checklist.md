@@ -27,7 +27,8 @@ Before `npm publish`, date the version's changelog heading (`## [0.1.0] - 2026-1
 Before a release, also run the **SignalK Plugin CI** workflow manually with
 "Run armv7 (Cerbo GX) tests via QEMU" ticked; the automatic runs skip armv7.
 
-Before a release that changes the search or its work limit, plan the field trials on a Raspberry
-Pi 4 (`docs/trials.md`) with the **Work budget per plan** setting left at its default, and compare
-the plugin status's seconds per work budget with the last release's. If a plan at `maxWork` takes
-over 3 s, lower `maxWork` in `DEFAULT_PLAN` (`src/plan/options.ts`).
+Before a release that changes the search or its work limit, plan trips through the plugin on a
+Raspberry Pi 4, with the **Work budget per plan** setting left at its default, until the plugin's
+status says how many seconds the budget takes there. If it is over 3 s, lower `maxWork` in
+`DEFAULT_PLAN` (`src/plan/options.ts`). On an nVidia Jetson Orin Nano instead, the limit is 4.2 s,
+a quarter above what 0.10.0 took there.
